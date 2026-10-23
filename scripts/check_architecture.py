@@ -21,10 +21,11 @@ state but rejects a new occurrence in an already-allowed file.  It is not a
 line-number baseline, so a moved or split file must receive a reviewed,
 explicit allowance rather than silently inheriting one.
 
-The sole source-level concrete-adapter exception is the exact
-``src/composition.rs`` path in the ``andromeda-lib`` runtime package (the
-``runtime`` package name is accepted for isolated fixtures); its FFXIV/adapter
-registration imports are not permitted in any other generic source file.
+The source-level concrete-composition exception is the exact
+``src/composition.rs`` path in the ``andromeda-lib`` runtime or
+``andromeda-entry`` package (the ``runtime`` package name is accepted for
+isolated fixtures); its FFXIV/bootstrap registration imports are not permitted
+in any other generic source file.
 """
 
 from __future__ import annotations
@@ -59,8 +60,8 @@ EXCLUDED_DIR_NAMES = frozenset({
 # package, and only as an optional feature which is not in default features.
 # Every discovered non-game workspace package is treated as generic; this is
 # intentionally not a crate-name whitelist so new members cannot opt out.
-CONCRETE_GAME_PREFIXES = ("andromeda-adapter-", "andromeda-ffxiv-")
-RUNTIME_COMPOSITION_PACKAGE_NAMES = frozenset({"andromeda-lib", "runtime"})
+CONCRETE_GAME_PREFIXES = ("andromeda-adapter-", "andromeda-bootstrap-", "andromeda-ffxiv-")
+COMPOSITION_PACKAGE_NAMES = frozenset({"andromeda-entry", "andromeda-lib", "runtime"})
 
 
 @dataclass(frozen=True)
@@ -267,9 +268,9 @@ def generic_source_tokens(root: Path, packages: Iterable[WorkspacePackage]) -> d
       owner = package_name
       break
     package_directory = next((directory for directory, package_name in package_by_path.items() if package_name == owner and path.is_relative_to(directory)), None)
-    is_runtime_composition = owner in RUNTIME_COMPOSITION_PACKAGE_NAMES and package_directory is not None and \
+    is_composition_source = owner in COMPOSITION_PACKAGE_NAMES and package_directory is not None and \
       path.relative_to(package_directory).as_posix() == "src/composition.rs"
-    if owner is not None and not _is_concrete_game(owner) and not is_runtime_composition:
+    if owner is not None and not _is_concrete_game(owner) and not is_composition_source:
       result[relative_path(root, path)] = source_tokens(path)
   return result
 
@@ -445,6 +446,8 @@ GENERIC_ALLOWED_INTERNAL_EDGES = {
 def _allowed_concrete_internal_edges(source: str) -> frozenset[str] | None:
   if source.startswith("andromeda-adapter-"):
     return frozenset({"andromeda-common", "andromeda-abi", "andromeda-ffxiv-api"})
+  if source.startswith("andromeda-bootstrap-"):
+    return frozenset({"andromeda-common", "andromeda-abi"})
   if source.startswith("andromeda-ffxiv-api"):
     return frozenset({"andromeda-abi"})
   if source.startswith("andromeda-ffxiv-sdk"):
@@ -476,8 +479,12 @@ def check_dependencies(root: Path, packages: tuple[WorkspacePackage, ...]) -> tu
     forbidden = False
     reason = ""
     if not _is_concrete_game(source) and _is_concrete_game(target):
-      if source == "andromeda-lib" and target.startswith("andromeda-adapter-") and dependency.optional and not dependency.default_enabled:
-        continue  # The only planned exception: off-by-default runtime composition.
+      if (
+        ((source == "andromeda-lib" and target.startswith("andromeda-adapter-")) or
+         (source == "andromeda-entry" and target.startswith("andromeda-bootstrap-"))) and
+        dependency.optional and not dependency.default_enabled
+      ):
+        continue  # The only planned exceptions are the two off-by-default composition roots.
       forbidden = True
       reason = "generic crate may not depend on a concrete game crate except optional off-by-default runtime composition"
     elif source.startswith("andromeda-adapter-") and target in {"andromeda-lib", "andromeda-entry", "andromeda-sdk"}:
@@ -492,6 +499,9 @@ def check_dependencies(root: Path, packages: tuple[WorkspacePackage, ...]) -> tu
     elif source.startswith("andromeda-adapter-") and target in {"egui", "egui-directx11", "egui-wgpu", "egui-glow"}:
       forbidden = True
       reason = "native adapter may not depend on egui or graphics/rendering packages"
+    elif source.startswith("andromeda-bootstrap-") and target in {"egui", "egui-directx11", "egui-wgpu", "egui-glow"}:
+      forbidden = True
+      reason = "early bootstrap package may not depend on egui or graphics/rendering packages"
     elif source in GENERIC_ALLOWED_INTERNAL_EDGES and target in known_internal_names and target not in GENERIC_ALLOWED_INTERNAL_EDGES[source]:
       forbidden = True
       reason = "generic dependency direction is reversed or outside the approved framework graph"
@@ -613,6 +623,36 @@ class GuardSelfTests(unittest.TestCase):
     (root / "Cargo.toml").write_text('[workspace]\nmembers = ["runtime", "adapter"]\n', encoding="utf-8")
     self.assertEqual(run(root), 0)
 
+  def test_only_optional_off_default_entry_bootstrap_registration_is_allowed(self) -> None:
+    cases = (
+      ("optional = true", "[features]\nffxiv = ['dep:bootstrap']\n", 0),
+      ("", "[features]\nffxiv = ['dep:bootstrap']\n", 1),
+      ("optional = true", "[features]\ndefault = ['ffxiv']\nffxiv = ['dep:bootstrap']\n", 1),
+    )
+    for dependency_options, feature_table, expected in cases:
+      dependency_option_text = f", {dependency_options}" if dependency_options else ""
+      root = self._fixture({
+        "entry/Cargo.toml":
+          "[package]\nname = 'andromeda-entry'\nversion = '0.1.0'\n"
+          f"{feature_table}[dependencies]\nbootstrap = {{ package = 'andromeda-bootstrap-fixture', path = '../bootstrap'{dependency_option_text} }}\n",
+        "bootstrap/Cargo.toml": "[package]\nname = 'andromeda-bootstrap-fixture'\nversion = '0.1.0'\n",
+        "entry/src/composition.rs": "pub fn composition() {}\n",
+        "bootstrap/src/lib.rs": "pub fn bootstrap() {}\n",
+      })
+      (root / "Cargo.toml").write_text('[workspace]\nmembers = ["entry", "bootstrap"]\n', encoding="utf-8")
+      self.assertEqual(run(root), expected)
+    root = self._fixture({
+      "entry/Cargo.toml":
+        "[package]\nname = 'andromeda-entry'\nversion = '0.1.0'\n"
+        "[features]\nffxiv = ['dep:adapter']\n[dependencies]\n"
+        "adapter = { package = 'andromeda-adapter-fixture', path = '../adapter', optional = true }\n",
+      "adapter/Cargo.toml": "[package]\nname = 'andromeda-adapter-fixture'\nversion = '0.1.0'\n",
+      "entry/src/composition.rs": "pub fn composition() {}\n",
+      "adapter/src/lib.rs": "pub fn adapter() {}\n",
+    })
+    (root / "Cargo.toml").write_text('[workspace]\nmembers = ["entry", "adapter"]\n', encoding="utf-8")
+    self.assertEqual(run(root), 1)
+
   def test_runtime_composition_source_exception_is_path_scoped(self) -> None:
     root = self._fixture({
       "runtime/Cargo.toml": "[package]\nname = 'andromeda-lib'\nversion = '0.1.0'\n",
@@ -621,6 +661,16 @@ class GuardSelfTests(unittest.TestCase):
     (root / "Cargo.toml").write_text('[workspace]\nmembers = ["runtime"]\n', encoding="utf-8")
     self.assertEqual(run(root), 0)
     (root / "runtime/src/lib.rs").write_text("use andromeda_ffxiv_adapter::register_ffxiv;\n", encoding="utf-8")
+    self.assertEqual(run(root), 1)
+
+  def test_entry_composition_source_exception_is_path_scoped(self) -> None:
+    root = self._fixture({
+      "entry/Cargo.toml": "[package]\nname = 'andromeda-entry'\nversion = '0.1.0'\n",
+      "entry/src/composition.rs": "use andromeda_ffxiv_adapter::register_ffxiv;\n",
+    })
+    (root / "Cargo.toml").write_text('[workspace]\nmembers = ["entry"]\n', encoding="utf-8")
+    self.assertEqual(run(root), 0)
+    (root / "entry/src/lib.rs").write_text("use andromeda_ffxiv_adapter::register_ffxiv;\n", encoding="utf-8")
     self.assertEqual(run(root), 1)
 
   def test_workspace_inherited_dev_and_build_game_edges_are_checked(self) -> None:
@@ -662,6 +712,33 @@ class GuardSelfTests(unittest.TestCase):
       "runtime/src/lib.rs": "pub fn runtime() {}\n",
     })
     (root / "Cargo.toml").write_text('[workspace]\nmembers = ["sdk", "runtime"]\n', encoding="utf-8")
+    self.assertEqual(run(root), 1)
+
+  def test_bootstrap_package_graph_excludes_payload_adapter_api_sdk_and_egui(self) -> None:
+    root = self._fixture({
+      "bootstrap/Cargo.toml":
+        "[package]\nname = 'andromeda-bootstrap-fixture'\nversion = '0.1.0'\n[dependencies]\n"
+        "payload = { package = 'andromeda-lib', path = '../payload' }\n"
+        "adapter = { package = 'andromeda-adapter-fixture', path = '../adapter' }\n"
+        "api = { package = 'andromeda-ffxiv-api', path = '../api' }\n"
+        "sdk = { package = 'andromeda-ffxiv-sdk', path = '../sdk' }\n"
+        "egui = { package = 'egui', path = '../egui' }\n",
+      "payload/Cargo.toml": "[package]\nname = 'andromeda-lib'\nversion = '0.1.0'\n",
+      "adapter/Cargo.toml": "[package]\nname = 'andromeda-adapter-fixture'\nversion = '0.1.0'\n",
+      "api/Cargo.toml": "[package]\nname = 'andromeda-ffxiv-api'\nversion = '0.1.0'\n",
+      "sdk/Cargo.toml": "[package]\nname = 'andromeda-ffxiv-sdk'\nversion = '0.1.0'\n",
+      "egui/Cargo.toml": "[package]\nname = 'egui'\nversion = '0.1.0'\n",
+      "bootstrap/src/lib.rs": "pub fn bootstrap() {}\n",
+      "payload/src/lib.rs": "pub fn payload() {}\n",
+      "adapter/src/lib.rs": "pub fn adapter() {}\n",
+      "api/src/lib.rs": "pub fn api() {}\n",
+      "sdk/src/lib.rs": "pub fn sdk() {}\n",
+      "egui/src/lib.rs": "pub fn egui() {}\n",
+    })
+    (root / "Cargo.toml").write_text(
+      "[workspace]\nmembers = ['bootstrap', 'payload', 'adapter', 'api', 'sdk', 'egui']\n",
+      encoding="utf-8",
+    )
     self.assertEqual(run(root), 1)
 
   def test_game_sdk_protocol_abi_dependency_is_allowed(self) -> None:

@@ -80,6 +80,13 @@ unsafe-build offsets.
 
 ## Host gating and initialization
 
+This section describes the post-load payload adapter only. The required
+pre-payload compatibility policies belong to the separate optional
+`andromeda-bootstrap-ffxiv` entry composition and are selected by the entry
+`ffxiv` feature, `ffxiv_dx11.exe` basename, and amd64 architecture before the
+payload DLL is loaded. Early-plan failure blocks loading permanently; it is not
+converted into a runtime adapter failure.
+
 The payload initializes the adapter once on its bootstrap/control thread after
 the startup version span has been copied and before plugin staging. It does not
 hash or inspect game files from a render callback or `DllMain`. Initialization

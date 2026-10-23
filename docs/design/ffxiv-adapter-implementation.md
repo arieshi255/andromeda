@@ -8,6 +8,13 @@ The pinned source profile is commit
 `2026.10.16.0000.0000`; neither is a latest-patch label or proof of supported
 live runtime identity.
 
+This document covers the post-load payload adapter. Required pre-payload DLL
+injection compatibility is documented separately in
+[`docs/design/startup-policy.md`](startup-policy.md) and implemented by the
+optional `andromeda-bootstrap-ffxiv` entry composition. That early plan's
+feature/basename/amd64 selection and permanent failure gate are not a runtime
+verified-build decision; `VERIFIED_FFXIV_BUILDS` remains empty here.
+
 ## Activation boundary
 
 The adapter is a read-only, best-effort provider. Production composition calls

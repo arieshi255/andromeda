@@ -1,17 +1,19 @@
 # Implementation Checkpoint
 
-Status: Phase 4 complete; Phase 5.1 next (2026-10-23).
+Status: Phase 4 correction accepted; Phase 5 may resume (2026-10-23).
 The earlier plan is superseded by the user-selected order: lifecycle/input,
-common services, then a build-gated FFXIV adapter. Phase 4 extraction, evidence,
-and review are complete. Phase 5 is planned only; this is not a claim of full
-native Windows/game support or live-game activation.
+common services, then a build-gated FFXIV adapter. The extracted runtime remains
+separate from the newly restored, optional pre-payload FFXIV bootstrap plan.
+The correction is accepted by the parent Gate 1/preload review. Phase 5 may
+resume, but no Phase 5 implementation is claimed here. This is not a claim of
+native FFXIV injection or live-game activation.
 
 ## Accepted references
 
 - [Plugin API](plugin-api.md) is the accepted ABI, lifecycle, ownership, and
   loader contract.
 - [Startup policy](startup-policy.md) is authoritative for bootstrap ownership,
-  patch removal, startup ordering, and evidence limits.
+  required early compatibility patches, startup ordering, and evidence limits.
 - [UI subsystem](ui-subsystem.md) is authoritative for the immediate egui
   facade, frame/scope validation, and rendering rules.
 - `andromeda-abi` and `andromeda-abi/include/andromeda.h` are the canonical
@@ -45,7 +47,13 @@ native Windows/game support or live-game activation.
   `andromeda-lib/src/composition.rs` is the sole builtin registration point;
   the `ffxiv` feature is optional and off by default, and
   `VERIFIED_FFXIV_BUILDS` remains empty.
-- Payload initialization installs DX11 hooks first, then stages
+- `andromeda-bootstrap-ffxiv` is a separate optional entry composition. Its
+  basename/amd64 gate selects the required early compatibility plan, which
+  completes before every payload load. Unknown executables and disabled entry
+  features perform no game patches; wrong architecture fails closed. Its
+  selection is OS compatibility, not verified-build trust.
+- After the early plan succeeds, payload initialization installs DX11 hooks
+  and then stages
   `%CONFIG%/Andromeda/plugins` through the bounded plugin loader. Directory
   creation is best-effort, and the loader's once-only gate prevents duplicate
   worker threads.
@@ -116,11 +124,12 @@ mechanism.
 - `FfxivHostExt` calls the generic `Host::query_interface` with an independent
   game-interface major. Generic plugin ABI major and game-interface major are
   separate compatibility dimensions.
-- The bootstrap passes process identity plus an empty version hint. The adapter
-  interprets its own version file only after executable gating; the bootstrap
-  performs no game-file read or legacy process/symbol patch.
-- Phase 4 is complete. The second Oracle gate accepted the extraction after
-  confirming failed adapter hook installation deactivates/unpublishes the
+- The entry bootstrap passes process identity plus an empty version hint only
+  after the early plan succeeds. The separate payload adapter interprets its
+  own version file only after executable gating; the bootstrap reads no game
+  file. The three restored early policies are documented in [Startup policy](startup-policy.md).
+- The Phase 4 runtime correction is accepted. The runtime Oracle gate confirmed
+  failed adapter hook installation deactivates/unpublishes the
   adapter while retaining native owners and continuing generic startup, and
   that snapshot prefix validation precedes all uninitialized header/field reads.
   One-shot installation, revocation, ordinary plugin frames, and common/UI
@@ -133,6 +142,19 @@ mechanism.
   native-adapter tests. The corresponding phase4 logs are
   `phase4-core-wine.log`, `phase4-optin-wine.log`, and
   `phase4-adapter-wine.log`.
+- The early bootstrap crate reports 16 Windows-target Wine tests in
+  `.slim/deepwork/bootstrap-patch-restoration/native-patches.md`, including
+  actual IAT CAS/dispatch/protection fixtures, valid trailing/repeated-DLL PE
+  layouts, and an isolated MinHook continuation probe. This is native-policy
+  evidence, not native FFXIV injection evidence.
+- The accepted parent Gate 1 matrix is captured in
+  `/tmp/opencode/andromeda-bootstrap-restoration/*.log`, including
+  `real-preload.log`: entry unit suites report 6 passing and 2 ignored fixture
+  cases in each feature mode; real payload `DllMain` readiness/export success
+  and failed-gate/no-loader behavior pass in four fresh processes; 17 guard
+  tests pass over 97 files in 11 members; and dependency graphs pass in four
+  modes. A Wine-prefix host-tool timeout was resumed with the unchanged binary
+  and does not alter the passing cases.
 - Portable evidence reports 18 tests: ABI 4, generic SDK 8, game API 1, and
   game SDK 5 in `phase4-portable.log`.
 - `phase4-plugin.log` records independently compiled C/Rust plugin probes and
@@ -225,10 +247,18 @@ duplicated in this checkpoint.
   behavior. WARP render-result and lease-before-original coverage is fixture
   evidence only; Vulkan and DX9 remain deferred, as does native egui Rust access.
 
-## Next step
+## Correction checkpoint and next step
 
-Phase 4 is complete and the accepted Oracle gate is recorded. Phase 5.1 is the
-next planned subsystem split; no Phase 5 implementation is claimed. Native
+The historical Phase 4 patch-removal policy is withdrawn: the required early
+behavior is restored behind the game-owned optional entry composition. The exact order
+is SymFromAddr suppression, global OpenProcess self-duplication, then
+main-image OpenProcess IAT self-`PROCESS_VM_WRITE` denial. Dalamud is only a
+pinned behavioral reference; the implementation is independent and does not
+copy AGPL source.
+
+The parent Gate 1 review accepted the two entry builds and fresh-process
+preload probes, with the feature-disabled and feature-enabled paths, and
+confirmed the retained failed-resident owner behavior. Phase 5 may now resume
+from its planned 5.1 task; no Phase 5 implementation is claimed here. Native
 Windows smoke, Miri, and exact FFXIV binary verification remain outstanding;
-the existing empty verified-build gate is unchanged and no generic allowlist
-activation is claimed.
+the payload game-API verified-build allowlist must remain unchanged.

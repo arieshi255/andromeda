@@ -3,6 +3,7 @@ use std::{fs, io::Write, str::FromStr};
 use log::info;
 
 pub mod adapters;
+pub mod bootstrap;
 pub mod config;
 pub mod errors;
 pub mod exports;

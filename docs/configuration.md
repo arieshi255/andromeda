@@ -54,15 +54,28 @@ startup, the payload logs a warning and uses `F12` in memory.
 
 ## Startup and game adapter boundaries
 
-The bootstrap passes the process name and an empty optional version hint through
-the unchanged `StartupConfig` span ABI. It does not read a game version file,
-identify a game, or apply process/symbol patches. The selected adapter owns
-game-specific version interpretation and reads its own version file only after
-its executable identity gate.
+The entry DLL's optional `ffxiv` feature composes the game-owned
+`andromeda-bootstrap-ffxiv` plan before every payload `LoadLibrary`. Only the
+known `ffxiv_dx11.exe` basename on amd64 selects the OS-compatibility plan;
+unknown executables, disabled features, and wrong basenames receive zero game
+patches, while the known basename with a wrong architecture fails closed. This
+selection does not read a game version file and is not a verified-build trust
+decision.
 
-The FFXIV runtime feature is optional and off by default. There is no
-configuration switch that enables an unverified game build: the production
-verified-build allowlist remains empty, and unknown processes receive no game
-startup action. The `/andromeda` command and FFXIV-specific support remain
-gated integration surfaces. This configuration lane makes no claim of a live
-game installation, native Windows hook success, or live FFXIV support.
+After the early plan succeeds, the bootstrap passes the process name and an
+empty optional version hint through the unchanged `StartupConfig` span ABI.
+The payload's separate optional `ffxiv` feature composes the post-load adapter,
+which owns game-specific version interpretation and reads its own version file
+only after its executable identity gate. Its production
+`VERIFIED_FFXIV_BUILDS` allowlist remains empty.
+
+The two build boundaries are independent: build the entry with
+`cargo build -p andromeda-entry --features ffxiv` for early compatibility, and
+build the payload with `cargo build -p andromeda-lib --features ffxiv` for the
+optional runtime API/adapter. Neither changes the plugin ABI or startup spans.
+The early plan's permanent failed-resident gate blocks payload loading on
+partial native failure; post-load adapter failure continues generic common/UI
+startup as covered by the Phase 4 runtime fixtures. The `/andromeda` command
+and FFXIV-specific support remain gated integration surfaces. This
+configuration lane makes no claim of native FFXIV injection or live FFXIV
+support.

@@ -1,87 +1,129 @@
 # Bootstrap and startup policy
 
-Status: Phase 4 implementation complete and Oracle-accepted (2026-10-23). This
-document records the accepted startup ownership and the
-evidence limits; it does not claim native Windows or live-game validation.
+Status: FFXIV early-bootstrap correction accepted by the parent Gate 1 review
+(2026-10-23). This document is authoritative for ownership, ordering,
+activation, failure behavior, and evidence limits. It does not claim native
+FFXIV injection or live-game validation.
 
-## Ownership and order
+## Ownership and required order
 
-The bootstrap DLL is generic. It observes the current process name, loads the
-payload DLL, and passes the existing borrowed UTF-8 `StartupConfig` spans. It
-does not identify a game, read a game version file, apply game patches, or
-depend on the payload as a Rust library. The version span remains ABI-compatible
-and is currently an empty diagnostic hint.
+FFXIV's three compatibility patches are required for the intended DLL-injection
+path and therefore run **before** the entry DLL calls `LoadLibrary` for the
+payload. They are owned by the optional, game-specific
+`andromeda-bootstrap-ffxiv` crate, composed into `andromeda-entry` only when the
+entry `ffxiv` feature is enabled. That feature is off by default. The generic
+entry contract remains neutral; the optional crate implements the shared early
+bootstrap adapter/plan contract.
 
-The payload composition root owns optional builtin registration. The FFXIV
-adapter is disabled by default and is probed only after generic runtime
-services are available:
+The early selection gate is deliberately narrower than production game trust:
 
 ```text
-generic bootstrap loads payload
--> runtime initializes generic services
--> composition probes an adapter on the control worker
--> runtime initializes generic native-hook infrastructure
--> selected adapter installs verified hooks; failures quarantine only the adapter
--> generic graphics interception and plugin staging continue
+entry feature enabled
+-> executable basename is ffxiv_dx11.exe (case-insensitive)
+-> architecture is amd64
+-> prepare a deferred FFXIV early plan
+-> initialize MinHook exactly once
+-> install the plan before every payload LoadLibrary path
+-> only then load the generic payload
 ```
 
-The adapter reads `ffxivgame.ver` only after its executable identity gate. Its
-reviewed source profile, fingerprint policy, native signatures, player table,
-and chat hook are adapter-owned. The production verified-build allowlist is
-empty, so no production FFXIV activation is implied.
+An unknown executable, a disabled feature, or a non-FFXIV basename performs
+zero FFXIV patch operations. The known basename with the wrong architecture is
+an explicit failure and performs no patch operation. This basename/architecture
+selection is an OS-compatibility gate, not a verified game-build or trust
+decision; it does not read `ffxivgame.ver` or consult the payload allowlist.
 
-## Removed legacy patches
+The plan installs the exact three policies in this order:
 
-The former bootstrap process/symbol interception was removed rather than
-generalized. Both `OpenProcess` interception variants and the `SymFromAddr`
-path were legacy pre-payload actions whose ownership and required timing were
-not established. The audit found no evidence of a required pre-payload game
-action, so unknown processes must not receive those patches. This is an
-intentional activation-policy change, not a claim that equivalent hooks are
-implemented elsewhere.
+1. globally suppress `dbghelp!SymFromAddr` by returning false and setting
+   `ERROR_NOT_SUPPORTED`;
+2. globally detour `kernel32!OpenProcess`: a self-process request receives a
+   `DuplicateHandle` of the current-process pseudo-handle with the requested
+   access and inherit flag, while every other request calls the original once
+   with unchanged arguments, result, and last-error behavior;
+3. patch the main-image `kernel32!OpenProcess` IAT entry: a self-process
+   request containing `PROCESS_VM_WRITE` returns null with
+   `ERROR_ACCESS_DENIED`, while all other requests follow the captured import
+   pointer chain unchanged.
 
-No replacement patch hook is documented as implemented here. A future
-pre-payload requirement remains an unresolved stop-and-review item only if a new
-case is demonstrated: it must identify the owner, timing, exact activation
-condition, and a fresh-process evidence case before any shim or early adapter is
-introduced. This is not a current Phase 4 blocker.
+These are the restored Andromeda policies, independently implemented. Dalamud
+is a pinned behavioral reference only; its `xivfixes.cpp` uses
+`SymInitialize` and a global-import strategy, not this direct
+`SymFromAddr`/main-IAT combination. No Dalamud code, PDB metadata edits, or
+silent API substitution is part of this implementation.
+
+## Native lifetime and failure policy
+
+Entry checks the MinHook initialization result before invoking the plan. Native
+state is published before direct hooks are enabled or an IAT CAS is attempted.
+The IAT writer validates the actual PE64 main image and changes the actual
+aligned slot only when its captured original pointer still matches. A competing
+pointer leaves the slot untouched. Protection restoration and all native calls
+are checked.
+
+The early plan is one-shot. A failure is permanently `FailedResident`: the
+payload load is blocked, there is no retry, and no hook, trampoline, module
+lease, or partially installed native owner is unloaded. The retained plan and
+owners remain alive for the process lifetime. This failure boundary applies to
+every payload loading path, not only the normal startup route.
+
+## Payload boundary and separate runtime adapter
+
+After the early plan succeeds, the entry DLL loads `andromeda.dll` and passes
+the unchanged borrowed `StartupConfig` spans, including the empty diagnostic
+version hint. The payload's optional `ffxiv` feature and
+`andromeda-adapter-ffxiv` are a separate, post-load runtime composition. The
+payload build is generic when that feature is disabled; its runtime adapter
+uses the unchanged, intentionally empty `VERIFIED_FFXIV_BUILDS` allowlist.
+
+Payload adapter failure is not early-bootstrap failure: as covered by the Phase
+4 runtime fixtures, it deactivates/unpublishes only the adapter, retains its
+native owners, and allows generic common services, UI, graphics, and ordinary
+plugin staging to continue. This does not weaken the permanent pre-payload
+failure gate.
+
+The intended build boundaries are explicit and must not be conflated:
+
+```text
+cargo build -p andromeda-entry --features ffxiv
+  -> entry plus optional early FFXIV bootstrap composition
+
+cargo build -p andromeda-lib --features ffxiv
+  -> payload plus optional post-load FFXIV API/adapter composition
+```
+
+The two optional feature selections do not change the plugin ABI or startup
+span contract. With the entry feature disabled, the entry performs no game
+patches. With the feature enabled, unknown processes still perform none.
 
 ## Evidence and limits
 
-The Phase 4 evidence is recorded in:
+The bootstrap correction artifact is
+`.slim/deepwork/bootstrap-patch-restoration/native-patches.md`; its current
+fixture record reports 16 Windows-target Wine tests, including actual synthetic
+IAT slot dispatch/CAS mismatch/protection checks and an isolated MinHook
+continuation probe. Those fixtures establish native-policy and ownership
+boundaries, not native FFXIV injection, a deployed game hook, or exact-build
+support.
 
-- `/tmp/opencode/andromeda-migration/phase4-check-all.log` and
-  `phase4-check-core.log` for workspace/core checks;
-- `phase4-core-wine.log` and `phase4-optin-wine.log` for default and opt-in
-  runtime/common/entry behavior: current parent runs report 21 common-service,
-  0 entry, and 56 runtime tests in each mode;
-- `phase4-adapter-wine.log` for 17 adapter tests;
-- `phase4-portable.log` for 18 portable tests: ABI 4, generic SDK 8, game API 1,
-  and game SDK 5;
-- `phase4-isolation.log` for the default game-free and opt-in adapter/API,
-  no-SDK dependency trees; and
-- `phase4-guard-tests.log` and `phase4-guard.log` for the 14 guard tests and
-  source/size boundary; the guard scans 87 maintained code files in 10
-  workspace members with zero production source/edge allowances.
+The accepted Gate 1 evidence is captured in
+`/tmp/opencode/andromeda-bootstrap-restoration/*.log`, including the resumed
+`real-preload.log`. Parent matrix results include 16 native Wine tests, entry
+unit suites with 6 passing plus 2 ignored fixture cases in each feature mode,
+real payload DLL `DllMain` readiness/export success and failed-gate/no-loader
+results across four fresh processes, 17 guard tests over 97 files in 11
+members, and dependency-graph checks across four modes. One Wine-prefix host
+tool timeout was resumed with the unchanged binary; it does not alter the
+recorded passing cases.
 
-The old compiled C/Rust plugin manager evidence is retained separately in
-`phase4-old-plugin-manager.log`, with the old Rust plugin build in
-`phase4-old-rust-build.log`. Those artifacts establish compatibility evidence
-for the pre-extraction ABI/SDK sources; they are not native Windows or live
-FFXIV evidence. Wine and fixture tests do not establish a deployed hook, exact
-game-build behavior, or native Windows loader behavior.
+The entry preload artifact
+`.slim/deepwork/bootstrap-patch-restoration/preload-gate.md` and its script
+checks record the generic gate and fresh-process boundaries. Gate acceptance
+covers the correction and preload behavior, not native Windows/live-FFXIV
+validation. The feature-disabled entry remains generic and does not restore
+FFXIV patches; the early compatibility composition is game-scoped and
+off-by-default.
 
-The current source guard has zero production source and dependency allowances.
-There is no remaining source handoff blocker. Full workspace formatting passes
-after the SDK import-order fix; no old common-formatting gap remains.
-Miri is unavailable, and no native Windows or live-game evidence is
-claimed.
-
-## Review gates
-
-Phase 4 is **complete and Oracle-accepted**. Its startup-order decision, empty
-default allowlist, optional off-by-default feature, unchanged startup spans and
-plugin wire layout, and absence of game actions for unknown processes were
-reviewed. Phase 5.1 is the next planned subsystem split. No live-game/native
-claim is made until a separately selected exact executable and native Windows
-evidence exist.
+The production FFXIV API/adapter allowlist remains empty. A supplied exact
+binary, reviewed identity, and native Windows evidence are still required
+before production game activation is claimed.

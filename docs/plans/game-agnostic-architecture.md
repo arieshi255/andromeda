@@ -9,21 +9,21 @@ updated: 2026-10-23
 ## Goal
 Make Andromeda's framework independent of any game, isolate game implementations and public game APIs behind explicit adapter boundaries, and keep every first-party code file at or below 2,000 physical lines.
 
-This began as a refactoring proposal. Phase 4 extraction and its review gates are
-complete. Phase 5 remains planned work; this document makes no Phase 5
-implementation claim.
+This began as a refactoring proposal. The Phase 4 runtime extraction and
+required early-bootstrap correction are accepted; Phase 5 may resume at its
+planned boundary. This document makes no Phase 5 implementation claim.
 
 ## Context & Decisions
 
 | Decision | Rationale | Source |
 |---|---|---|
-| Remove game knowledge from bootstrap, generic ABI/SDK, common services, plugin management, graphics, and UI | FFXIV currently leaks through all these layers; moving one registry file would not fix the dependency direction | `ref:ses_e98844fcaffeETXWBVvzHNb3jK`; `ref:ses_e988e5692ffetJwffCMaJmQF2W` |
+| Keep generic bootstrap contracts neutral while allowing an explicitly optional, game-owned early-bootstrap composition for required pre-payload compatibility | Required FFXIV injection behavior cannot be moved after payload loading; the early crate is selected only by feature, basename, and architecture and is not generic game knowledge | [Startup policy](../design/startup-policy.md); `.slim/deepwork/bootstrap-patch-restoration/native-patches.md` |
 | Use explicit, optional builtin adapters registered at one composition root | Adding a game must not require new framework enums, namespace branches, or game-specific startup calls | `ref:ses_e988e5692ffetJwffCMaJmQF2W` |
 | Separate a game's wire API, Rust SDK extension, and host implementation | Foreign-language plugins need only a game header; Rust plugins need typed wrappers; neither should depend on a native adapter | `ref:ses_e988e5692ffetJwffCMaJmQF2W` |
 | Preserve plugin wire compatibility, document game-specific source API migration | Moving declarations does not require changing layouts or entrypoints; keeping FFXIV in the base SDK would preserve the coupling | `ref:ses_e988e5692ffetJwffCMaJmQF2W` |
 | Make the FFXIV runtime feature off by default | The framework-only build must demonstrably work without linking or registering FFXIV | `ref:ses_e988e5692ffetJwffCMaJmQF2W` |
 | Enforce 2,000 physical lines, including comments, blank lines, and tests | This is a conservative, reproducible interpretation of the requested code limit, not a way to discount oversized tests | User requirement; measured by `ref:ses_e98844fcaffeETXWBVvzHNb3jK` |
-| Classify startup patches before moving them | Existing game-associated patches run unconditionally in bootstrap; their timing and activation cannot safely be treated as a file move | `andromeda-entry/src/patches.rs:163-174`; `ref:ses_e988e5692ffetJwffCMaJmQF2W` |
+| Classify historical startup patches before moving them | The pre-extraction game-associated patches ran unconditionally in bootstrap; their timing and activation could not safely be treated as a file move | `andromeda-entry/src/patches.rs:163-174`; `ref:ses_e988e5692ffetJwffCMaJmQF2W` |
 
 Delegation references above identify the read-only repository audit and architecture recommendation used for this plan. The file evidence below was also inspected directly.
 
@@ -91,7 +91,10 @@ andromeda-lib/                    Payload DLL: andromeda.dll
   src/graphics/dx11/             DX11 interception and rendering resources
 
 andromeda-entry/                  Generic proxy/bootstrap DLL
-  src/{bootstrap,proxy,...}/     Load payload; borrowed startup handoff
+  src/{bootstrap,proxy,...}/     Early-plan gate; load payload; borrowed handoff
+
+andromeda-bootstrap-ffxiv/        Optional FFXIV pre-payload compatibility plan
+  src/{lib,plan,native,pe}.rs     Three required policies; resident owners
 
 andromeda-ffxiv-api/              Game-owned C/Rust wire declarations
   include/andromeda_ffxiv.h
@@ -117,6 +120,7 @@ FFXIV SDK ------------------------> generic SDK + generic ABI + FFXIV API
 FFXIV adapter --------------------> common contracts/services + FFXIV API
 runtime --------------------------> common + generic ABI
 runtime composition --------------> optional FFXIV adapter
+entry optional composition -------> optional FFXIV early-bootstrap plan
 bootstrap ------------------------> generic startup/config/platform contracts
 ```
 
@@ -180,22 +184,35 @@ This is an explicit **source API migration**, not a plugin wire break. Do not re
 
 ### Bootstrap and startup patches
 
-Bootstrap observes generic process information and loads the payload; adapters interpret game version files. Do not silently repurpose the existing startup span's meaning. Keep legacy hints optional/deprecated where possible; version the internal bootstrap/payload handoff explicitly if its layout must change, and deploy matching DLLs.
+The generic entry contract remains neutral, but the user-required FFXIV
+compatibility behavior is pre-payload. The optional entry `ffxiv` feature
+composes `andromeda-bootstrap-ffxiv`; only `ffxiv_dx11.exe` on amd64 prepares
+its plan. Feature-disabled, unknown, and wrong-basename paths perform zero game
+patches; the known basename with a wrong architecture fails closed. This is an
+OS-compatibility selection gate, not verified game-build trust, and it does not
+read `ffxivgame.ver`.
 
-Classify every existing startup patch by ownership, purpose, required timing, and activation condition. The preferred sequence is:
+The required sequence is:
 
 ```text
-generic bootstrap loads payload
--> runtime initializes generic services/hook infrastructure
--> composition probes and verifies an adapter
--> verified adapter startup actions
--> generic graphics interception
--> plugin discovery and staging
+entry feature/basename/amd64 selection
+-> MinHook initialize exactly once
+-> SymFromAddr suppression
+-> global OpenProcess self-duplication
+-> main-image OpenProcess IAT self-PROCESS_VM_WRITE denial
+-> payload LoadLibrary
+-> payload generic/runtime initialization
+-> optional post-load adapter composition and generic plugin staging
 ```
 
-Do not assume a patch can move after payload loading. If evidence requires a pre-payload action, stop that migration item and record a separate early-adapter/shim decision. Do not reintroduce a bootstrap dependency on FFXIV or the payload to evade this decision.
-
-The current unconditional process/symbol interception is not a behavior to preserve for unknown games. Requiring explicit, verified adapter activation is an intentional policy correction that must be documented and tested. Patches without an established requirement should remain disabled, not automatically generalized.
+The early plan is one-shot. Native state is published before enabling or IAT
+CAS; partial failures remain resident and permanently block every payload load
+path, with no retry or unload. The separate post-load runtime adapter remains
+build-gated by the empty reviewed FFXIV build allowlist; adapter failure
+continues generic common/UI startup as covered by Phase 4 runtime fixtures.
+See [Startup policy](../design/startup-policy.md) and the native correction
+artifact for exact semantics and evidence. No Dalamud source or PDB metadata
+change is used.
 
 ## Phase 1: Audit and proposal [COMPLETE]
 
@@ -247,20 +264,22 @@ exception.
 
 Acceptance: the fixture adapter can be added/selected/queried without changing the registry, plugin loader, generic ABI/SDK, graphics, or UI. Rejected/unknown adapters leave common services and ordinary plugins working.
 
-## Phase 4: Extract FFXIV contracts and implementation [COMPLETE]
+## Phase 4: Extract FFXIV contracts and implementation [CORRECTION ACCEPTED]
 
 - [x] **4.1 Move FFXIV wire declarations into `andromeda-ffxiv-api`; move typed wrappers into `andromeda-ffxiv-sdk` using the generic extension seam.** The C game header is separate from the generic header; `FfxivHostExt` reaches `Host::query_interface`, and its interface major is independent of the generic/plugin ABI major.
 - [x] 4.2 Move identification, version interpretation, reviewed fingerprints, source profiles, resolvers, snapshots, chat hook, and their fixtures/provenance into `andromeda-adapter-ffxiv`.
 - [x] 4.3 Connect chat through the neutral UI-request sink and native hook/service facilities; remove direct dependencies on UI and plugin-manager internals.
 - [x] 4.4 Add the runtime's optional, off-by-default `ffxiv` composition feature. `andromeda-lib/src/composition.rs` is the only concrete registration site.
-- [x] 4.5 Complete the patch timing/activation audit; move justified game-owned actions to adapter startup lifecycle and document disabled legacy behavior. The pre-payload timing stop condition is recorded in [Startup policy](../design/startup-policy.md).
+- [x] 4.5 Restore the user-required pre-payload policies behind the optional game-owned `andromeda-bootstrap-ffxiv` entry composition. The exact order, feature/basename/amd64 gate, failed-resident behavior, and evidence limits are recorded in [Startup policy](../design/startup-policy.md).
 - [x] 4.6 Migrate remaining bootstrap consumers: remove game/version detection and game-file reads, payload-to-bootstrap linkage, and runner-to-payload linkage. Startup spans remain ABI-compatible and the bootstrap passes an empty version hint.
 - [x] **4.7 Remove stale source references in maintained documentation/examples and complete integration review.** The second Oracle gate is accepted; the maintained source guard has zero allowances.
 
-Implementation evidence and review are complete. The default core graph is
-game-free; the opt-in graph contains the adapter and game API but not the game
-SDK. No native Windows or live-game claim is made, and the production
-verified-build allowlist remains empty.
+The extraction implementation and runtime review evidence are retained, and
+the early-bootstrap correction is accepted by the Gate 1 review. The default
+core runtime graph remains game-free; the entry's optional early crate and the
+payload's optional runtime adapter are distinct feature selections. No native
+FFXIV injection or live-game claim is made, and the production verified-build
+allowlist remains empty.
 
 Current parent evidence reports 21 common-service tests and 0 entry tests in the
 core run, 56 runtime tests in both default and opt-in runs, 17 native-adapter
@@ -271,6 +290,19 @@ confirmed failed adapter hook installation deactivates/unpublishes the adapter
 while retaining owners and continues generic startup, and that snapshot prefix
 validation precedes all uninitialized header/field reads. One-shot installation,
 revocation, ordinary plugin frames, and common/UI availability remain covered.
+The early bootstrap correction reports 16 Windows-target Wine tests in
+`.slim/deepwork/bootstrap-patch-restoration/native-patches.md`; this proves
+native policy fixtures, valid trailing/repeated-DLL PE layouts, and
+continuation boundaries, not live FFXIV injection.
+
+The accepted parent Gate 1 matrix is captured in
+`/tmp/opencode/andromeda-bootstrap-restoration/*.log`, including
+`real-preload.log`: entry unit suites report 6 passing and 2 ignored fixture
+cases in each feature mode; real payload readiness/export success and
+failed-gate/no-loader behavior pass in four fresh processes; 17 guard tests
+pass over 97 files in 11 members; and dependency graphs pass in four modes.
+A Wine-prefix host-tool timeout was resumed with the unchanged binary and does
+not alter the passing cases.
 
 ## Phase 5: Remaining subsystem splits [NEXT — PLANNED]
 
@@ -278,7 +310,7 @@ revocation, ordinary plugin frames, and common/UI availability remain covered.
 - [ ] 5.2 Separate graphics discovery, continuations, target lifetime, resource management, and DX11 state guards from egui frame execution.
 - [ ] 5.3 Split common memory/module/scanner concerns and test fixtures into cohesive modules; remove stale compatibility paths, duplicate abstractions, and abandoned facades after reference checks.
 
-Acceptance: bootstrap can run on an unrecognized executable without any game-owned patch or file access; native hooks preserve arguments/results, resize/backbuffer release ordering, reentry protection, and lifecycle behavior.
+Acceptance: bootstrap can run on an unrecognized executable without any game-owned patch or file access; the selected early plan gates payload loading permanently on failure; native hooks preserve arguments/results, resize/backbuffer release ordering, reentry protection, and lifecycle behavior.
 
 ## Phase 6: Architecture proof and documentation [PENDING]
 
@@ -299,9 +331,9 @@ Acceptance: adding a new game means adding its adapter/API/optional SDK and a co
 | Plugin wire contract survives extraction | ABI/SDK lane | Old compiled C/Rust plugin probes; golden size/alignment/offset/status checks; migrated game header and SDK query the same namespace/table |
 | Registry truly supports unrelated games | Adapter-contract lane | Successful no-adapter common/UI probe and a distinct test-only adapter with its own ID, versions, and interface; unknown/conflicting/failing providers do not disable common services |
 | Native lifetime/thread semantics survive | Platform/runtime lane | Existing positive input/window/resize/continuation and quarantine/revocation regressions, re-run after affected changes; F12 and tab interactions still work |
-| Game patches stay out of unknown processes | Bootstrap/adapter lane | Classified patch-order record; no-adapter startup invokes zero game actions; verified-fixture ordering checks; unresolved early requirements explicitly block only that migration item |
+| Game patches stay out of unknown processes | Bootstrap/adapter lane | Feature/basename/architecture gate; fresh-process no-patch and preload probes; exact three-policy order; retained-owner failure evidence; runtime adapter failure remains generic-startup safe |
 
-Expected post-migration core checks include `cargo check -p andromeda-lib --no-default-features` and explicit generic ABI/SDK/common/entry tests. FFXIV checks use the runtime feature explicitly and select the three game-owned packages. These are planned checks, not commands claimed to prove isolation today.
+Required correction checks include `cargo build -p andromeda-entry --features ffxiv` and `cargo build -p andromeda-lib --features ffxiv`, plus the feature-disabled entry build and fresh-process preload probes. The entry feature composes only the optional early compatibility plan; the payload feature independently composes the optional post-load adapter/API. These commands and probes prove compilation and fixture boundaries, not native FFXIV injection.
 
 `cargo check --workspace --no-default-features` alone is **not** isolation proof: workspace selection still includes concrete adapter members. Inspect the selected runtime dependency graph and execute the no-adapter success path. Windows GNU cross-checks and Wine remain supplements, not substitutes for native Windows DLL/hook validation.
 
@@ -312,10 +344,10 @@ Expected post-migration core checks include `cargo check -p andromeda-lib --no-d
 - Separate mechanical extraction from intentional activation-policy changes, with reviewable commits/checkpoints and fresh-process native probes. Do not attempt rollback by unloading live hooked DLLs.
 - Keep default F12/config migration, truthful plugin inventory, common memory/scan semantics, no native hot-unload, and verified-build gating intact.
 - A wire-layout change, cross-thread cleanup requirement, unresolved pre-payload patch timing, or reverse dependency is a stop-and-review condition—not permission to hide the issue behind another global singleton or generic `game_api` name.
-- No new production game, Vulkan/DX9 implementation, native egui ABI, or FFXIV enablement is included in this refactor.
+- No production verified-build activation, Vulkan/DX9 implementation, or native egui ABI is included in this refactor. The early FFXIV compatibility crate is optional OS-compatibility composition, not production game trust.
 
 ## Notes
 
 - 2026-10-23: Confirmed the two line-cap violations directly with a first-party workspace/example/script scan; external downloaded packages and build output were excluded explicitly. `ref:ses_e98844fcaffeETXWBVvzHNb3jK`
-- 2026-10-23: The approved migration began after baseline commit `319a5bc`. Phase 2 mechanical SDK/loader extraction, Phase 3 generic adapter contracts/registry, and Phase 4 contract/adapter/bootstrap extraction are complete. Phase 5.1 is the next planned task; native Windows/game proof remains unchanged and is not implied by the migration logs.
+- 2026-10-23: The approved migration began after baseline commit `319a5bc`. Phase 2 mechanical SDK/loader extraction, Phase 3 generic adapter contracts, and the Phase 4 contract/runtime extraction remain recorded. The user correction restored the optional pre-payload FFXIV plan; Gate 1 accepted the correction and Phase 5 may resume at its planned boundary. Native FFXIV injection proof remains absent.
 - 2026-10-23: Plan review identified dependency-guard rollout and bootstrap-consumer migration ordering issues. Reconciled by freezing legacy violations temporarily and migrating bootstrap/patch ownership before deleting legacy APIs or asserting framework-only isolation. `ref:ses_e988e5692ffetJwffCMaJmQF2W`

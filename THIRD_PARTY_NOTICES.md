@@ -11,6 +11,7 @@ recorded in `docs/references/ffxiv-client-structs.md`.
   native classes."
 - **URL:** <https://github.com/aers/FFXIVClientStructs>
 - **Ref used:** `main` @ `cbc865fb8a24b434db4437daa565e024e4285f7b`
+- **Pinned URL:** <https://github.com/aers/FFXIVClientStructs/tree/cbc865fb8a24b434db4437daa565e024e4285f7b>
 - **License:** MIT
 
   **Full license text (verbatim from upstream `LICENSE`):**
@@ -44,14 +45,20 @@ recorded in `docs/references/ffxiv-client-structs.md`.
   derived from this project. Any redistribution of derived offsets/data requires inclusion of the
   above MIT copyright and permission notice.
 
-## Dalamud (reference only — no source copied)
+## Dalamud (pinned behavioral reference only — no source copied)
 
 - **Project:** goatcorp/Dalamud — "FFXIV plugin development framework and API."
 - **URL:** <https://github.com/goatcorp/Dalamud>
 - **License:** AGPL-3.0 (referenced for behavior only; **no code is copied**).
 
-  Dalamud was consulted for behavioral patterns only. No Dalamud source was copied
-  into the adapter or distributed with this project.
+- **Ref consulted:** `b4bc561275d30bcade7b172f21dc6a41c19f0d51`
+- **Pinned URL:** <https://github.com/goatcorp/Dalamud/tree/b4bc561275d30bcade7b172f21dc6a41c19f0d51>
+
+  `xivfixes.cpp` at that reference was consulted for historical behavior only.
+  It uses `SymInitialize` and a global-import strategy; it is not the source of
+  Andromeda's independently restored `SymFromAddr`, global `OpenProcess`, and
+  main-image IAT policies. No Dalamud source was copied into this repository or
+  distributed with it, and no PDB metadata edits were derived from it.
 
 ## Upstream data version
 
