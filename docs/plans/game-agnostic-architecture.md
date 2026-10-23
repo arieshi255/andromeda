@@ -1,6 +1,6 @@
 ---
-status: not-started
-phase: 2
+status: in-progress
+phase: 3
 updated: 2026-10-23
 ---
 
@@ -9,7 +9,9 @@ updated: 2026-10-23
 ## Goal
 Make Andromeda's framework independent of any game, isolate game implementations and public game APIs behind explicit adapter boundaries, and keep every first-party code file at or below 2,000 physical lines.
 
-This is a refactoring proposal, not an implementation or approval record. No runtime code was changed while preparing it.
+This began as a refactoring proposal. The implementation status and evidence below
+are updated as the approved migration proceeds; they do not claim that the target
+architecture is complete.
 
 ## Context & Decisions
 
@@ -27,7 +29,10 @@ Delegation references above identify the read-only repository audit and architec
 
 ## 1. Current problems and measured baseline
 
-Counts are physical lines in the current working tree, including untracked first-party files, comments, blank lines, and inline tests. They are not estimates of executable statements.
+These are the historical Phase 1 physical-line counts, including untracked
+first-party files, comments, blank lines, and inline tests. They are not estimates
+of executable statements and are retained for comparison; the Phase 2 result is
+recorded separately below.
 
 | Current file | Lines | Responsibilities to separate |
 |---|---:|---|
@@ -188,19 +193,33 @@ The current unconditional process/symbol interception is not a behavior to prese
 - [x] 1.2 Trace game leakage through bootstrap, runtime, common services, C declarations, and Rust SDK. `ref:ses_e98844fcaffeETXWBVvzHNb3jK`
 - [x] 1.3 Propose dependency direction, adapter ownership, source/wire migration, and startup-order constraints. `ref:ses_e988e5692ffetJwffCMaJmQF2W`
 
-## Phase 2: Baseline, boundaries, and size guard [PENDING]
+## Phase 2: Baseline, boundaries, and size guard [COMPLETE]
 
-- [ ] **2.1 Approve the target boundaries and compatibility/startup policy, then capture fresh baseline evidence before any runtime edits.** ← CURRENT
-- [ ] 2.2 Freeze C/Rust layout/negotiation fixtures, compiled example-plugin behavior, F12/main-window behavior, session revocation, native continuation forwarding, and current adapter activation boundaries.
-- [ ] 2.3 Mechanically split the two oversized files by responsibility, moving feature-owned tests with their implementation; keep behavior changes out of these commits.
-- [ ] 2.4 Add a source-size check that discovers all first-party workspace crates, examples, maintained headers, and scripts, including newly added files; fail above 2,000 physical lines.
-- [ ] 2.5 Add dependency/source-boundary checks with a frozen, explicit legacy-violation ratchet: permit only enumerated existing violations, reject new ones, and remove each allowance in Phases 3–4. The final rules allow only the composition-root dependency on concrete adapters. Document exact external/vendor exclusions; no blanket generated-code or test exemption.
+- [x] **2.1 Approve the target boundaries and compatibility/startup policy, then capture fresh baseline evidence before runtime migration.** The frozen baseline is commit `319a5bc`; its four logs are `/tmp/opencode/andromeda-migration/baseline-{check,wine,portable,plugin}.log`. The baseline excludes the untracked DLL/libmem binary-package directories, which were preserved.
+- [x] 2.2 Preserve the existing C/Rust layout and negotiation fixtures, compiled example-plugin behavior, F12/main-window behavior, session revocation, native continuation forwarding, and adapter activation boundaries. This freezes the existing checks and historical ABI fixtures; it does **not** create or claim newly committed golden binary artifacts.
+- [x] 2.3 Mechanically split the SDK and loader oversized files by responsibility, moving feature-owned tests with their implementation. The Phase 2 extraction is mechanical: it does not renegotiate the ABI or change runtime behavior.
+- [x] 2.4 Add `scripts/check_architecture.py` and its CI workflow. The guard discovers maintained first-party sources, enforces the 2,000-physical-line cap, and has positive/negative self-tests. The captured Phase 2 repository scan covered 84 maintained source files in 7 workspace crates.
+- [x] 2.5 Add dependency/source-boundary checks with a frozen, explicit legacy-violation ratchet. The reconciled Phase 2 ratchet records 84 remaining FFXIV source allowances and 2 dependency-edge allowances; these are tracked migration debt, not evidence that the repository is already game-agnostic. No blanket generated-code or test exemption was added.
+
+Phase 2 validation logs are `/tmp/opencode/andromeda-migration/phase2-{check,wine,portable,plugin,guard-tests,guard,fmt}.log`.
+The guard self-test log records 11 tests, including positive and negative
+boundary/size/ratchet cases, and the captured repository guard log records a pass.
+The parent independently reran the workspace check, Windows suites, plugin probes,
+scoped formatting, and both guard checks after loader cleanup and ratchet reconciliation;
+all passed. Portable ABI/SDK evidence remains valid because that code was unchanged.
+
+The extracted files are within the hard cap. The current measured maxima are
+`andromeda-sdk/src/tests.rs` at 851 lines and
+`andromeda-lib/src/plugins/loader/tests.rs` at 1,117 lines; the largest
+non-test implementation files are `andromeda-sdk/src/ui.rs` at 261 lines and
+`andromeda-lib/src/plugins/loader/dispatch.rs` at 337 lines. The old 2,026-line
+SDK and 2,219-line loader entries above remain historical baseline measurements.
 
 Acceptance: both current size violations are eliminated with no size exemptions; guards reject deliberate size violations and new dependency violations, and baseline behavior still passes. Existing dependency violations remain individually tracked until their scheduled removal. Merely moving an oversized file into a new directory does not pass.
 
 ## Phase 3: Generic adapter and interface infrastructure [PENDING]
 
-- [ ] 3.1 Introduce neutral adapter IDs, observations, lifecycle outcomes, service access, and UI-request contracts in common.
+- [ ] **3.1 Introduce neutral adapter IDs, observations, lifecycle outcomes, service access, and UI-request contracts in common.** ← CURRENT
 - [ ] 3.2 Implement runtime registry/selection/publication without FFXIV branches, with deterministic ambiguity/conflict handling.
 - [ ] 3.3 Route common and game interface lookup through session-safe generic registration; replace the FFXIV singleton/namespace switch without altering wire signatures.
 - [ ] 3.4 Evaluate plugin game/build requirements through the selected adapter's policy and published capabilities, not a framework-specific version parser or an unconditional "any game constraint means inactive" shortcut.
@@ -255,7 +274,7 @@ Expected post-migration core checks include `cargo check -p andromeda-lib --no-d
 
 ## Execution constraints and stop conditions
 
-- Plan approval precedes implementation. Preserve the existing dirty working tree; never reset unrelated work.
+- Plan approval preceded implementation. Preserve the existing dirty working tree; never reset unrelated work.
 - Sequence contract changes before dependent writers; parallel lanes must have disjoint write scopes and one named validation owner.
 - Separate mechanical extraction from intentional activation-policy changes, with reviewable commits/checkpoints and fresh-process native probes. Do not attempt rollback by unloading live hooked DLLs.
 - Keep default F12/config migration, truthful plugin inventory, common memory/scan semantics, no native hot-unload, and verified-build gating intact.
@@ -265,5 +284,5 @@ Expected post-migration core checks include `cargo check -p andromeda-lib --no-d
 ## Notes
 
 - 2026-10-23: Confirmed the two line-cap violations directly with a first-party workspace/example/script scan; external downloaded packages and build output were excluded explicitly. `ref:ses_e98844fcaffeETXWBVvzHNb3jK`
-- 2026-10-23: Existing runtime evidence remains historical baseline evidence in `docs/design/implementation-checkpoint.md`; this planning-only turn did not rerun runtime tests or establish new native support.
+- 2026-10-23: The approved migration began after baseline commit `319a5bc`. Phase 2 mechanical SDK/loader extraction, the source-size guard, and the dependency/source ratchet are implemented; Phase 3 begins with internal adapter contracts and a generic registry. Native Windows/game proof remains unchanged and is not implied by the Phase 2 logs.
 - 2026-10-23: Plan review identified dependency-guard rollout and bootstrap-consumer migration ordering issues. Reconciled by freezing legacy violations temporarily and migrating bootstrap/patch ownership before deleting legacy APIs or asserting framework-only isolation. `ref:ses_e988e5692ffetJwffCMaJmQF2W`

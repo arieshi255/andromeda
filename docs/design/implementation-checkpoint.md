@@ -1,9 +1,11 @@
 # Implementation Checkpoint
 
-Status: current integration checkpoint with reconciled evidence (2026-10-23).
+Status: current integration and migration checkpoint with reconciled evidence
+(2026-10-23).
 The earlier plan is superseded by the user-selected order: lifecycle/input,
 common services, then a build-gated FFXIV adapter. This is not a claim of full
-native Windows/game support or a completed full MVP.
+native Windows/game support, a completed full MVP, or completed game-agnostic
+separation.
 
 ## Accepted references
 
@@ -15,6 +17,19 @@ native Windows/game support or a completed full MVP.
   dependency-free ABI declarations.
 
 ## Current implementation
+
+- The approved game-agnostic migration has started from frozen baseline commit
+  `319a5bc`. Phase 2 mechanically split `andromeda-sdk/src/lib.rs` and
+  `andromeda-lib/src/plugins/loader.rs` into cohesive modules, added the
+  source-size/dependency guard and CI workflow, and retained the existing public
+  API, ABI fixtures, and behavior checks. This was not an ABI renegotiation or an
+  FFXIV decoupling.
+- The historical oversized-file measurements remain in
+  `docs/plans/game-agnostic-architecture.md`. Current extracted maxima are
+  `andromeda-sdk/src/tests.rs` (851 lines) and
+  `andromeda-lib/src/plugins/loader/tests.rs` (1,117 lines); implementation
+  maxima are 261 and 337 lines respectively. The hard 2,000-line cap is guarded
+  across the maintained source set.
 
 - `andromeda-common/src/services` owns the runtime common-service
   implementation, and `andromeda-lib/src/plugins/common_api.rs` owns the C ABI
@@ -54,6 +69,12 @@ native Windows/game support or a completed full MVP.
   existing UI path. Native plugin DLLs remain resident rather than being
   unsafely unloaded.
 
+The generic layers still contain explicit FFXIV declarations and policy. The
+Phase 2 guard records 85 remaining FFXIV source allowances and 2 dependency-edge
+allowances, all scheduled migration debt. Phase 3 is pending and starts with
+neutral adapter contracts and a generic registry; no framework-only or
+FFXIV-decoupled claim is made here.
+
 ## Evidence
 
 - `cargo check --workspace` exits zero. The current captured log is
@@ -79,6 +100,23 @@ native Windows/game support or a completed full MVP.
   `andromeda-common/src/utils/win32.rs` chain, which was not changed. Scoped
   diff/whitespace checks pass. The previously raised librarian credit issue is
   resolved; no documentation credit blocker remains.
+
+### Phase 2 migration evidence
+
+- The frozen baseline logs are `/tmp/opencode/andromeda-migration/baseline-{check,wine,portable,plugin}.log`.
+  They passed before migration from commit `319a5bc`; the untracked DLL/libmem
+  binary-package directories were excluded from that commit and preserved.
+- Phase 2 logs are `/tmp/opencode/andromeda-migration/phase2-{check,wine,portable,plugin,guard-tests,guard,fmt}.log`.
+  The captured common suite has 26 passing tests, the portable ABI/SDK suites
+  have 4 and 10 passing tests, and the plugin probes pass. The captured host
+  suite has 58 passing tests after the loader extraction. The guard self-test
+  log records 11 passing tests and the captured repository guard pass covers 84
+  maintained source files in 7 workspace crates.
+- The baseline fixtures and existing ABI checks were retained; no new golden
+  binary artifact was committed or used as evidence. After loader cleanup and
+  ratchet reconciliation, the parent independently reran the workspace check,
+  26 common and 58 host tests, plugin probes, scoped formatting, and both guard
+  checks; all passed. The final ratchet tracks 84 source allowances and 2 edges.
 
 ## Reproduction commands
 
@@ -118,9 +156,8 @@ duplicated in this checkpoint.
 
 ## Next step
 
-The user's game-agnostic separation request supersedes the prior implementation
-next step. Review `docs/plans/game-agnostic-architecture.md` before further
-runtime changes; it covers dependency isolation, adapter ownership, and the
-2,000-line code-file limit. Implementation is not yet approved or started.
-Native Windows smoke and exact FFXIV binary verification remain outstanding;
-the empty verified-build gate is unchanged.
+Approval has been received and Phase 2 is implemented and verified. Begin Phase 3 with the
+internal adapter contracts and generic registry described in
+`docs/plans/game-agnostic-architecture.md`. Native Windows smoke and exact FFXIV
+binary verification remain outstanding; the empty verified-build gate is
+unchanged.

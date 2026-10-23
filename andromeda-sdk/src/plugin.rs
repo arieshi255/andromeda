@@ -1,0 +1,162 @@
+use andromeda_abi::{
+  ABI_MAJOR, ABI_MINOR, AN_OK, AN_STATUS_BUFFER_TOO_SMALL, AN_STATUS_FAULT, AN_STATUS_NOT_READY, AN_STATUS_VERSION,
+  AnHeader, AnHostV1, AnPluginV1, AnStatus
+};
+use core::ffi::c_void;
+use core::mem::size_of;
+use core::ptr;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use crate::host::Host;
+use crate::interface::checked_table_header;
+use crate::status::{Result, Status, invalid};
+use crate::ui::UiFrame;
+
+/// A plugin implemented entirely in Rust but exported only through the C ABI.
+pub trait Plugin: Default + 'static {
+  fn start(&mut self, _host: &Host<'_>) -> Result<()> {
+    Ok(())
+  }
+
+  fn frame(&mut self, ui: &mut UiFrame<'_>) -> Result<()>;
+
+  fn stop(&mut self, _reason: u32) -> Result<()> {
+    Ok(())
+  }
+}
+
+struct PluginSlot<P: Plugin> {
+  plugin: P,
+  host: *const AnHostV1
+}
+
+fn entry_inner<P: Plugin>(
+  requested_major: u32,
+  host: *const AnHeader,
+  out_plugin: *mut c_void,
+  capacity: u32
+) -> Result<()> {
+  if requested_major != ABI_MAJOR {
+    return Err(Status(AN_STATUS_VERSION));
+  }
+  if host.is_null() || out_plugin.is_null() {
+    return Err(invalid());
+  }
+  if capacity < size_of::<AnPluginV1>() as u32 {
+    return Err(Status(AN_STATUS_BUFFER_TOO_SMALL));
+  }
+  let host = host.cast::<AnHostV1>();
+  let _host_header_size = checked_table_header(host, ABI_MAJOR, 0)?;
+  let slot = Box::new(PluginSlot {
+    plugin: P::default(),
+    host: ptr::null()
+  });
+  let context = Box::into_raw(slot).cast::<c_void>();
+  let descriptor = AnPluginV1 {
+    header: AnHeader {
+      struct_size: size_of::<AnPluginV1>() as u32,
+      major: ABI_MAJOR,
+      minor: ABI_MINOR
+    },
+    plugin_context: context,
+    start: Some(start_callback::<P>),
+    frame: Some(frame_callback::<P>),
+    stop: Some(stop_callback::<P>)
+  };
+  // All validation and fallible construction precede this bounded copy. The
+  // descriptor is complete, so no caller bytes are touched on any error path.
+  unsafe {
+    ptr::copy_nonoverlapping(
+      (&descriptor as *const AnPluginV1).cast::<u8>(),
+      out_plugin.cast::<u8>(),
+      size_of::<AnPluginV1>()
+    )
+  }
+  Ok(())
+}
+
+/// C export implementation used by [`export_plugin!`].
+pub unsafe fn entry<P: Plugin>(
+  requested_major: u32,
+  host: *const AnHeader,
+  out_plugin: *mut c_void,
+  capacity: u32
+) -> AnStatus {
+  match catch_unwind(AssertUnwindSafe(|| {
+    entry_inner::<P>(requested_major, host, out_plugin, capacity)
+  })) {
+    Ok(Ok(())) => AN_OK,
+    Ok(Err(status)) => status.raw(),
+    Err(_) => AN_STATUS_FAULT
+  }
+}
+
+unsafe extern "C" fn start_callback<P: Plugin>(context: *mut c_void, host: *const AnHostV1) -> AnStatus {
+  let result = catch_unwind(AssertUnwindSafe(|| {
+    if context.is_null() {
+      return Err(invalid());
+    }
+    let slot = unsafe { &mut *(context.cast::<PluginSlot<P>>()) };
+    let host = unsafe { Host::from_raw(host) }?;
+    slot.host = host.ptr;
+    slot.plugin.start(&host)
+  }));
+  match result {
+    Ok(Ok(())) => AN_OK,
+    Ok(Err(status)) => status.raw(),
+    Err(_) => AN_STATUS_FAULT
+  }
+}
+
+unsafe extern "C" fn frame_callback<P: Plugin>(context: *mut c_void, frame_token: u64, scope_token: u64) -> AnStatus {
+  let result = catch_unwind(AssertUnwindSafe(|| {
+    if context.is_null() {
+      return Err(invalid());
+    }
+    let slot = unsafe { &mut *(context.cast::<PluginSlot<P>>()) };
+    if slot.host.is_null() {
+      return Err(Status(AN_STATUS_NOT_READY));
+    }
+    let host = unsafe { Host::from_raw(slot.host) }?;
+    let ui = host.ui()?;
+    // The only construction of the frame is at this validated callback boundary.
+    let mut frame = ui.frame(frame_token, scope_token);
+    slot.plugin.frame(&mut frame)
+  }));
+  match result {
+    Ok(Ok(())) => AN_OK,
+    Ok(Err(status)) => status.raw(),
+    Err(_) => AN_STATUS_FAULT
+  }
+}
+
+unsafe extern "C" fn stop_callback<P: Plugin>(context: *mut c_void, reason: u32) -> AnStatus {
+  let result = catch_unwind(AssertUnwindSafe(|| {
+    if context.is_null() {
+      return Err(invalid());
+    }
+    let slot = unsafe { &mut *(context.cast::<PluginSlot<P>>()) };
+    slot.plugin.stop(reason)
+  }));
+  match result {
+    Ok(Ok(())) => AN_OK,
+    Ok(Err(status)) => status.raw(),
+    Err(_) => AN_STATUS_FAULT
+  }
+}
+
+/// Generate the sole C ABI export for a Rust plugin type.
+#[macro_export]
+macro_rules! export_plugin {
+  ($plugin:ty) => {
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn andromeda_plugin_entry(
+      requested_major: u32,
+      host: *const $crate::AnHeader,
+      out_plugin: *mut ::core::ffi::c_void,
+      capacity: u32
+    ) -> $crate::AnStatus {
+      $crate::entry::<$plugin>(requested_major, host, out_plugin, capacity)
+    }
+  };
+}

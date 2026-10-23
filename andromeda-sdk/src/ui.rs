@@ -1,0 +1,261 @@
+use andromeda_abi::{
+  self as abi, AN_OK, AN_STATUS_FAULT, AN_STATUS_INVALID_ARGUMENT, AN_STATUS_STALE, AnStatus, AnUiV1
+};
+use core::ffi::c_void;
+use core::marker::PhantomData;
+use core::mem::offset_of;
+use core::num::NonZeroU64;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::rc::Rc;
+
+use crate::interface::{UiTableRaw, borrowed_str, read_field};
+use crate::status::{Result, invalid, result_from_status, unsupported};
+
+/// A borrowed, non-empty widget identifier. Zero is reserved and rejected.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct Id(NonZeroU64);
+
+impl Id {
+  pub const fn new(value: u64) -> Option<Self> {
+    match NonZeroU64::new(value) {
+      Some(value) => Some(Self(value)),
+      None => None
+    }
+  }
+
+  pub const fn get(self) -> u64 {
+    self.0.get()
+  }
+}
+
+/// A validated, borrowed UI table. A table prefix may omit newer nullable
+/// functions; each method checks its own field end before reading it.
+pub struct UiTable<'a> {
+  pub(crate) raw: UiTableRaw,
+  pub(crate) _lifetime: PhantomData<&'a AnUiV1>,
+  pub(crate) _not_send: PhantomData<Rc<()>>
+}
+
+impl<'a> UiTable<'a> {
+  pub(crate) fn from_raw(raw: UiTableRaw) -> Self {
+    Self {
+      raw,
+      _lifetime: PhantomData,
+      _not_send: PhantomData
+    }
+  }
+
+  fn function<F: Copy>(&self, field: usize) -> Result<Option<F>> {
+    read_field(self.raw.ptr.cast::<u8>(), self.raw.size, field)
+  }
+
+  pub(crate) fn frame(self, frame_token: u64, scope_token: u64) -> UiFrame<'a> {
+    // The only safe constructor for a frame is this host-validated table path;
+    // the public raw constructor is deliberately absent.
+    unsafe { UiFrame::from_validated(self.raw, frame_token, scope_token) }
+  }
+}
+
+/// A frame-scoped UI facade. It is intentionally neither `Send` nor `Sync`, and
+/// it cannot be constructed from safe application code or retained by the host.
+pub struct UiFrame<'a> {
+  raw: UiTableRaw,
+  frame_token: u64,
+  scope_token: u64,
+  _lifetime: PhantomData<&'a mut ()>,
+  _not_send: PhantomData<Rc<()>>
+}
+
+impl<'a> UiFrame<'a> {
+  unsafe fn from_validated(raw: UiTableRaw, frame_token: u64, scope_token: u64) -> Self {
+    Self {
+      raw,
+      frame_token,
+      scope_token,
+      _lifetime: PhantomData,
+      _not_send: PhantomData
+    }
+  }
+
+  fn panel_function(&self) -> Result<abi::AnUiPanelFn> {
+    self
+      .table()
+      .function::<abi::AnUiPanelFn>(offset_of!(AnUiV1, panel))?
+      .ok_or(unsupported())
+  }
+
+  fn table(&self) -> UiTable<'a> {
+    UiTable {
+      raw: self.raw,
+      _lifetime: PhantomData,
+      _not_send: PhantomData
+    }
+  }
+
+  fn label_impl(&mut self, scope_token: u64, text: &str) -> Result<()> {
+    let function = self
+      .table()
+      .function::<abi::AnUiLabelFn>(offset_of!(AnUiV1, label))?
+      .ok_or(unsupported())?;
+    result_from_status(unsafe { function(self.frame_token, scope_token, borrowed_str(text)) })
+  }
+
+  fn button_impl(&mut self, scope_token: u64, id: Id, text: &str) -> Result<bool> {
+    let function = self
+      .table()
+      .function::<abi::AnUiButtonFn>(offset_of!(AnUiV1, button))?
+      .ok_or(unsupported())?;
+    let mut clicked = 0u8;
+    result_from_status(unsafe {
+      function(
+        self.frame_token,
+        scope_token,
+        id.get(),
+        borrowed_str(text),
+        &mut clicked
+      )
+    })?;
+    Ok(clicked != 0)
+  }
+
+  fn checkbox_impl(&mut self, scope_token: u64, id: Id, text: &str, value: &mut bool) -> Result<()> {
+    let function = self
+      .table()
+      .function::<abi::AnUiCheckboxFn>(offset_of!(AnUiV1, checkbox))?
+      .ok_or(unsupported())?;
+    let mut raw_value = u8::from(*value);
+    result_from_status(unsafe {
+      function(
+        self.frame_token,
+        scope_token,
+        id.get(),
+        borrowed_str(text),
+        &mut raw_value
+      )
+    })?;
+    *value = raw_value != 0;
+    Ok(())
+  }
+
+  fn slider_impl(&mut self, scope_token: u64, id: Id, text: &str, value: &mut f32, min: f32, max: f32) -> Result<()> {
+    let function = self
+      .table()
+      .function::<abi::AnUiSliderF32Fn>(offset_of!(AnUiV1, slider_f32))?
+      .ok_or(unsupported())?;
+    result_from_status(unsafe {
+      function(
+        self.frame_token,
+        scope_token,
+        id.get(),
+        borrowed_str(text),
+        value,
+        min,
+        max
+      )
+    })
+  }
+
+  pub fn label(&mut self, text: &str) -> Result<()> {
+    self.label_impl(self.scope_token, text)
+  }
+
+  pub fn button(&mut self, id: Id, text: &str) -> Result<bool> {
+    self.button_impl(self.scope_token, id, text)
+  }
+
+  pub fn checkbox(&mut self, id: Id, text: &str, value: &mut bool) -> Result<()> {
+    self.checkbox_impl(self.scope_token, id, text, value)
+  }
+
+  pub fn slider_f32(&mut self, id: Id, text: &str, value: &mut f32, min: f32, max: f32) -> Result<()> {
+    if !min.is_finite() || !max.is_finite() || min > max {
+      return Err(invalid());
+    }
+    self.slider_impl(self.scope_token, id, text, value, min, max)
+  }
+
+  pub fn panel<F>(&mut self, id: Id, title: &str, body: F) -> Result<()>
+  where
+    F: for<'scope> FnOnce(&mut UiScope<'scope>) -> Result<()>
+  {
+    let function = self.panel_function()?;
+    let mut call = PanelCall {
+      table: self.raw,
+      callback: Some(body)
+    };
+    result_from_status(unsafe {
+      function(
+        self.frame_token,
+        self.scope_token,
+        id.get(),
+        borrowed_str(title),
+        Some(panel_trampoline::<F>),
+        (&mut call as *mut PanelCall<F>).cast::<c_void>()
+      )
+    })
+  }
+}
+
+/// The synchronous scope passed to a panel closure.
+pub struct UiScope<'a> {
+  frame_token: u64,
+  scope_token: u64,
+  table: UiTableRaw,
+  _lifetime: PhantomData<&'a mut ()>,
+  _not_send: PhantomData<Rc<()>>
+}
+
+impl<'a> UiScope<'a> {
+  fn frame(&mut self) -> UiFrame<'a> {
+    unsafe { UiFrame::from_validated(self.table, self.frame_token, self.scope_token) }
+  }
+
+  pub fn label(&mut self, text: &str) -> Result<()> {
+    self.frame().label(text)
+  }
+
+  pub fn button(&mut self, id: Id, text: &str) -> Result<bool> {
+    self.frame().button(id, text)
+  }
+
+  pub fn checkbox(&mut self, id: Id, text: &str, value: &mut bool) -> Result<()> {
+    self.frame().checkbox(id, text, value)
+  }
+
+  pub fn slider_f32(&mut self, id: Id, text: &str, value: &mut f32, min: f32, max: f32) -> Result<()> {
+    self.frame().slider_f32(id, text, value, min, max)
+  }
+}
+
+struct PanelCall<F> {
+  table: UiTableRaw,
+  callback: Option<F>
+}
+
+unsafe extern "C" fn panel_trampoline<F>(frame_token: u64, scope_token: u64, user: *mut c_void) -> AnStatus
+where
+  F: for<'scope> FnOnce(&mut UiScope<'scope>) -> Result<()>
+{
+  if user.is_null() {
+    return AN_STATUS_INVALID_ARGUMENT;
+  }
+  let call = unsafe { &mut *(user.cast::<PanelCall<F>>()) };
+  let Some(callback) = call.callback.take() else {
+    return AN_STATUS_STALE;
+  };
+  let result = catch_unwind(AssertUnwindSafe(|| {
+    let mut scope = UiScope {
+      frame_token,
+      scope_token,
+      table: call.table,
+      _lifetime: PhantomData,
+      _not_send: PhantomData
+    };
+    callback(&mut scope)
+  }));
+  match result {
+    Ok(Ok(())) => AN_OK,
+    Ok(Err(status)) => status.raw(),
+    Err(_) => AN_STATUS_FAULT
+  }
+}

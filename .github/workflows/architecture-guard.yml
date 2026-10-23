@@ -1,0 +1,15 @@
+name: architecture-guard
+
+on:
+  pull_request:
+  push:
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Python guard self-tests
+        run: python3 scripts/check_architecture.py --self-test
+      - name: Check source size and boundaries
+        run: python3 scripts/check_architecture.py

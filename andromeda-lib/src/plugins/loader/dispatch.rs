@@ -1,0 +1,337 @@
+use std::{
+  ffi::c_void,
+  mem::{MaybeUninit, size_of},
+  path::Path,
+  ptr,
+  sync::Arc,
+  thread
+};
+
+use andromeda_abi::{ABI_MAJOR, AN_OK, AN_STATUS_NOT_READY, AnHeader, AnStatus, AnStr};
+
+use crate::ui::plugin_api::with_scope;
+
+use super::super::inventory::PluginState;
+use super::{catalog::*, discovery::*, interfaces::*, model::*, parser::parse_plugin_descriptor};
+
+thread_local! {
+  static DISPATCHING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+struct DispatchGuard;
+
+impl DispatchGuard {
+  fn enter() -> Option<Self> {
+    DISPATCHING.with(|dispatching| if dispatching.replace(true) { None } else { Some(Self) })
+  }
+}
+
+impl Drop for DispatchGuard {
+  fn drop(&mut self) {
+    DISPATCHING.with(|dispatching| dispatching.set(false));
+  }
+}
+
+pub(super) fn owns_render_thread() -> bool {
+  let current = thread::current().id();
+  let (accepted, owner) = {
+    let mut manager = lock_manager();
+    match manager.render_owner {
+      Some(owner) => (owner == current, Some(owner)),
+      None => {
+        manager.render_owner = Some(current);
+        (true, None)
+      }
+    }
+  };
+  if !accepted {
+    log_message(format!(
+      "render dispatch rejected on non-owner thread {current:?}; owner={owner:?}"
+    ));
+  }
+  accepted
+}
+
+pub(super) fn take_restart_notice() -> bool {
+  let mut manager = lock_manager();
+  let pending = manager.restart_notice_pending;
+  manager.restart_notice_pending = false;
+  pending
+}
+
+pub fn draw_plugins(ctx: &egui::Context) {
+  if !owns_render_thread() {
+    return;
+  }
+  let Some(_dispatch_guard) = DispatchGuard::enter() else {
+    log_message("reentrant plugin dispatch rejected");
+    return;
+  };
+  if take_restart_notice() {
+    log_message("render owner changed; resident plugin contexts quarantined, restart required");
+  }
+  let pending = {
+    let mut manager = lock_manager();
+    let mut pending = manager.pending.drain(..).collect::<Vec<_>>();
+    pending.sort_by(|left, right| left.manifest.id.cmp(&right.manifest.id));
+    pending
+  };
+  for candidate in pending {
+    activate_candidate(candidate);
+  }
+
+  stop_requested_plugins();
+  let active = take_active_plugins();
+  for mut record in active {
+    if record.session.is_revoked() {
+      record.lifecycle = Lifecycle::Quarantined;
+      record.restart_required = true;
+      record.detail = Some("session revoked; restart required".to_string());
+      insert_record(record);
+      continue;
+    }
+    let status = with_scope(ctx, record.session.id, |frame_token, scope_token| unsafe {
+      call_frame(&record, frame_token, scope_token)
+    });
+    record.frame_calls = record.frame_calls.saturating_add(1);
+    if record.session.is_revoked() {
+      record.lifecycle = Lifecycle::Quarantined;
+      record.restart_required = true;
+      record.detail = Some("session revoked during frame; restart required".to_string());
+      insert_record(record);
+    } else if status != AN_OK {
+      quarantine(record, format!("frame returned status {status}"));
+    } else if consume_disable_request(&record.id) {
+      normal_stop(record);
+    } else {
+      record.lifecycle = Lifecycle::Active;
+      lock_manager().plugins.insert(record.id.clone(), record);
+    }
+  }
+}
+
+pub(super) unsafe fn call_frame(record: &PluginRecord, frame_token: u64, scope_token: u64) -> AnStatus {
+  let Some(descriptor) = record.descriptor else {
+    return AN_STATUS_NOT_READY;
+  };
+  unsafe { (descriptor.frame)(descriptor.context as *mut c_void, frame_token, scope_token) }
+}
+
+pub(super) fn take_active_plugins() -> Vec<PluginRecord> {
+  let mut manager = lock_manager();
+  let active_ids = manager
+    .plugins
+    .iter()
+    .filter_map(|(id, record)| (record.lifecycle == Lifecycle::Active).then_some(id.clone()))
+    .collect::<Vec<_>>();
+  let mut active_ids = active_ids;
+  active_ids.sort();
+  active_ids
+    .into_iter()
+    .filter_map(|id| manager.plugins.remove(&id))
+    .collect()
+}
+
+pub(super) fn stop_requested_plugins() {
+  let requests = {
+    let mut manager = lock_manager();
+    manager.disable_requests.drain(..).collect::<Vec<_>>()
+  };
+  for id in requests {
+    let record = lock_manager().plugins.remove(&id);
+    if let Some(record) = record {
+      if record.lifecycle == Lifecycle::Active || record.lifecycle == Lifecycle::Negotiated {
+        normal_stop(record);
+      } else {
+        record.session.revoke();
+        insert_record(PluginRecord {
+          lifecycle: Lifecycle::Disabled,
+          ..record
+        });
+      }
+    }
+  }
+}
+
+pub(super) fn consume_disable_request(id: &str) -> bool {
+  let mut manager = lock_manager();
+  if let Some(index) = manager.disable_requests.iter().position(|requested| requested == id) {
+    manager.disable_requests.remove(index);
+    true
+  } else {
+    false
+  }
+}
+
+pub(super) fn normal_stop(mut record: PluginRecord) {
+  record.lifecycle = Lifecycle::Draining;
+  if let Some(descriptor) = record.descriptor {
+    record.stop_calls = record.stop_calls.saturating_add(1);
+    let status = unsafe { (descriptor.stop)(descriptor.context as *mut c_void, 0) };
+    if status != AN_OK {
+      log_message(format!("plugin {} stop returned status {status}", record.id));
+    }
+  }
+  record.session.revoke();
+  record.lifecycle = Lifecycle::Disabled;
+  record.detail = Some("disabled; resident module retained".to_string());
+  insert_record(record);
+}
+
+pub(super) fn quarantine(mut record: PluginRecord, reason: String) {
+  log_message(format!("plugin {} quarantined: {reason}", record.id));
+  record.session.revoke();
+  record.lifecycle = Lifecycle::Quarantined;
+  record.detail = Some(reason);
+  insert_record(record);
+}
+
+pub(super) fn insert_record(record: PluginRecord) {
+  let id = record.id.clone();
+  let session = record.session.clone();
+  update_inventory_from_record(&record);
+  let duplicate = {
+    let mut manager = lock_manager();
+    if manager.plugins.contains_key(&id) {
+      true
+    } else {
+      manager.plugins.insert(id.clone(), record);
+      false
+    }
+  };
+  if duplicate {
+    session.revoke();
+    log_message(format!("duplicate plugin id {id} rejected"));
+  }
+}
+
+pub(super) fn activate_candidate(candidate: LoadedCandidate) {
+  let id = candidate.manifest.id.clone();
+  let inventory_key = candidate.inventory_key.clone();
+  if !lock_manager().inventory.contains_key(&inventory_key) {
+    let name = candidate
+      .manifest
+      .name
+      .clone()
+      .filter(|name| !name.is_empty())
+      .unwrap_or_else(|| id.clone());
+    add_inventory(
+      inventory_key.clone(),
+      discovery_view(Path::new("mock.dll"), id.clone(), name, PluginState::Loading, None)
+    );
+  }
+  let mut record = PluginRecord {
+    id: id.clone(),
+    inventory_key,
+    module: candidate.module,
+    session: candidate.session,
+    descriptor: None,
+    lifecycle: Lifecycle::Loaded,
+    frame_calls: 0,
+    stop_calls: 0,
+    restart_required: false,
+    detail: None,
+    inventory_state: None
+  };
+  record.session.bind_owner(thread::current().id());
+  if has_game_constraint(&candidate.manifest) {
+    record.lifecycle = Lifecycle::Disabled;
+    record.detail = Some("game requirement unavailable".to_string());
+    record.inventory_state = Some(PluginState::Incompatible);
+    record.session.revoke();
+    log_message(format!("plugin {id} inactive: no game fingerprint is available"));
+    insert_record(record);
+    return;
+  }
+  if !required_interfaces_available(&record.session, &candidate.manifest.required_interfaces) {
+    record.lifecycle = Lifecycle::Disabled;
+    record.detail = Some("required interface unavailable".to_string());
+    record.inventory_state = Some(PluginState::Incompatible);
+    record.session.revoke();
+    log_message(format!("plugin {id} inactive: required interface unavailable"));
+    insert_record(record);
+    return;
+  }
+  if consume_disable_request(&id) {
+    record.lifecycle = Lifecycle::Disabled;
+    record.detail = Some("disabled before activation".to_string());
+    record.session.revoke();
+    insert_record(record);
+    return;
+  }
+  record.lifecycle = Lifecycle::Negotiated;
+  let mut output = MaybeUninit::<andromeda_abi::AnPluginV1>::uninit();
+  let status = unsafe {
+    record.module.entry.invoke(
+      ABI_MAJOR,
+      record.session.host() as *const AnHeader,
+      output.as_mut_ptr().cast(),
+      size_of::<andromeda_abi::AnPluginV1>() as u32
+    )
+  };
+  if status != AN_OK {
+    record.inventory_state = Some(PluginState::Failed);
+    quarantine(record, format!("entry returned status {status}"));
+    return;
+  }
+  let descriptor = match descriptor_from_raw(output.as_ptr().cast(), size_of::<andromeda_abi::AnPluginV1>() as u32) {
+    Ok(descriptor) => descriptor,
+    Err(status) => {
+      record.inventory_state = Some(PluginState::Failed);
+      quarantine(record, format!("invalid entry descriptor status {status}"));
+      return;
+    }
+  };
+  record.descriptor = Some(descriptor);
+  let status = unsafe { (descriptor.start)(descriptor.context as *mut c_void, record.session.host()) };
+  if status != AN_OK {
+    record.inventory_state = Some(PluginState::Failed);
+    quarantine(record, format!("start returned status {status}"));
+    return;
+  }
+  record.lifecycle = Lifecycle::Active;
+  log_message(format!("plugin {id} active"));
+  insert_record(record);
+}
+
+pub(super) fn required_interfaces_available(session: &Arc<Session>, required: &[RequiredInterface]) -> bool {
+  required.iter().all(|interface| {
+    let mut output = ptr::null();
+    let status = unsafe {
+      host_query(
+        session.context(),
+        an_str(&interface.name),
+        interface.major,
+        interface.min_minor,
+        interface.min_size,
+        &mut output
+      )
+    };
+    status == AN_OK && !output.is_null()
+  })
+}
+
+pub(super) fn descriptor_from_raw(raw: *const u8, available: u32) -> Result<PluginDescriptor, AnStatus> {
+  let parsed = unsafe { parse_plugin_descriptor(raw, available) }?;
+  Ok(PluginDescriptor {
+    context: parsed.context,
+    start: parsed.start,
+    frame: parsed.frame,
+    stop: parsed.stop
+  })
+}
+
+pub(super) fn has_game_constraint(manifest: &PluginManifest) -> bool {
+  manifest.fingerprint.is_some() ||
+    manifest
+      .games
+      .as_ref()
+      .is_some_and(|games| !games.is_empty() || games.iter().any(|game| game.fingerprint.is_some()))
+}
+
+pub(super) fn an_str(value: &str) -> AnStr {
+  AnStr {
+    ptr: value.as_ptr(),
+    len: value.len() as u64
+  }
+}

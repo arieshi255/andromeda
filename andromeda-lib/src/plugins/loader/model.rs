@@ -1,0 +1,211 @@
+pub(super) use andromeda_abi::{
+  AnHeader, AnHostV1, AnPluginFrameFn, AnPluginStartFn, AnPluginStopFn, AnRuntimeV1, AnStatus
+};
+use serde::Deserialize;
+pub(super) use std::{
+  collections::{HashMap, VecDeque},
+  ffi::c_void,
+  path::PathBuf,
+  sync::{
+    Arc, Mutex, OnceLock,
+    atomic::{AtomicBool, AtomicU64, Ordering}
+  },
+  thread::ThreadId
+};
+
+pub(super) use super::super::inventory::{PluginState, PluginView};
+
+pub(super) type EntryFn = unsafe extern "C" fn(u32, *const AnHeader, *mut c_void, u32) -> AnStatus;
+
+pub(super) const PE_AMD64_MACHINE: u16 = 0x8664;
+pub(super) const PE32_PLUS_MAGIC: u16 = 0x20b;
+pub(super) const MAX_HOST_STRING: u64 = 64 * 1024;
+
+#[derive(Clone, Debug, Deserialize)]
+pub(super) struct RequiredInterface {
+  pub(super) name: String,
+  pub(super) major: u32,
+  pub(super) min_minor: u32,
+  pub(super) min_size: u32
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub(super) struct GameConstraint {
+  #[serde(default)]
+  pub(super) fingerprint: Option<String>
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub(super) struct PluginManifest {
+  pub(super) id: String,
+  pub(super) binary: PathBuf,
+  pub(super) abi_major: u32,
+  #[serde(default)]
+  pub(super) name: Option<String>,
+  #[serde(default)]
+  pub(super) required_interfaces: Vec<RequiredInterface>,
+  #[serde(default)]
+  pub(super) games: Option<Vec<GameConstraint>>,
+  #[serde(default)]
+  pub(super) fingerprint: Option<String>
+}
+
+pub(super) struct LoadedModule {
+  // HMODULE is retained as an integer because the manager is moved between the
+  // loader worker and render owner; it is never passed to Rust or unloaded.
+  pub(super) _handle: usize,
+  pub(super) entry: EntryAddress
+}
+
+pub(super) struct ModuleLoadError {
+  pub(super) detail: String,
+  pub(super) resident: bool,
+  pub(super) incompatible: bool
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct EntryAddress(pub(super) usize);
+
+// The address is an OS-resolved code pointer from a resident module. It is
+// invoked only after render-owner dispatch has serialized the callback, and the
+// module handle is intentionally retained until process termination.
+
+impl EntryAddress {
+  pub(super) unsafe fn invoke(
+    self,
+    requested_major: u32,
+    host: *const AnHeader,
+    output: *mut c_void,
+    capacity: u32
+  ) -> AnStatus {
+    let function: EntryFn = unsafe { std::mem::transmute(self.0) };
+    unsafe { function(requested_major, host, output, capacity) }
+  }
+}
+
+pub(super) struct LoadedCandidate {
+  pub(super) manifest: PluginManifest,
+  pub(super) module: LoadedModule,
+  pub(super) session: Arc<Session>,
+  pub(super) inventory_key: String
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Lifecycle {
+  Loaded,
+  Negotiated,
+  Active,
+  Draining,
+  Disabled,
+  Quarantined
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PluginDescriptor {
+  pub(super) context: usize,
+  pub(super) start: AnPluginStartFn,
+  pub(super) frame: AnPluginFrameFn,
+  pub(super) stop: AnPluginStopFn
+}
+
+pub(super) struct PluginRecord {
+  pub(super) id: String,
+  pub(super) inventory_key: String,
+  pub(super) module: LoadedModule,
+  pub(super) session: Arc<Session>,
+  pub(super) descriptor: Option<PluginDescriptor>,
+  pub(super) lifecycle: Lifecycle,
+  pub(super) frame_calls: u64,
+  pub(super) stop_calls: u32,
+  pub(super) restart_required: bool,
+  pub(super) detail: Option<String>,
+  pub(super) inventory_state: Option<PluginState>
+}
+
+pub(super) struct Manager {
+  pub(super) pending: VecDeque<LoadedCandidate>,
+  pub(super) plugins: HashMap<String, PluginRecord>,
+  pub(super) inventory: HashMap<String, PluginView>,
+  pub(super) disable_requests: VecDeque<String>,
+  pub(super) render_owner: Option<ThreadId>,
+  pub(super) restart_notice_pending: bool
+}
+
+impl Manager {
+  pub(super) fn new() -> Self {
+    Self {
+      pending: VecDeque::new(),
+      plugins: HashMap::new(),
+      inventory: HashMap::new(),
+      disable_requests: VecDeque::new(),
+      render_owner: None,
+      restart_notice_pending: false
+    }
+  }
+}
+
+pub(super) struct Session {
+  pub(super) id: u64,
+  pub(super) revoked: AtomicBool,
+  pub(super) context_addr: usize,
+  pub(super) host_addr: usize,
+  pub(super) runtime_addr: usize,
+  pub(super) owner: Mutex<Option<ThreadId>>
+}
+
+impl Session {
+  pub(super) fn context(&self) -> *mut c_void {
+    self.context_addr as *mut c_void
+  }
+
+  pub(super) fn host(&self) -> *const AnHostV1 {
+    self.host_addr as *const AnHostV1
+  }
+
+  pub(super) fn runtime(&self) -> *const AnRuntimeV1 {
+    self.runtime_addr as *const AnRuntimeV1
+  }
+
+  pub(super) fn revoke(&self) {
+    self.revoked.store(true, Ordering::Release);
+    crate::plugins::common_api::revoke_session(self.id);
+  }
+
+  pub(super) fn is_revoked(&self) -> bool {
+    self.revoked.load(Ordering::Acquire)
+  }
+
+  pub(super) fn bind_owner(&self, owner: ThreadId) {
+    *self.owner.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(owner);
+  }
+
+  pub(super) fn owned_by(&self, owner: ThreadId) -> bool {
+    *self.owner.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) == Some(owner)
+  }
+}
+
+#[repr(C)]
+pub(super) struct SessionContext {
+  pub(super) _session_id: u64
+}
+
+pub(super) static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
+pub(super) static SESSIONS: OnceLock<Mutex<HashMap<usize, Arc<Session>>>> = OnceLock::new();
+pub(super) static MANAGER: OnceLock<Mutex<Manager>> = OnceLock::new();
+pub(super) static LOADER_STARTED: OnceLock<()> = OnceLock::new();
+
+pub(super) fn sessions() -> &'static Mutex<HashMap<usize, Arc<Session>>> {
+  SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub(super) fn manager() -> &'static Mutex<Manager> {
+  MANAGER.get_or_init(|| Mutex::new(Manager::new()))
+}
+
+pub(super) fn lock_sessions() -> std::sync::MutexGuard<'static, HashMap<usize, Arc<Session>>> {
+  sessions().lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+pub(super) fn lock_manager() -> std::sync::MutexGuard<'static, Manager> {
+  manager().lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
