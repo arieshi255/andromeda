@@ -2,10 +2,14 @@ use super::{catalog::*, discovery::*, dispatch::*, interfaces::*, model::*, nati
 use andromeda_abi::{
   ABI_MAJOR, ABI_MINOR, AN_OK, AN_STATUS_FAULT, AN_STATUS_INVALID_ARGUMENT, AN_STATUS_NOT_FOUND, AN_STATUS_NOT_READY,
   AN_STATUS_REVOKED, AN_STATUS_STALE, AN_STATUS_VERSION, AnFfxivPlayerV1, AnHeader, AnHostV1, AnMemoryV1,
-  AnPluginFrameFn, AnPluginStartFn, AnPluginStopFn, AnRuntimeV1, AnScanV1, AnStatus, AnStr, AnUiV1
+  AnPluginFrameFn, AnPluginStartFn, AnPluginStopFn, AnScanV1, AnStatus, AnStr
 };
-use std::sync::atomic::AtomicI32;
-use std::sync::{Condvar, OnceLock};
+use andromeda_common::adapters::{
+  ActiveAdapter, AdapterFactory, AdapterServices, BuildIdentity, GameId, GameRequirement, InterfaceProvider,
+  InterfacePublication, InterfaceTable, ProbeResult, ProcessObservation, SessionAccess
+};
+use std::sync::atomic::{AtomicBool, AtomicI32};
+use std::sync::{Arc, Condvar, OnceLock};
 use std::{
   fs,
   mem::{MaybeUninit, offset_of},
@@ -29,6 +33,7 @@ struct AlignedOutput {
 }
 
 fn reset_test_state() {
+  crate::adapters::reset_for_test();
   let mut manager = lock_manager();
   manager.pending.clear();
   manager.plugins.clear();
@@ -363,7 +368,11 @@ fn inventory_retains_manifest_discovery_failures_and_game_gating() {
 
   let gated_id = format!("gated.plugin.{}", NEXT_SESSION_ID.load(Ordering::Relaxed));
   let mut gated = mock_candidate(&gated_id, 0x70);
-  gated.manifest.games = Some(vec![GameConstraint { fingerprint: None }]);
+  gated.manifest.games = Some(vec![GameConstraint {
+    id: None,
+    version: None,
+    fingerprint: None
+  }]);
   activate_candidate(gated);
   let gated_view = installed_plugins()
     .into_iter()
@@ -1115,3 +1124,6 @@ fn staged_example_dlls_negotiate_through_real_egui_frames() {
     );
   }
 }
+
+#[path = "adapter_tests.rs"]
+mod adapter_tests;

@@ -13,7 +13,7 @@ pub use catalog::installed_plugins;
 pub(crate) use catalog::notify_render_owner_change;
 pub use discovery::{request_disable, stage_directory};
 pub use dispatch::draw_plugins;
-pub(crate) use session::checked_session_id;
+pub(crate) use session::{checked_session_id, session_access, session_runtime_access};
 
 #[cfg(test)]
 mod tests;

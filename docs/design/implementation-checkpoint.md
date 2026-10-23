@@ -69,11 +69,39 @@ separation.
   existing UI path. Native plugin DLLs remain resident rather than being
   unsafely unloaded.
 
-The generic layers still contain explicit FFXIV declarations and policy. The
-Phase 2 guard records 85 remaining FFXIV source allowances and 2 dependency-edge
-allowances, all scheduled migration debt. Phase 3 is pending and starts with
-neutral adapter contracts and a generic registry; no framework-only or
-FFXIV-decoupled claim is made here.
+### Phase 3 adapter infrastructure
+
+- `andromeda-common/src/adapters` now owns the internal Rust contracts for
+  validated lowercase `GameId` namespaces, process observations, adapter-owned
+  identities/requirements, opaque session validation, the atomic `OpenMainWindow`
+  UI request sink, interface providers/publications, factories, and probe
+  outcomes. These are internal contracts, not a DLL ABI.
+- `andromeda-lib/src/composition.rs` constructs the observation and neutral
+  `AdapterServices` once on the control thread. The production factory list is
+  installed once; there is no hot replacement. The registry rejects duplicate
+  factory IDs, duplicate namespace/major publications, common namespace
+  conflicts, and ambiguous verified candidates. Factory failures and rejected
+  providers are retained diagnostically and do not disable common providers.
+- Common providers and selected adapter providers use the same namespace/major
+  query registry. Providers validate the opaque session on every resolve, and
+  cached callbacks retain their provider/backing storage while checking session
+  and availability. Deactivation revokes availability without unloading native
+  owners. Canonical C table layouts and wire signatures are unchanged.
+- The fixture adapter publishes independent interface majors and exercises
+  successful query/callback, malformed-table rejection, invalid-context
+  revocation, revocation after the initial host check, common-query revocation,
+  duplicate/ambiguous selection, and no-adapter common-provider behavior. These
+  are fixture-only proofs; they are not production-game trust bypasses or native
+  game evidence.
+
+The generic architecture is now registry-based, but it is not yet FFXIV
+agnostic. Concrete FFXIV declarations and policy remain in
+`andromeda-common/src/games`, `andromeda-abi`, `andromeda-sdk`,
+`andromeda-lib/src/plugins/game_api.rs`, and the startup chat hook. The neutral
+UI sink reaches the atomic host-window control path and the legacy FFXIV factory
+receives the neutral service bundle; extracting the concrete API/SDK and routing
+chat through the final adapter-owned boundary remain Phase 4 work. There is no
+generic allowlist activation mechanism.
 
 ## Evidence
 
@@ -118,6 +146,24 @@ FFXIV-decoupled claim is made here.
   26 common and 58 host tests, plugin probes, scoped formatting, and both guard
   checks; all passed. The final ratchet tracks 84 source allowances and 2 edges.
 
+### Phase 3 migration evidence
+
+- Independent Phase 3 evidence is recorded in
+  `/tmp/opencode/andromeda-migration/phase3-{check,wine,portable,plugin,guard-tests,guard,fmt}.log`:
+  29 common tests, 61 host tests, portable ABI 4 and SDK 10 tests, plugin
+  probes, 11 guard self-tests, and a repository guard pass over 89 maintained
+  source files in 7 workspace crates. The current ratchet has 86 source
+  allowances and 2 dependency edges; allowances `053`–`055` are gone.
+- `/tmp/opencode/andromeda-migration/phase3-mutation.log` is deliberate negative
+  evidence: changing the generic query result to `AN_STATUS_NOT_FOUND` caused
+  the real factory/host-query/callback regression to fail. The original source
+  was restored, and the positive fixture passed in
+  `/tmp/opencode/andromeda-migration/phase3-restored-fixture.log`.
+- The revocation race now returns `AN_STATUS_REVOKED` with a null output after
+  the provider revokes the session following the initial host-session check;
+  common-provider queries return the same revoked status. This preserves
+  session safety without changing the C table layouts or wire signatures.
+
 ## Reproduction commands
 
 ```text
@@ -156,8 +202,9 @@ duplicated in this checkpoint.
 
 ## Next step
 
-Approval has been received and Phase 2 is implemented and verified. Begin Phase 3 with the
-internal adapter contracts and generic registry described in
-`docs/plans/game-agnostic-architecture.md`. Native Windows smoke and exact FFXIV
-binary verification remain outstanding; the empty verified-build gate is
-unchanged.
+Phase 3 is implemented and independently evidenced. Validate and integrate the
+generic registry results, then begin Phase 4.1: extract the concrete FFXIV wire
+declarations into the game API and the typed wrappers into the game SDK without
+changing their canonical C layouts. Native Windows smoke and exact FFXIV binary
+verification remain outstanding; the existing concrete verified-build gate is
+unchanged and no generic allowlist activation is claimed.

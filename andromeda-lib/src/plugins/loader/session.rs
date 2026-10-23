@@ -7,6 +7,32 @@ use super::{
   model::*
 };
 
+struct SessionBridge;
+
+impl andromeda_common::adapters::SessionAccess for SessionBridge {
+  fn validate(&self, context: *mut c_void) -> Result<u64, AnStatus> {
+    checked_session_id(context)
+  }
+}
+
+impl crate::adapters::SessionRuntimeAccess for SessionBridge {
+  fn runtime(&self, context: *mut c_void) -> Result<*const AnRuntimeV1, AnStatus> {
+    let session = lookup_session(context).ok_or(AN_STATUS_REVOKED)?;
+    if session.is_revoked() {
+      return Err(AN_STATUS_REVOKED);
+    }
+    Ok(session.runtime())
+  }
+}
+
+pub(crate) fn session_access() -> Arc<dyn andromeda_common::adapters::SessionAccess> {
+  Arc::new(SessionBridge)
+}
+
+pub(crate) fn session_runtime_access() -> Arc<dyn crate::adapters::SessionRuntimeAccess> {
+  Arc::new(SessionBridge)
+}
+
 pub(super) fn create_session() -> Arc<Session> {
   let id = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
   let runtime = Box::leak(Box::new(AnRuntimeV1 {
@@ -32,7 +58,7 @@ pub(super) fn create_session() -> Arc<Session> {
     log: Some(host_log),
     query_interface: Some(host_query)
   }));
-  let runtime_metadata = crate::plugins::game_api::runtime_metadata();
+  let runtime_metadata = crate::composition::runtime_metadata();
   runtime.game_fingerprint = AnStr {
     ptr: runtime_metadata.game_fingerprint_ptr as *const u8,
     len: runtime_metadata.game_fingerprint_len

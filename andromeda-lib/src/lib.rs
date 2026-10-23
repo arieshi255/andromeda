@@ -1,3 +1,5 @@
+mod adapters;
+mod composition;
 mod egui_backend;
 mod exports;
 mod hooks;
@@ -139,7 +141,7 @@ fn inject_andromeda_entrypoint_impl(startup_config: StartupConfig) -> bool {
   // Game discovery and file identity inspection run once on this bootstrap /
   // control thread, never from a render callback or DllMain. An unavailable
   // adapter is diagnostic-only and does not prevent common/UI startup.
-  plugins::initialize_game_api(&version);
+  composition::initialize(&process_name, &version);
 
   // Setup Andromeda and install hooks
   match unsafe { try_install_hooks() } {

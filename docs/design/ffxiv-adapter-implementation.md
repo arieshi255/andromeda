@@ -1,28 +1,50 @@
 # FFXIV adapter implementation
 
-Status: typed and host-wired, but build-gated (2026-10-23). No supplied game
-binary is available and `VERIFIED_FFXIV_BUILDS` is empty, so the adapter is not
-advertised in production. The pinned source profile is commit
+Status: typed and host-wired through the Phase 3 adapter factory, but still
+build-gated (2026-10-23). No supplied game binary is available and
+`VERIFIED_FFXIV_BUILDS` is empty, so the adapter is not advertised in production.
+The pinned source profile is commit
 `cbc865fb8a24b434db4437daa565e024e4285f7b` with IDA database build
 `2026.10.16.0000.0000`; neither is a latest-patch label or proof of supported
 live runtime identity.
 
 ## Activation boundary
 
-The adapter is a read-only, best-effort provider. `GameRegistry::new()` and
-the empty `VERIFIED_FFXIV_BUILDS` table are unavailable by default. A host may
-pass a separately reviewed `VerifiedBuild` table to:
+The adapter is a read-only, best-effort provider. Production composition calls
+`andromeda-lib/src/composition.rs::initialize` once on the control thread. That
+path creates the generic `ProcessObservation` and `AdapterServices`, then
+registers `andromeda-lib/src/plugins/game_api.rs::factory()` with the common
+adapter registry. The factory is probed once; it returns `Unsupported` for a
+different executable, `Candidate` when the concrete provider is not verified,
+and `Verified` only after the existing provider has accepted an exact build.
+
+`GameRegistry::new()` remains an empty/test-state constructor, not a production
+activation path. The legacy factory calls:
 
 ```rust
 GameRegistry::from_services(services, session_id, version, allowlist)
 ```
 
-Activation requires the case-insensitive `ffxiv_dx11.exe` name, exact supplied
-version, AMD64 identity, and a non-zero exact SHA-256 digest from the common
-module lease. The profile version must equal the allowlist entry version, use
-the pinned source commit, and retain the reviewed field offsets. Observed
-versions or digests are never added automatically; version-only, forced, or
-unknown-build activation is not supported.
+The existing concrete policy requires the case-insensitive `ffxiv_dx11.exe`
+name, exact supplied version, AMD64 identity, and a non-zero exact SHA-256 digest
+from the common module lease. The profile version must equal the reviewed build
+entry version, use the pinned source commit, and retain the reviewed field
+offsets. Observed versions or digests are never added automatically;
+version-only, forced, or unknown-build activation is not supported. The generic
+registry itself has no allowlist activation mechanism; this concrete verified
+build table remains legacy Phase 4 work and is empty in production.
+
+The neutral UI request sink and opaque session validator are passed in the
+`AdapterServices` bundle. The host sink reaches the atomic main-window control
+state, while every provider resolve and cached callback path validates the
+session and current availability. This boundary changes no C table layout or
+wire signature.
+
+The startup chat call remains concrete and gated: after composition has run and
+DX11 hooks are installed, `try_install_verified_chat_hook()` asks the legacy
+provider for a verified chat target. `AN_STATUS_NOT_READY` is the normal disabled
+result. The chat hook and its startup wiring remain Phase 4 extraction work; the
+current registry is not a claim that this code is already game-agnostic.
 
 The pinned metadata is from FFXIVClientStructs commit
 `cbc865fb8a24b434db4437daa565e024e4285f7b` (MIT). The source URL and offsets
@@ -59,10 +81,10 @@ snapshot paths, including login/logout/respawn root changes, monotonic
 timestamp/sequence/flag behavior, and the consistency check that rereads the
 root and entity before accepting a sample. The snapshot is a plain copied,
 best-effort read-only record; the consistency check is not an atomic game
-transaction. It provides no game functions, update hook, or actions. The
-Windows GNU/Wine host suite reports 43 passing tests, while no
-native game process or native Windows bootstrap-to-payload deployment has been
-validated.
+transaction. It provides no game functions, update hook, or actions. The Phase
+3 Windows GNU/Wine evidence reports 29 common-service and 61 host
+tests passing; these remain fixture evidence, while no native game process or
+native Windows bootstrap-to-payload deployment has been validated.
 
 Enablement next requires a legitimate exact executable SHA-256 and version
 check, reviewed signatures, and game-runtime evidence. Version-only or forced

@@ -8,6 +8,7 @@ use std::{
 };
 
 use andromeda_abi::{ABI_MAJOR, AN_OK, AN_STATUS_NOT_READY, AnHeader, AnStatus, AnStr};
+use andromeda_common::adapters::GameRequirement;
 
 use crate::ui::plugin_api::with_scope;
 
@@ -234,7 +235,7 @@ pub(super) fn activate_candidate(candidate: LoadedCandidate) {
     inventory_state: None
   };
   record.session.bind_owner(thread::current().id());
-  if has_game_constraint(&candidate.manifest) {
+  if !matches_selected_adapter(&candidate.manifest) {
     record.lifecycle = Lifecycle::Disabled;
     record.detail = Some("game requirement unavailable".to_string());
     record.inventory_state = Some(PluginState::Incompatible);
@@ -321,12 +322,30 @@ pub(super) fn descriptor_from_raw(raw: *const u8, available: u32) -> Result<Plug
   })
 }
 
-pub(super) fn has_game_constraint(manifest: &PluginManifest) -> bool {
-  manifest.fingerprint.is_some() ||
-    manifest
-      .games
-      .as_ref()
-      .is_some_and(|games| !games.is_empty() || games.iter().any(|game| game.fingerprint.is_some()))
+pub(super) fn matches_selected_adapter(manifest: &PluginManifest) -> bool {
+  let requirements = manifest.games.as_ref().map(|games| {
+    games
+      .iter()
+      .map(|game| {
+        let game_id = match game.id.as_deref() {
+          Some(id) => Some(id.parse().ok()?),
+          None => None
+        };
+        Some(GameRequirement {
+          game_id,
+          version: game.version.clone(),
+          fingerprint: game.fingerprint.clone()
+        })
+      })
+      .collect::<Option<Vec<_>>>()
+  });
+  let Some(requirements) = requirements else {
+    return crate::adapters::matches_requirements(manifest.fingerprint.as_deref(), None);
+  };
+  let Some(requirements) = requirements else {
+    return false;
+  };
+  crate::adapters::matches_requirements(manifest.fingerprint.as_deref(), Some(&requirements))
 }
 
 pub(super) fn an_str(value: &str) -> AnStr {

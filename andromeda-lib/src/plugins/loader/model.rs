@@ -32,6 +32,10 @@ pub(super) struct RequiredInterface {
 #[derive(Clone, Debug, Deserialize)]
 pub(super) struct GameConstraint {
   #[serde(default)]
+  pub(super) id: Option<String>,
+  #[serde(default)]
+  pub(super) version: Option<String>,
+  #[serde(default)]
   pub(super) fingerprint: Option<String>
 }
 

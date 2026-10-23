@@ -2,6 +2,7 @@ use std::{fs, io::Write, str::FromStr};
 
 use log::info;
 
+pub mod adapters;
 pub mod api;
 pub mod config;
 pub mod errors;

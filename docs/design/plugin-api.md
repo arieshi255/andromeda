@@ -49,10 +49,24 @@ deployment and verified FFXIV enablement.
 
 Setup for the bounded loader uses the configured `Andromeda/plugins` directory
 under the parent config directory. Each manifest is deterministic JSON with
-`id`, an optional display `name`, a relative `binary`, `abi_major`, and `required_interfaces` entries
-(`name`, `major`, `min_minor`, `min_size`); optional `games`/`fingerprint`
-constraints remain inactive until a real game fingerprint provider exists. The
-parent payload startup stages this directory after configuration is available.
+`id`, an optional display `name`, a relative `binary`, `abi_major`, and
+`required_interfaces` entries (`name`, `major`, `min_minor`, `min_size`). The
+optional `games` array contains OR alternatives; each entry has optional `id`,
+`version`, and `fingerprint` fields whose matching policy belongs to the selected
+adapter. IDs are validated lowercase `GameId` namespaces; the current concrete
+FFXIV ID is `game.ffxiv`, and its version selector is opaque to the loader but
+exact-matched by the current adapter policy. Fields within one entry are ANDed.
+The separate top-level `fingerprint` constraint is also ANDed with the selected
+adapter match.
+
+When `games` is absent or empty and no top-level fingerprint is present, the
+plugin is unconstrained by adapter selection. A non-empty `games` array, including
+an entry written as `{}`, requires a selected adapter. An invalid ID in any array
+entry invalidates the whole constraint and makes the plugin inactive; the loader
+does not silently accept another alternative. No generic allowlist activation is
+implied by these fields. The parent payload startup stages this directory after
+configuration is available. This manifest matching path does not establish the
+planned game-SDK interface/version seam; that remains Phase 4.1 work.
 The current implementation exposes `common.runtime`, `common.memory`,
 `common.scan`, and `ui.immediate`. `game.ffxiv.player` is defined, typed in the
 SDK, and host-wired, but is not advertised while `VERIFIED_FFXIV_BUILDS` is
@@ -452,11 +466,13 @@ Compatibility rules are summarized here:
 ## Loader and manifest boundary
 
 The deterministic manifest contains a plugin ID, binary path, required ABI and
-interface versions/sizes, and allowed game constraints. It is untrusted metadata:
+interface versions/sizes, and optional adapter constraints. It is untrusted metadata:
 the loader validates path policy and PE architecture before `LoadLibrary`, then
 resolves the one export and validates the returned descriptor and callbacks.
-Manifest claims never substitute for descriptor negotiation or fingerprint
-checks. Loading and export resolution happen on a control worker outside
+Manifest claims never substitute for descriptor negotiation, adapter policy, or
+fingerprint checks. Interface table major/minor negotiation remains independent
+of the adapter requirement fields, and the canonical C table layouts are
+unchanged. Loading and export resolution happen on a control worker outside
 `DllMain`; the worker then schedules negotiation on the selected render callback
 thread.
 
