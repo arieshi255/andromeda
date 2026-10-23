@@ -1,4 +1,7 @@
+pub mod ffxiv;
 pub mod game_versions;
+pub mod host_api;
+pub mod plugin_api;
 
 use std::str::FromStr;
 

@@ -18,6 +18,13 @@ pub fn get_system32_path() -> String {
   }
 }
 
+pub fn get_executable_path() -> String {
+  std::env::current_dir()
+    .unwrap()
+    .to_string_lossy()
+    .to_string()
+}
+
 pub fn widestring<S: Into<String>>(value: S) -> Vec<u16> {
   value
     .into()

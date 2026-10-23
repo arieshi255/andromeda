@@ -1,135 +1,212 @@
-use std::{ptr::swap, sync::Arc};
-
-use windows::{
-  Win32::Graphics::{
-    Direct3D11::{ID3D11Device, ID3D11RenderTargetView, ID3D11Texture2D},
-    Dxgi::IDXGISwapChain
-  },
-  core::HRESULT
-};
+use std::{cell::RefCell, sync::Arc, thread::ThreadId};
 
 use crate::{
-  egui_backend::{EGuiBackend, win32_backend::Win32Backend},
-  exports::{EGUI_CTX, EGUI_DX11, RT_VIEW},
-  internal::swapchain_util::{Backend, DX11Swapchain, RENDER_TARGETS, game_device_swapchain}
+  internal::swapchain_util::{
+    DX11Swapchain, acknowledge_thread_host_retirement, candidate_dx11_target, dx11_device_identity, find_dx11,
+    thread_host_needs_retirement
+  },
+  ui::UiHost
 };
 
-// if let (Some(ctx), Some(painter)) = (&EGUI_CTX, &mut EGUI_DX11) {
-//   let sc = &*swapchain;
+thread_local! { static UI_HOST: RefCell<Option<UiHost>> = const { RefCell::new(None) }; }
 
-//   // Get backbuffer
-//   if RT_VIEW.is_none() {
-//     let mut desc = sc.GetDesc().unwrap_or_default();
-//     let mut bb: Option<ID3D11Texture2D> = None;
-
-//     sc.GetBuffer::<ID3D11Texture2D>(0).unwrap();
-
-//     let device: ID3D11Device = sc.GetDevice::<ID3D11Device>().unwrap();
-
-//     let mut rtv: Option<ID3D11RenderTargetView> = None;
-//     device.CreateRenderTargetView(&bb.unwrap(), None, Some(&mut rtv)).unwrap();
-//     RT_VIEW = rtv;
-//   }
-
-//   // Begin egui frame
-//   let raw_input = egui::RawInput::default();
-//   ctx.begin_pass(raw_input);
-
-//   egui::Window::new("Overlay").show(ctx, |ui| {
-//       ui.label("Hello from egui!");
-//   });
-
-//   let full_output = ctx.end_pass();
-//   let paint_jobs = ctx.tessellate(full_output.shapes, full_output.pixels_per_point);
-
-//   let tex_delta = full_output.textures_delta;
-//   painter.render(&ctx, RT_VIEW, &ctx).unwrap();
-// }
-
+/// Cross-thread state contains only target identity. COM/context/UI ownership stays
+/// in the Present thread's TLS and is never moved with an unsafe Send/Sync impl.
 pub(crate) struct Interfaces {
-  backend: Option<Arc<dyn EGuiBackend>>
+  selected_hwnd: Option<isize>,
+  selected_target: Option<usize>,
+  selected_thread: Option<ThreadId>,
+  selected_generation: Option<u64>,
+  retired_previous_owner: Option<ThreadId>,
+  pending_owner_change: Option<(ThreadId, ThreadId)>
 }
-
-unsafe impl Send for Interfaces {}
-unsafe impl Sync for Interfaces {}
 
 impl Interfaces {
   pub fn new() -> Self {
-    Self { backend: None }
+    Self {
+      selected_hwnd: None,
+      selected_target: None,
+      selected_thread: None,
+      selected_generation: None,
+      retired_previous_owner: None,
+      pending_owner_change: None
+    }
   }
 
-  unsafe fn setup_hooks() {}
-
-  pub unsafe fn render_andromeda(&mut self) -> Option<Arc<dyn EGuiBackend>> {
-    let backend = unsafe { self.backend.clone().or_else(|| self.init_backend()) };
-
-    if let Ok(mut c) = EGUI_CTX.lock() {
-      if c.is_none() {
-        *c = Some(egui::Context::default());
+  pub fn accept_target(&mut self, target: &DX11Swapchain) -> bool {
+    if let Some(selected_target) = self.selected_target {
+      let stale = find_dx11(selected_target)
+        .map(|meta| Some(meta.generation) != self.selected_generation)
+        .unwrap_or(true);
+      if stale {
+        self.retire_selected_target();
       }
     }
-
-    if let Ok(mut r) = EGUI_DX11.lock() {
-      let game_device = game_device_swapchain().unwrap();
-      let game_device = game_device.as_any().downcast_ref::<DX11Swapchain>().unwrap();
-      if r.is_none() {
-        let swap_chain_texture = game_device.swapchain.GetBuffer::<ID3D11Texture2D>(0).unwrap();
-        if let Ok(mut rt) = RT_VIEW.lock() {
-          if rt.is_none() {
-            let mut render_target = None;
-            game_device
-              .device
-              .CreateRenderTargetView(&swap_chain_texture, None, Some(&mut render_target));
-            *rt = render_target;
-          }
-        }
-        *r = Some(egui_directx11::Renderer::new(&game_device.device).unwrap());
+    if target.hwnd.0.is_null() {
+      return false;
+    }
+    let selected = target.hwnd.0 as usize;
+    let Some((candidate_hwnd, key)) = candidate_dx11_target() else {
+      return false;
+    };
+    if candidate_hwnd != selected || key != target.key() {
+      return false;
+    }
+    let accepted =
+      self.accept_validated_selection(selected as isize, key, target.generation, std::thread::current().id());
+    if accepted {
+      crate::egui_backend::win32_backend::bind_target(target.hwnd);
+      unsafe {
+        crate::egui_backend::win32_backend::request_wndproc_install(target.hwnd);
       }
     }
-
-    let targets = RENDER_TARGETS.get().unwrap().lock().unwrap();
-    for t in targets.iter() {
-      match t.backend() {
-        Backend::DX11 => {
-          let context = t.as_any().downcast_ref::<DX11Swapchain>().unwrap();
-          if let (Ok(ctx), Ok(mut renderer), Ok(mut rt)) = (EGUI_CTX.lock(), EGUI_DX11.lock(), RT_VIEW.lock()) {
-            if let Some(egui_ctx) = ctx.as_ref() &&
-              let Some(egui_dx11) = renderer.as_mut() &&
-              let Some(rt) = rt.as_mut()
-            {
-              // Begin egui frame
-              let raw_input = egui::RawInput::default();
-              egui_ctx.begin_pass(raw_input);
-
-              egui::Window::new("Andromeda")
-                .default_pos(egui::pos2(500.0, 300.0))
-                .default_size(egui::Vec2::new(800.0, 500.0))
-                .show(&egui_ctx, |ui| {
-                  ui.label("Hello from egui!");
-                  ui.add(egui::Slider::new(&mut 25, 0..=100).text("Sliiide"));
-
-                  if ui.button("Testing testing").clicked() {}
-                });
-
-              let full_output = egui_ctx.end_pass();
-              let (renderer_output, platform_output, _) = egui_directx11::split_output(full_output);
-              egui_dx11.render(&context.context, &rt, &egui_ctx, renderer_output, 1.0);
-            }
-          }
-        }
-        Backend::Vulkan => {
-          // Call Vulkan overlay renderer
-        }
-      }
-    }
-
-    backend
+    accepted
   }
 
-  unsafe fn init_backend(&mut self) -> Option<Arc<dyn EGuiBackend>> {
-    let backend: Arc<Win32Backend> = Arc::new(Default::default());
+  fn retire_selected_target(&mut self) {
+    if self.selected_target.is_none() {
+      return;
+    }
+    self.retired_previous_owner = self.selected_thread;
+    self.selected_hwnd = None;
+    self.selected_target = None;
+    self.selected_thread = None;
+    self.selected_generation = None;
+  }
 
-    self.backend = Some(backend.clone());
-    Some(backend)
+  fn accept_validated_selection(&mut self, hwnd: isize, key: usize, generation: u64, thread: ThreadId) -> bool {
+    if self.selected_hwnd.is_none() {
+      self.selected_hwnd = Some(hwnd);
+      self.selected_target = Some(key);
+      self.selected_thread = Some(thread);
+      self.selected_generation = Some(generation);
+    }
+    let accepted = self.selected_hwnd == Some(hwnd) &&
+      self.selected_target == Some(key) &&
+      self.selected_generation == Some(generation) &&
+      self.selected_thread == Some(thread);
+    if accepted {
+      if let Some(previous_thread) = self.retired_previous_owner.take() {
+        self.pending_owner_change = (previous_thread != thread).then_some((previous_thread, thread));
+      }
+    }
+    accepted
+  }
+
+  pub fn take_owner_change(&mut self) -> Option<(ThreadId, ThreadId)> {
+    self.pending_owner_change.take()
+  }
+
+  pub fn invalidate_for(&mut self, key: usize) {
+    if self.selected_target == Some(key) {
+      // The resize gate drains the Present owner before this is called.  Keep
+      // the selected HWND/thread, but let the next successful frame rebuild
+      // its frame-local RTV.
+    }
+  }
+}
+
+pub(crate) unsafe fn render_on_present_thread(target: Arc<DX11Swapchain>, flags: u32) {
+  retire_thread_host();
+  if flags & 0x1 != 0 {
+    return;
+  }
+  if let Ok(desc) = target.swapchain.GetDesc() &&
+    (desc.BufferDesc.Width == 0 || desc.BufferDesc.Height == 0)
+  {
+    return;
+  }
+  UI_HOST.with(|slot| {
+    let mut host = slot.borrow_mut();
+    if host
+      .as_ref()
+      .map(|host| {
+        host.swapchain_key != target.key() ||
+          host.generation != target.generation ||
+          dx11_device_identity(&host.device) != target.device_identity
+      })
+      .unwrap_or(true)
+    {
+      *host = Some(UiHost::new(
+        target.hwnd,
+        &target.swapchain,
+        target.device.clone(),
+        target.context.clone(),
+        target.generation
+      ));
+    }
+    let host = host.as_mut().expect("host initialized");
+    let rtv = match host.ensure_target(&target.swapchain) {
+      Ok(Some(rtv)) => rtv,
+      Ok(None) => return,
+      Err(_) => {
+        host.reset_device();
+        return;
+      }
+    };
+    let input = crate::egui_backend::win32_backend::take_input(target.hwnd);
+    if host
+      .frame(input, Some(rtv), |ctx| {
+        crate::ui::main_window::draw(ctx);
+        crate::plugins::draw_plugins(ctx);
+      })
+      .is_err()
+    {
+      host.reset_device();
+    }
+  });
+}
+
+/// Drops retired UI state only on the thread that owns the TLS.  Release and
+/// window-destruction callbacks merely enqueue generations from their caller.
+pub(crate) fn retire_thread_host() {
+  let host_identity = UI_HOST.with(|slot| slot.borrow().as_ref().map(|host| (host.swapchain_key, host.generation)));
+  let Some((key, generation)) = host_identity else {
+    return;
+  };
+  if thread_host_needs_retirement(key, generation) {
+    UI_HOST.with(|slot| {
+      *slot.borrow_mut() = None;
+    });
+    acknowledge_thread_host_retirement(key, generation);
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::Interfaces;
+
+  #[test]
+  fn retired_owner_survives_rejected_selection_until_different_owner_is_accepted() {
+    let (thread_a, thread_b) = std::thread::scope(|scope| {
+      let a = scope.spawn(|| std::thread::current().id());
+      let b = scope.spawn(|| std::thread::current().id());
+      (a.join().unwrap(), b.join().unwrap())
+    });
+    assert_ne!(thread_a, thread_b);
+
+    let mut interfaces = Interfaces::new();
+    assert!(interfaces.accept_validated_selection(1, 11, 1, thread_a));
+    interfaces.retire_selected_target();
+    assert_eq!(interfaces.retired_previous_owner, Some(thread_a));
+    assert_eq!(interfaces.take_owner_change(), None);
+
+    // An ambiguous/no-candidate Present does not consume the retirement.
+    assert_eq!(interfaces.retired_previous_owner, Some(thread_a));
+    assert!(interfaces.accept_validated_selection(2, 22, 2, thread_b));
+    assert_eq!(interfaces.take_owner_change(), Some((thread_a, thread_b)));
+    assert_eq!(interfaces.take_owner_change(), None);
+  }
+
+  #[test]
+  fn same_owner_recreation_clears_retirement_without_notification() {
+    let thread = std::thread::scope(|scope| scope.spawn(|| std::thread::current().id()).join().unwrap());
+    let mut interfaces = Interfaces::new();
+    assert!(interfaces.accept_validated_selection(1, 11, 1, thread));
+    interfaces.retire_selected_target();
+    assert!(interfaces.accept_validated_selection(1, 11, 2, thread));
+    assert_eq!(interfaces.take_owner_change(), None);
+    assert!(interfaces.accept_validated_selection(1, 11, 2, thread));
+    assert_eq!(interfaces.take_owner_change(), None);
   }
 }

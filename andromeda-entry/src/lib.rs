@@ -4,8 +4,10 @@ mod util;
 mod utils;
 
 use andromeda_common::api::{Game, get_game};
+use andromeda_common::config::startup_config::StartupStr;
 use andromeda_common::config::{
-  AndromedaConfig, create_andromeda_config, get_andromeda_config, get_andromeda_loader_path, get_andromeda_log_path
+  AndromedaConfig, StartupConfig, create_andromeda_config, get_andromeda_config, get_andromeda_loader_path,
+  get_andromeda_log_path
 };
 use andromeda_common::errors::AndromedaError;
 use andromeda_common::logging::{andromeda_file_logging_format, andromeda_stdout_logging_format};
@@ -14,12 +16,10 @@ use log::{error, info};
 use once_cell::sync::OnceCell;
 use std::error::Error;
 use std::ffi::c_void;
-use std::fs::{File, OpenOptions};
-use std::path::{Path, PathBuf};
+use std::fs::OpenOptions;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::{ffi::CString, ffi::c_int, iter, mem};
-use std::{fmt, io};
+use std::{ffi::CString, ffi::c_int, io};
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE, D3D_FEATURE_LEVEL};
 use windows::Win32::Graphics::Direct3D11::{D3D11_CREATE_DEVICE_FLAG, ID3D11Device, ID3D11DeviceContext};
 use windows::Win32::Graphics::Dxgi::IDXGIAdapter;
@@ -45,9 +45,15 @@ type DirectInput8CreateFn = unsafe extern "system" fn(
 ) -> HRESULT;
 
 static PAYLOAD_LOADED: AtomicBool = AtomicBool::new(false);
+static PAYLOAD_LOAD_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static H_MODULE: OnceLock<Mutex<LoadedModule>> = OnceLock::new();
 
 fn ensure_payload_loaded(config: AndromedaConfig) -> Result<(), AndromedaError> {
+  let _load_guard = PAYLOAD_LOAD_LOCK
+    .get_or_init(|| Mutex::new(()))
+    .lock()
+    .map_err(|_| AndromedaError::Hooking("Payload load lock was poisoned".to_string()))?;
+
   if PAYLOAD_LOADED.load(Ordering::Acquire) {
     return Ok(());
   }
@@ -60,40 +66,50 @@ fn ensure_payload_loaded(config: AndromedaConfig) -> Result<(), AndromedaError> 
   let wide = win32::widestring(loader_path);
 
   unsafe {
-    let payload = LoadLibraryW(PCWSTR::from_raw(wide.as_ptr()));
-    if let Ok(payload) = payload {
-      let proc = GetProcAddress(
-        payload,
-        PCSTR(
-          CString::new("inject_andromeda_entrypoint")
-            .expect("CString had internal null byte present")
-            .as_ptr() as *const u8
-        )
-      );
-      if let Some(proc) = proc {
-        let inject_andromeda_entrypoint: InjectAndromedaEntrypointFn = std::mem::transmute(proc);
-        let process = Process::current();
-        let process_name = process
-          .base_name()
-          .map(|p| p.to_string_lossy().into_owned())
-          .unwrap_or_default();
+    let payload = LoadLibraryW(PCWSTR::from_raw(wide.as_ptr()))
+      .map_err(|err| AndromedaError::IO(format!("Error loading payload: {err}")))?;
+    let proc = GetProcAddress(
+      payload,
+      PCSTR(
+        CString::new("inject_andromeda_entrypoint")
+          .expect("CString had internal null byte present")
+          .as_ptr() as *const u8
+      )
+    )
+    .ok_or_else(|| AndromedaError::Path("Payload export inject_andromeda_entrypoint was not found".to_string()))?;
 
-        let game_version = match get_game(&process_name) {
-          Game::Ffxiv => xiv::read_game_version(process.path_of().unwrap_or_default()),
-          _ => None
-        };
+    let inject_andromeda_entrypoint: InjectAndromedaEntrypointFn = std::mem::transmute(proc);
+    let process = Process::current();
+    let process_name = process
+      .base_name()
+      .map(|p| p.to_string_lossy().into_owned())
+      .unwrap_or_default();
 
-        inject_andromeda_entrypoint(andromeda_common::config::StartupConfig {
-          process_name: CString::new(process_name)
-            .expect("CString had internal null byte present")
-            .into_raw(),
-          version: CString::new(game_version.unwrap_or_default()).unwrap().into_raw()
-        });
+    let game_version = match get_game(&process_name) {
+      Game::Ffxiv => xiv::read_game_version(process.path_of().unwrap_or_default()),
+      _ => None
+    };
+    let process_name = process_name;
+    let version = game_version.unwrap_or_default();
+    let startup_config = StartupConfig {
+      process_name: StartupStr {
+        ptr: process_name.as_ptr(),
+        len: process_name.len()
+      },
+      version: StartupStr {
+        ptr: version.as_ptr(),
+        len: version.len()
       }
-    } else if let Err(err) = payload {
-      error!("Error loading payload!: {}", err);
+    };
+
+    if !inject_andromeda_entrypoint(startup_config) {
+      return Err(AndromedaError::Hooking(
+        "Payload entrypoint failed to initialize".to_string()
+      ));
     }
-    // Mark payload as loaded even on failure to prevent retry storming
+
+    // Keep the payload resident for the lifetime of the process. The payload
+    // owns installed hooks and must not be unloaded after a failed init.
     PAYLOAD_LOADED.store(true, Ordering::Release);
   }
   Ok(())
@@ -108,23 +124,51 @@ fn init_console() -> io::Result<()> {
     let conout = CString::new("CONOUT$").unwrap();
 
     // Attach stdout/stderr to the console
-    libc::freopen(
-      conout.as_ptr(),
-      mode.as_ptr(),
-      libc::fdopen(libc::STDOUT_FILENO, mode.as_ptr())
-    );
-    libc::freopen(
-      conout.as_ptr(),
-      mode.as_ptr(),
-      libc::fdopen(libc::STDERR_FILENO, mode.as_ptr())
-    );
+    libc::freopen(conout.as_ptr(), mode.as_ptr(), libc::fdopen(1, mode.as_ptr()));
+    libc::freopen(conout.as_ptr(), mode.as_ptr(), libc::fdopen(2, mode.as_ptr()));
   }
 
   Ok(())
 }
 
+struct FileStream {
+  file: std::fs::File
+}
+
+impl FileStream {
+  fn new<S: AsRef<std::path::Path>>(s: S) -> std::io::Result<Self> {
+    let file = OpenOptions::new().create(true).append(true).open(s)?;
+    Ok(Self { file })
+  }
+}
+
+impl std::io::Write for FileStream {
+  fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+    self.file.write(buf)
+  }
+
+  fn flush(&mut self) -> std::io::Result<()> {
+    self.file.flush()
+  }
+}
+
+impl color_backtrace::termcolor::WriteColor for FileStream {
+  fn supports_color(&self) -> bool {
+    false
+  }
+
+  fn set_color(&mut self, _spec: &color_backtrace::termcolor::ColorSpec) -> std::io::Result<()> {
+    Ok(())
+  }
+
+  fn reset(&mut self) -> std::io::Result<()> {
+    Ok(())
+  }
+}
+
 pub fn init_logger() -> Result<(), AndromedaError> {
   let log_dir = get_andromeda_log_path().unwrap_or_else(|| "logs".into());
+  std::fs::create_dir_all(&log_dir)?;
 
   let log_file = OpenOptions::new()
     .write(true)
@@ -143,6 +187,9 @@ pub fn init_logger() -> Result<(), AndromedaError> {
     .chain(std::io::stdout());
 
   logger.chain(file_config).chain(stdout_config).apply()?;
+
+  color_backtrace::BacktracePrinter::new().install(FileStream::new(log_dir.join("Andromeda.Entry.log"))?);
+  // log_panics::init();
 
   Ok(())
 }
@@ -215,6 +262,27 @@ unsafe extern "system" fn thread_main(_: *mut c_void) -> u32 {
     Err(ref e) => error!("Failed to initialize logger! {e}")
   }
 
+  // panic::set_hook(Box::new(|panic_info| {
+  //   if let Some(location) = panic_info.location() {
+  //     if let Some(s) = panic_info.payload_as_str() {
+  //       error!(
+  //         "Panic occurred in file '{}' at line {}: {}",
+  //         location.file(),
+  //         location.line(),
+  //         s
+  //       );
+  //     } else {
+  //       error!(
+  //         "Panic occurred in file '{}' at line {}",
+  //         location.file(),
+  //         location.line()
+  //       );
+  //     }
+  //   } else {
+  //     error!("Panic occurred!")
+  //   }
+  // }));
+
   let config = match get_andromeda_config() {
     Some(config) => config,
     None => create_andromeda_config().unwrap_or_default()
@@ -232,7 +300,10 @@ unsafe extern "system" fn thread_main(_: *mut c_void) -> u32 {
   // }
   apply_all_patches();
 
-  let _ = ensure_payload_loaded(config);
+  if let Err(error) = ensure_payload_loaded(config) {
+    error!("Failed to load payload: {error}");
+    return 1;
+  }
 
   0
 }

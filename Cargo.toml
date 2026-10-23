@@ -1,6 +1,14 @@
 [workspace]
 resolver = "3"
-members = ["andromeda-lib", "andromeda-runner", "andromeda-entry", "andromeda-common"]
+members = [
+  "andromeda-lib",
+  "andromeda-runner",
+  "andromeda-entry",
+  "andromeda-common",
+  "andromeda-abi",
+  "andromeda-sdk",
+  "examples/plugins/rust"
+]
 
 [workspace.dependencies]
 serde = { version = "1.0.219", features = [ "derive" ] }
@@ -9,3 +17,5 @@ log = "0.4.27"
 humantime = "2.2.0"
 fern = { version = "0.7.1", features = [ "date-based" ] }
 chrono = "0.4.41"
+#libmem = { version = "5.0.4", features = [ "static", "fetch" ] }
+toy-arms = { version = "0.9.4", features = [ "internal", "external" ] }

@@ -1,2 +1,12 @@
 [build]
 target = "x86_64-pc-windows-gnu"
+
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[env]
+XWIN_ARCH="x86_64"
+XWIN_INCLUDE_ATL="true"
+XWIN_SDK_VERSION="10.0.26100"
+XWIN_VERSION="17"
+#LIBMEM_DIR = { value = "/home/mimi/Documents/Projects/andromeda/libmem-5.1.0-x86_64-windows-msvc-static-mt/lib/release", relative = false }

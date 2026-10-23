@@ -1,0 +1,25 @@
+{
+  "id": "andromeda.example.c",
+  "binary": "andromeda_c_plugin.dll",
+  "abi_major": 1,
+  "required_interfaces": [
+    {
+      "name": "ui.immediate",
+      "major": 1,
+      "min_minor": 0,
+      "min_size": 12
+    },
+    {
+      "name": "common.memory",
+      "major": 1,
+      "min_minor": 0,
+      "min_size": 12
+    },
+    {
+      "name": "common.scan",
+      "major": 1,
+      "min_minor": 0,
+      "min_size": 12
+    }
+  ]
+}

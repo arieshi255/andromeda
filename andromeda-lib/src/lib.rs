@@ -2,36 +2,32 @@ mod egui_backend;
 mod exports;
 mod hooks;
 mod internal;
+mod plugins;
+mod ui;
 mod util;
 
 use andromeda_common::{
   api::{get_game, get_game_version},
-  config::{StartupConfig, get_andromeda_log_path},
+  config::{
+    AndromedaConfig, StartupConfig, UiShortcut, andromeda_config::get_andromeda_config_path, get_andromeda_config,
+    get_andromeda_log_path
+  },
   errors::AndromedaError,
   exports::{D3D11CreateDeviceAndSwapChainFn, D3D11CreateDeviceFn},
   logging::{andromeda_file_logging_format, andromeda_stdout_logging_format}
 };
 use chrono::Local;
-use log::info;
+use log::{info, warn};
 use std::{
-  error::Error,
-  ffi::{CString, c_void},
-  fmt,
+  ffi::c_void,
   fs::OpenOptions,
-  io, ptr,
+  panic::{self, AssertUnwindSafe},
   sync::Mutex,
   thread,
   time::Duration
 };
 use windows::{
-  Win32::{
-    Foundation::HINSTANCE,
-    System::{
-      LibraryLoader::{GetModuleHandleA, GetProcAddress},
-      SystemServices::DLL_PROCESS_ATTACH,
-      Threading::{CreateThread, THREAD_CREATION_FLAGS}
-    }
-  },
+  Win32::{Foundation::HINSTANCE, System::SystemServices::DLL_PROCESS_ATTACH},
   core::BOOL
 };
 
@@ -48,6 +44,11 @@ unsafe fn try_install_hooks() -> Result<(), AndromedaError> {
   for _ in 0..40 {
     if unsafe { try_install_dx11_hooks().is_ok() } {
       info!("Hooked DX11 functions successfully!");
+      match crate::hooks::ffxiv_chat::try_install_verified_chat_hook() {
+        Ok(true) => info!("Verified FFXIV chat hook installed"),
+        Ok(false) => info!("Verified FFXIV chat hook unavailable; adapter is gated"),
+        Err(error) => warn!("Verified FFXIV chat hook setup failed: {error}")
+      }
       return Ok(());
     }
 
@@ -59,6 +60,7 @@ unsafe fn try_install_hooks() -> Result<(), AndromedaError> {
 
 pub fn init_logger() -> Result<(), AndromedaError> {
   let log_dir = get_andromeda_log_path().unwrap_or_else(|| "logs".into());
+  std::fs::create_dir_all(&log_dir)?;
 
   let log_file = OpenOptions::new()
     .write(true)
@@ -81,8 +83,37 @@ pub fn init_logger() -> Result<(), AndromedaError> {
   Ok(())
 }
 
+fn configured_ui_shortcut(config: Option<&AndromedaConfig>) -> UiShortcut {
+  config.map(|config| *config.ui_shortcut()).unwrap_or_default()
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "system" fn inject_andromeda_entrypoint(startup_config: StartupConfig) -> bool {
+  match panic::catch_unwind(AssertUnwindSafe(|| inject_andromeda_entrypoint_impl(startup_config))) {
+    Ok(result) => result,
+    Err(_) => {
+      eprintln!("[Andromeda] panic while initializing payload");
+      false
+    }
+  }
+}
+
+fn inject_andromeda_entrypoint_impl(startup_config: StartupConfig) -> bool {
+  let process_name = match unsafe { startup_config.process_name.to_owned() } {
+    Ok(value) => value,
+    Err(error) => {
+      eprintln!("[Andromeda] invalid process name from bootstrap: {error}");
+      return false;
+    }
+  };
+  let version = match unsafe { startup_config.version.to_owned() } {
+    Ok(value) => value,
+    Err(error) => {
+      eprintln!("[Andromeda] invalid game version from bootstrap: {error}");
+      return false;
+    }
+  };
+
   // Initialize singletons
   INTERFACES.get_or_init(|| Mutex::new(Interfaces::new()));
 
@@ -91,22 +122,44 @@ unsafe extern "system" fn inject_andromeda_entrypoint(startup_config: StartupCon
     Err(e) => println!("Failed to initialize logger! {e}")
   }
 
-  let process_name = CString::from_raw(startup_config.process_name);
-  let version = CString::from_raw(startup_config.version);
-  let game = get_game(&process_name.to_string_lossy());
+  let game = get_game(&process_name);
 
   info!(
     "Game: {:?}, Game version: {:?}",
     game,
-    get_game_version(&game, &version.to_string_lossy())
+    get_game_version(&game, &version)
   );
 
-  // Setup Andromeda and install hooks
-  unsafe {
-    try_install_hooks();
+  let config = get_andromeda_config();
+  if config.is_none() {
+    warn!("Andromeda configuration unavailable; using the default F12 UI shortcut in memory");
   }
+  ui::control::configure_shortcut(configured_ui_shortcut(config.as_ref()));
 
-  true
+  // Game discovery and file identity inspection run once on this bootstrap /
+  // control thread, never from a render callback or DllMain. An unavailable
+  // adapter is diagnostic-only and does not prevent common/UI startup.
+  plugins::initialize_game_api(&version);
+
+  // Setup Andromeda and install hooks
+  match unsafe { try_install_hooks() } {
+    Ok(()) => {
+      if let Some(config_path) = get_andromeda_config_path() {
+        let plugin_path = config_path.join("plugins");
+        if let Err(error) = std::fs::create_dir_all(&plugin_path) {
+          log::error!("Failed to create plugin directory {}: {error}", plugin_path.display());
+        }
+        plugins::stage_directory(plugin_path);
+      } else {
+        log::error!("Unable to resolve the Andromeda config directory; plugin staging skipped");
+      }
+      true
+    }
+    Err(error) => {
+      info!("Failed to install hooks: {error}");
+      false
+    }
+  }
 }
 
 unsafe extern "system" fn thread_main(_: *mut c_void) -> u32 {

@@ -1,0 +1,10 @@
+[package]
+name = "andromeda-abi"
+version = "0.1.0"
+edition = "2024"
+description = "Dependency-free canonical C ABI declarations for Andromeda plugins"
+license = "MIT"
+
+[lib]
+name = "andromeda_abi"
+path = "src/lib.rs"

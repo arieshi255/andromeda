@@ -1,0 +1,13 @@
+[package]
+name = "andromeda-sdk"
+version = "0.1.0"
+edition = "2024"
+description = "Ergonomic Rust wrappers over the Andromeda C plugin ABI"
+license = "MIT"
+
+[dependencies]
+andromeda-abi = { path = "../andromeda-abi" }
+
+[lib]
+name = "andromeda_sdk"
+path = "src/lib.rs"

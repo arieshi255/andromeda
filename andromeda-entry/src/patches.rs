@@ -117,8 +117,9 @@ pub(super) mod xiv {
     }
 
     unsafe {
-      let _ = min_hook_rs::create_hook(proc.unwrap() as *mut _, redirect_open_process_hook as *mut _)
+      let trampoline = min_hook_rs::create_hook(proc.unwrap() as *mut _, redirect_open_process_hook as *mut _)
         .expect("Failed to hook OpenProcess");
+      ORIG_OPENPROCESS.get_or_init(|| std::mem::transmute(trampoline));
       min_hook_rs::enable_hook(proc.unwrap() as *mut _);
     }
   }
@@ -152,8 +153,9 @@ fn symbol_load_patches() {
   }
 
   unsafe {
-    let _ = min_hook_rs::create_hook(proc.unwrap() as *mut _, sym_from_addr_hook as *mut _)
+    let trampoline = min_hook_rs::create_hook(proc.unwrap() as *mut _, sym_from_addr_hook as *mut _)
       .expect("Failed to hook SymFromAddr");
+    ORIG_SYM_FROM_ADDR.get_or_init(|| std::mem::transmute(trampoline));
     min_hook_rs::enable_hook(proc.unwrap() as *mut _);
   }
 }

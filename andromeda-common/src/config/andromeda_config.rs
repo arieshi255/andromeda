@@ -1,8 +1,9 @@
 use std::{fs, io::Write};
 
-use log::info;
+use log::{error, info};
 use serde::{Deserialize, Serialize};
 
+use crate::config::ui_shortcut::UiShortcut;
 use crate::errors::AndromedaError;
 
 #[derive(Default, Debug, Serialize, Deserialize)]
@@ -23,7 +24,9 @@ pub struct AndromedaConfig {
   #[serde(rename = "plugins")]
   plugins: Vec<AndromedaPlugin>,
   #[serde(rename = "seenPlugins")]
-  seen_plugins: Vec<String>
+  seen_plugins: Vec<String>,
+  #[serde(rename = "uiShortcut", default)]
+  ui_shortcut: UiShortcut
 }
 
 impl Default for AndromedaConfig {
@@ -33,8 +36,15 @@ impl Default for AndromedaConfig {
       latest_version: "0.0.1".to_string(),
       check_for_updates: true,
       plugins: Default::default(),
-      seen_plugins: Default::default()
+      seen_plugins: Default::default(),
+      ui_shortcut: UiShortcut::default()
     }
+  }
+}
+
+impl AndromedaConfig {
+  pub fn ui_shortcut(&self) -> &UiShortcut {
+    &self.ui_shortcut
   }
 }
 
@@ -65,7 +75,13 @@ pub fn get_andromeda_config() -> Option<AndromedaConfig> {
     let Ok(true) = fs::exists(andromeda_path.join("andromeda_config.json"))
   {
     let file = fs::File::open(andromeda_path.join("andromeda_config.json")).ok()?;
-    serde_json::from_reader(file).ok()?
+    return match serde_json::from_reader(file) {
+      Ok(config) => Some(config),
+      Err(error) => {
+        error!("Failed to parse Andromeda configuration: {error}");
+        None
+      }
+    };
   }
   None
 }
@@ -83,4 +99,59 @@ pub fn create_andromeda_config() -> Result<AndromedaConfig, AndromedaError> {
   }
 
   Ok(AndromedaConfig::default())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::AndromedaConfig;
+  use crate::config::UiShortcut;
+  use serde_json::{Value, json};
+
+  fn legacy_config() -> &'static str {
+    r#"{
+      "devBuild": false,
+      "latestVersion": "1.2.3",
+      "checkForUpdates": false,
+      "plugins": [{"enabled": true, "name": "Legacy", "id": "legacy.plugin"}],
+      "seenPlugins": ["legacy.plugin"]
+    }"#
+  }
+
+  #[test]
+  fn default_and_missing_shortcut_serialize_as_f12() {
+    let default_value = serde_json::to_value(AndromedaConfig::default()).unwrap();
+    assert_eq!(default_value["uiShortcut"], "F12");
+
+    let config: AndromedaConfig = serde_json::from_str(legacy_config()).unwrap();
+    assert_eq!(config.ui_shortcut(), &UiShortcut::default());
+    let value = serde_json::to_value(config).unwrap();
+    assert_eq!(value["devBuild"], false);
+    assert_eq!(value["latestVersion"], "1.2.3");
+    assert_eq!(value["checkForUpdates"], false);
+    assert_eq!(value["plugins"][0]["id"], "legacy.plugin");
+    assert_eq!(value["seenPlugins"][0], "legacy.plugin");
+    assert_eq!(value["uiShortcut"], "F12");
+  }
+
+  #[test]
+  fn custom_shortcut_round_trips_with_canonical_modifiers() {
+    let mut value: Value = serde_json::from_str(legacy_config()).unwrap();
+    value["uiShortcut"] = json!("shift+alt+ctrl+f10");
+    let config: AndromedaConfig = serde_json::from_value(value).unwrap();
+    assert_eq!(config.ui_shortcut().virtual_key(), 0x79);
+    assert!(config.ui_shortcut().ctrl());
+    assert!(config.ui_shortcut().alt());
+    assert!(config.ui_shortcut().shift());
+    assert_eq!(
+      serde_json::to_value(config).unwrap()["uiShortcut"],
+      "Ctrl+Alt+Shift+F10"
+    );
+  }
+
+  #[test]
+  fn invalid_shortcut_does_not_deserialize_as_default() {
+    let mut value: Value = serde_json::from_str(legacy_config()).unwrap();
+    value["uiShortcut"] = json!("Win+F12");
+    assert!(serde_json::from_value::<AndromedaConfig>(value).is_err());
+  }
 }

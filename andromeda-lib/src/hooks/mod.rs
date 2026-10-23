@@ -1,4 +1,5 @@
 pub(crate) mod dx11;
+pub(crate) mod ffxiv_chat;
 
 use andromeda_common::{
   exports::{D3D11CreateDeviceAndSwapChainFn, D3D11CreateDeviceFn},
@@ -47,9 +48,11 @@ pub(crate) unsafe fn hook_vtable_method(
 
   let trampoline =
     min_hook_rs::create_hook(target, detour).map_err(|_| format!("Failed to hook vtable index {}", index))?;
-  min_hook_rs::enable_hook(target).map_err(|_| "Failed to enable hook".to_string())?;
-
   Ok(trampoline as *mut c_void)
+}
+
+pub(crate) unsafe fn enable_vtable_method(vtable: *mut *mut c_void, index: usize) -> Result<(), String> {
+  min_hook_rs::enable_hook(*vtable.add(index)).map_err(|_| format!("Failed to enable hook {}", index))
 }
 
 #[repr(C)]

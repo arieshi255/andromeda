@@ -6,6 +6,8 @@ pub mod api;
 pub mod config;
 pub mod errors;
 pub mod exports;
+pub mod games;
+pub mod services;
 pub mod utils;
 
 pub mod logging {

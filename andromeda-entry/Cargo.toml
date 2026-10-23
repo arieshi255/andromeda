@@ -19,6 +19,9 @@ windows-sys = "0.60.2"
 andromeda-common = { path = "../andromeda-common" }
 libc = "0.2.175"
 thiserror = "2.0.16"
+color-backtrace = { version = "0.7" }
+log-panics = { version = "2.1.0", features = [ "with-backtrace" ] }
+toy-arms = { workspace = true }
 
 [dependencies.windows]
 version = "0.61.3"

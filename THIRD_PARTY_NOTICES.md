@@ -1,0 +1,66 @@
+# Third-Party Notices
+
+This project uses the following third-party works as **sources of reference data** for the
+FFXIV adapter. No dependency source code is vendored or redistributed; the adapter reads game
+memory via a discrete read-only copy using the pinned layouts, offsets, and signature masks
+recorded in `docs/references/ffxiv-client-structs.md`.
+
+## FFXIVClientStructs
+
+- **Project:** aers/FFXIVClientStructs — "Resources for reverse-engineering the FFXIV client's
+  native classes."
+- **URL:** <https://github.com/aers/FFXIVClientStructs>
+- **Ref used:** `main` @ `cbc865fb8a24b434db4437daa565e024e4285f7b`
+- **License:** MIT
+
+  **Full license text (verbatim from upstream `LICENSE`):**
+
+  ```
+  MIT License
+
+  Copyright (c) 2021-2023 aers
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+  ```
+
+- **Derived material:** effective layout offsets, struct sizes, inheritance base offsets, and
+  the `StaticAddress` / `MemberFunction` signature masks referenced by the FFXIV adapter are
+  derived from this project. Any redistribution of derived offsets/data requires inclusion of the
+  above MIT copyright and permission notice.
+
+## Dalamud (reference only — no source copied)
+
+- **Project:** goatcorp/Dalamud — "FFXIV plugin development framework and API."
+- **URL:** <https://github.com/goatcorp/Dalamud>
+- **License:** AGPL-3.0 (referenced for behavior only; **no code is copied**).
+
+  Dalamud was consulted for behavioral patterns only. No Dalamud source was copied
+  into the adapter or distributed with this project.
+
+## Upstream data version
+
+- `ida/data.yml` at the pinned FFXIVClientStructs commit declares
+  `version: 2026.10.16.0000.0000`, the game-data build the recorded structs are validated
+  against.
+
+## Status note
+
+The FFXIV adapter is **gated**: runtime reads are live-disabled until an exact verified binary
+(module file with a reviewed golden SHA-256 and matching `ffxivgame.ver`) is supplied. No
+binary identity is asserted by this project until then.
