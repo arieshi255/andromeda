@@ -1,6 +1,7 @@
 # Common memory and scan services
 
-Status: ABI/SDK contract and Windows host implementation (2026-10-23). This
+Status: ABI/SDK contract and Windows host implementation, with Phase 4 evidence
+(2026-10-23). This
 document defines the `common.memory` and `common.scan` interface tables and
 records the runtime implementation boundary. The services are implemented in
 `andromeda-common/src/services` and wired through
@@ -138,9 +139,10 @@ closes the lease, and confirms revoked calls fail closed. This still is not a
 native Windows/game smoke result and does not make a memory-safety claim for
 arbitrary caller-provided addresses.
 
-The current evidence is captured in
-`/tmp/opencode/andromeda-current-common.log`; workspace compilation is captured
-in `/tmp/opencode/andromeda-current-check.log`. The implementation deliberately
+The current Phase 4 evidence is captured in
+`/tmp/opencode/andromeda-migration/phase4-check-all.log` and
+`/tmp/opencode/andromeda-migration/phase4-core-wine.log`; workspace compilation
+is captured in the phase4 check logs. The implementation deliberately
 does not claim loaded-memory attestation: module identity is file SHA-256 plus
 lease generation, and the protection observation/write path makes no OS
 atomicity claim.

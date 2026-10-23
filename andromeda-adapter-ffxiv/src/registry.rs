@@ -4,21 +4,19 @@
 //! build allowlist.  An observed version or digest is never trusted by this
 //! module and no native game function is called here.
 
-use std::{
-  sync::OnceLock,
-  time::{Duration, Instant}
-};
+use std::{str::FromStr, sync::OnceLock, time::Instant};
 
 use andromeda_abi::{
-  AN_OK, AN_STATUS_AMBIGUOUS, AN_STATUS_FAULT, AN_STATUS_NOT_FOUND, AN_STATUS_NOT_READY, AnFfxivPlayerSnapshotV1,
-  AnHeader, AnMemoryRegionV1, AnModuleV1, AnStatus
+  AN_OK, AN_STATUS_AMBIGUOUS, AN_STATUS_FAULT, AN_STATUS_NOT_FOUND, AN_STATUS_NOT_READY, AnHeader, AnMemoryRegionV1,
+  AnModuleV1, AnStatus
 };
+use andromeda_ffxiv_api::{AnFfxivPlayerSnapshotV1, FFXIV_PLAYER_FLAG_BEST_EFFORT};
 
-use crate::services::CommonServices;
+use andromeda_common::services::CommonServices;
 
-const FFXIV_EXE: &str = "ffxiv_dx11.exe";
+pub const FFXIV_EXE: &str = "ffxiv_dx11.exe";
 const AMD64_MACHINE: u32 = 0x8664;
-const FLAG_BEST_EFFORT: u32 = 1;
+const FLAG_BEST_EFFORT: u32 = FFXIV_PLAYER_FLAG_BEST_EFFORT;
 const MEM_COMMIT: u32 = 0x1000;
 const MAX_TEXT_BYTES: u64 = 64 * 1024 * 1024;
 const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
@@ -81,6 +79,65 @@ pub const FFXIV_SOURCE_PROFILE: SourceProfile = SourceProfile {
 /// is added.  Hosts may pass a separately owned reviewed table to
 /// [`GameRegistry::from_services`].
 pub const VERIFIED_FFXIV_BUILDS: &[VerifiedBuild] = &[];
+
+#[derive(Default, Debug, PartialEq, Eq)]
+pub struct FfxivGameVersion {
+  pub year: u32,
+  pub month: u32,
+  pub day: u32,
+  pub major: u32,
+  pub minor: u32
+}
+
+impl FromStr for FfxivGameVersion {
+  type Err = String;
+
+  fn from_str(version: &str) -> Result<Self, Self::Err> {
+    if version.is_empty() {
+      return Ok(Self::default());
+    }
+    let parts = version
+      .split('.')
+      .map(|part| {
+        part
+          .parse::<u32>()
+          .map_err(|_| String::from("invalid FFXIV version component"))
+      })
+      .collect::<Result<Vec<_>, _>>()?;
+    match parts.as_slice() {
+      [year] => Ok(Self {
+        year: *year,
+        ..Self::default()
+      }),
+      [year, month] => Ok(Self {
+        year: *year,
+        month: *month,
+        ..Self::default()
+      }),
+      [year, month, day] => Ok(Self {
+        year: *year,
+        month: *month,
+        day: *day,
+        ..Self::default()
+      }),
+      [year, month, day, major] => Ok(Self {
+        year: *year,
+        month: *month,
+        day: *day,
+        major: *major,
+        ..Self::default()
+      }),
+      [year, month, day, major, minor] => Ok(Self {
+        year: *year,
+        month: *month,
+        day: *day,
+        major: *major,
+        minor: *minor
+      }),
+      _ => Err(String::from("invalid FFXIV version component count"))
+    }
+  }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ObservedIdentity {
@@ -666,6 +723,17 @@ fn current_executable_name() -> Option<String> {
     .rsplit(['\\', '/'])
     .next()
     .map(ToOwned::to_owned)
+}
+
+/// Reads the adapter-owned version file only after the factory has accepted the
+/// observed FFXIV executable name.  The bootstrap hint is diagnostic and is not
+/// used as a trusted identity source.
+pub fn read_game_version() -> Option<String> {
+  let executable = std::env::current_exe().ok()?;
+  let version_path = executable.parent()?.join("ffxivgame.ver");
+  let value = std::fs::read_to_string(version_path).ok()?.trim().to_owned();
+  value.parse::<FfxivGameVersion>().ok()?;
+  (!value.is_empty()).then_some(value)
 }
 
 #[cfg(test)]

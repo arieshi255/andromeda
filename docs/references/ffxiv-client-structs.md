@@ -1,5 +1,8 @@
 # FFXIV Client Structs — Source Provenance Reference
 
+Runtime owner: `andromeda-adapter-ffxiv`; this pinned reference remains a
+fixture-only provenance and layout record for the gated adapter.
+
 Pinned, verified FFXIV client snapshot facts for the **gated FFXIV adapter** (read-only,
 fixture-supported). This document is a *source-provenance and layout record* only. It does not
 provide game-render integration, and it does not authorize any offsets, signatures, or binary

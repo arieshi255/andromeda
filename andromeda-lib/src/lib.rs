@@ -9,7 +9,6 @@ mod ui;
 mod util;
 
 use andromeda_common::{
-  api::{get_game, get_game_version},
   config::{
     AndromedaConfig, StartupConfig, UiShortcut, andromeda_config::get_andromeda_config_path, get_andromeda_config,
     get_andromeda_log_path
@@ -43,14 +42,13 @@ unsafe fn try_install_hooks() -> Result<(), AndromedaError> {
   info!("Attempt to hook functions with MinHook");
   min_hook_rs::initialize()?;
 
+  if let Err(status) = crate::adapters::install_selected_hooks() {
+    warn!("Adapter hook installation failed (status {status}); continuing generic startup");
+  }
+
   for _ in 0..40 {
     if unsafe { try_install_dx11_hooks().is_ok() } {
       info!("Hooked DX11 functions successfully!");
-      match crate::hooks::ffxiv_chat::try_install_verified_chat_hook() {
-        Ok(true) => info!("Verified FFXIV chat hook installed"),
-        Ok(false) => info!("Verified FFXIV chat hook unavailable; adapter is gated"),
-        Err(error) => warn!("Verified FFXIV chat hook setup failed: {error}")
-      }
       return Ok(());
     }
 
@@ -124,13 +122,7 @@ fn inject_andromeda_entrypoint_impl(startup_config: StartupConfig) -> bool {
     Err(e) => println!("Failed to initialize logger! {e}")
   }
 
-  let game = get_game(&process_name);
-
-  info!(
-    "Game: {:?}, Game version: {:?}",
-    game,
-    get_game_version(&game, &version)
-  );
+  info!("Process: {process_name}; diagnostic version hint: {version}");
 
   let config = get_andromeda_config();
   if config.is_none() {

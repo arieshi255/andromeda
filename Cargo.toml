@@ -7,6 +7,9 @@ members = [
   "andromeda-common",
   "andromeda-abi",
   "andromeda-sdk",
+  "andromeda-ffxiv-api",
+  "andromeda-ffxiv-sdk",
+  "andromeda-adapter-ffxiv",
   "examples/plugins/rust"
 ]
 

@@ -6,7 +6,6 @@
 
 pub(crate) use andromeda_abi as abi;
 
-mod game_ffxiv;
 mod host;
 mod interface;
 mod memory;
@@ -16,8 +15,8 @@ mod scan;
 mod status;
 mod ui;
 
-pub use game_ffxiv::{FfxivPlayer, PlayerSnapshot};
 pub use host::Host;
+pub use interface::Interface;
 pub use memory::{Memory, MemoryError, MemoryRegion};
 pub use plugin::{Plugin, entry};
 pub use runtime::Runtime;

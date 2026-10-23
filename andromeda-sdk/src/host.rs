@@ -1,14 +1,11 @@
-use andromeda_abi::{
-  self as abi, ABI_MAJOR, AnFfxivPlayerV1, AnHeader, AnHostV1, AnMemoryV1, AnRuntimeV1, AnScanV1, AnUiV1
-};
+use andromeda_abi::{self as abi, ABI_MAJOR, AnHeader, AnHostV1, AnMemoryV1, AnRuntimeV1, AnScanV1, AnUiV1};
 use core::ffi::c_void;
 use core::marker::PhantomData;
 use core::mem::{offset_of, size_of};
 use core::ptr;
 use std::rc::Rc;
 
-use crate::game_ffxiv::FfxivPlayer;
-use crate::interface::{UiTableRaw, borrowed_str, checked_table_header, read_field, require_field};
+use crate::interface::{Interface, UiTableRaw, borrowed_str, checked_table_header, read_field, require_field};
 use crate::memory::Memory;
 use crate::runtime::Runtime;
 use crate::scan::Scan;
@@ -52,60 +49,32 @@ impl<'a> Host<'a> {
   }
 
   pub fn ui(&self) -> Result<UiTable<'a>> {
-    let query = read_field::<Option<abi::AnQueryInterfaceFn>>(
-      self.ptr.cast::<u8>(),
-      self.size,
-      offset_of!(AnHostV1, query_interface)
-    )?
-    .ok_or(unsupported())?;
-    let mut output = ptr::null();
-    let status = unsafe {
-      query(
-        self.session_context()?,
-        borrowed_str("ui.immediate"),
-        ABI_MAJOR,
-        0,
-        size_of::<AnHeader>() as u32,
-        &mut output
-      )
-    };
-    result_from_status(status)?;
-    let size = checked_table_header(output.cast::<AnUiV1>(), ABI_MAJOR, 0)?;
+    let table = self.query_interface("ui.immediate", ABI_MAJOR, 0, size_of::<AnHeader>() as u32)?;
+    let size = table.size();
     Ok(UiTable::from_raw(UiTableRaw {
-      ptr: output.cast::<AnUiV1>(),
+      ptr: table.as_ptr().cast::<AnUiV1>(),
       size
     }))
   }
 
   pub fn runtime(&self) -> Result<Runtime<'a>> {
-    let query = read_field::<Option<abi::AnQueryInterfaceFn>>(
-      self.ptr.cast::<u8>(),
-      self.size,
-      offset_of!(AnHostV1, query_interface)
-    )?
-    .ok_or(unsupported())?;
-    let mut output = ptr::null();
-    let status = unsafe {
-      query(
-        self.session_context()?,
-        borrowed_str("common.runtime"),
-        ABI_MAJOR,
-        0,
-        size_of::<AnHeader>() as u32,
-        &mut output
-      )
-    };
-    result_from_status(status)?;
-    let size = checked_table_header(output.cast::<AnRuntimeV1>(), ABI_MAJOR, 0)?;
+    let table = self.query_interface("common.runtime", ABI_MAJOR, 0, size_of::<AnHeader>() as u32)?;
+    let size = table.size();
     Ok(Runtime {
-      ptr: output.cast::<AnRuntimeV1>(),
+      ptr: table.as_ptr().cast::<AnRuntimeV1>(),
       size,
       _lifetime: PhantomData,
       _not_send: PhantomData
     })
   }
 
-  fn query_interface(&self, name: &str) -> Result<(*const c_void, u32)> {
+  pub fn query_interface(
+    &self,
+    name: &str,
+    requested_major: u32,
+    min_minor: u32,
+    min_size: u32
+  ) -> Result<Interface<'a>> {
     let query = read_field::<Option<abi::AnQueryInterfaceFn>>(
       self.ptr.cast::<u8>(),
       self.size,
@@ -117,19 +86,24 @@ impl<'a> Host<'a> {
       query(
         self.session_context()?,
         borrowed_str(name),
-        ABI_MAJOR,
-        0,
-        size_of::<AnHeader>() as u32,
+        requested_major,
+        min_minor,
+        min_size,
         &mut output
       )
     };
     result_from_status(status)?;
-    let size = checked_table_header(output, ABI_MAJOR, 0)?;
-    Ok((output, size))
+    let size = checked_table_header(output, requested_major, min_minor)?;
+    if size < min_size {
+      return Err(crate::status::table_version_error());
+    }
+    Interface::from_query(output, size, self.session_context()?)
   }
 
   pub fn memory(&self) -> Result<Memory<'a>> {
-    let (ptr, size) = self.query_interface("common.memory")?;
+    let table = self.query_interface("common.memory", ABI_MAJOR, 0, size_of::<AnHeader>() as u32)?;
+    let ptr = table.as_ptr();
+    let size = table.size();
     Ok(Memory {
       ptr: ptr.cast::<AnMemoryV1>(),
       size,
@@ -140,20 +114,11 @@ impl<'a> Host<'a> {
   }
 
   pub fn scan(&self) -> Result<Scan<'a>> {
-    let (ptr, size) = self.query_interface("common.scan")?;
+    let table = self.query_interface("common.scan", ABI_MAJOR, 0, size_of::<AnHeader>() as u32)?;
+    let ptr = table.as_ptr();
+    let size = table.size();
     Ok(Scan {
       ptr: ptr.cast::<AnScanV1>(),
-      size,
-      context: self.session_context()?,
-      _lifetime: PhantomData,
-      _not_send: PhantomData
-    })
-  }
-
-  pub fn ffxiv_player(&self) -> Result<FfxivPlayer<'a>> {
-    let (ptr, size) = self.query_interface("game.ffxiv.player")?;
-    Ok(FfxivPlayer {
-      ptr: ptr.cast::<AnFfxivPlayerV1>(),
       size,
       context: self.session_context()?,
       _lifetime: PhantomData,

@@ -1,6 +1,4 @@
 pub(crate) mod dx11;
-pub(crate) mod ffxiv_chat;
-
 use andromeda_common::{
   exports::{D3D11CreateDeviceAndSwapChainFn, D3D11CreateDeviceFn},
   utils::win32

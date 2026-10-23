@@ -31,30 +31,37 @@ pub(crate) fn initialize(process_name: &str, version: &str) {
   INITIALIZED.get_or_init(|| {
     let services = crate::plugins::common_services();
     let (fingerprint, architecture) = inspect_process(&services);
-    let (human_version_ptr, human_version_len) = leaked_str(version);
+    let version_hint = (!version.is_empty()).then(|| version.to_owned());
     let (game_fingerprint_ptr, game_fingerprint_len) = fingerprint.clone().map(leaked_string).unwrap_or((0, 0));
+
+    let observation = ProcessObservation {
+      executable_name: process_name.to_owned(),
+      architecture,
+      fingerprint,
+      version_hint: version_hint.clone()
+    };
+    let runtime_sessions = crate::plugins::session_runtime_access();
+    let adapter_services = adapter_services();
+    let _ = crate::adapters::initialize(observation, adapter_services, builtin_factories(), runtime_sessions);
+    let published_version = crate::adapters::selected_version().or(version_hint).unwrap_or_default();
+    let (human_version_ptr, human_version_len) = leaked_string(published_version);
     let _ = RUNTIME_METADATA.set(RuntimeMetadata {
       human_version_ptr,
       human_version_len,
       game_fingerprint_ptr,
       game_fingerprint_len
     });
-
-    let observation = ProcessObservation {
-      executable_name: process_name.to_owned(),
-      architecture,
-      fingerprint,
-      version_hint: Some(version.to_owned())
-    };
-    let runtime_sessions = crate::plugins::session_runtime_access();
-    let adapter_services = adapter_services();
-    let _ = crate::adapters::initialize(
-      observation,
-      adapter_services,
-      vec![crate::plugins::game_api::factory()],
-      runtime_sessions
-    );
   });
+}
+
+#[cfg(feature = "ffxiv")]
+fn builtin_factories() -> Vec<Arc<dyn andromeda_common::adapters::AdapterFactory>> {
+  vec![andromeda_adapter_ffxiv::factory()]
+}
+
+#[cfg(not(feature = "ffxiv"))]
+fn builtin_factories() -> Vec<Arc<dyn andromeda_common::adapters::AdapterFactory>> {
+  Vec::new()
 }
 
 pub(crate) fn adapter_services() -> AdapterServices {
@@ -89,11 +96,6 @@ fn inspect_process(services: &CommonServices) -> (Option<String>, String) {
   let architecture = if module.machine == 0x8664 { "amd64" } else { "unknown" }.to_string();
   let _ = services.close_module(OBSERVATION_SESSION_ID, module.handle, module.generation);
   (fingerprint, architecture)
-}
-
-fn leaked_str(value: &str) -> (usize, u64) {
-  let value: &'static str = Box::leak(value.to_owned().into_boxed_str());
-  (value.as_ptr() as usize, value.len() as u64)
 }
 
 fn leaked_string(value: String) -> (usize, u64) {

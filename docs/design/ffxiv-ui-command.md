@@ -1,5 +1,13 @@
 # FFXIV UI command hook
 
+Status: adapter-owned implementation complete (2026-10-23). The production
+verified-build allowlist remains empty;
+this document does not claim native Windows or live FFXIV activation.
+
+The implementation is owned by `andromeda-adapter-ffxiv/src/chat.rs` and
+`andromeda-adapter-ffxiv/src/registry.rs`; the generic runtime supplies only
+the neutral UI request sink and adapter lifecycle boundary.
+
 ## Goal and gate
 
 The adapter recognizes `/andromeda` in the FFXIV ShellCommands path and

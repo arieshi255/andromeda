@@ -1,6 +1,9 @@
 use andromeda_abi::{ABI_MAJOR, AnHeader, AnStr, AnUiV1, field_present, header_matches, header_prefix_size};
+use core::ffi::c_void;
+use core::marker::PhantomData;
 use core::mem::size_of;
 use core::ptr;
+use std::rc::Rc;
 
 use crate::status::{Result, invalid, table_version_error, unsupported};
 
@@ -66,6 +69,78 @@ pub(crate) fn checked_output_header<T>(ptr: *const T, capacity: u32) -> Result<u
     return Err(table_version_error());
   }
   Ok(size)
+}
+
+/// A validated borrowed view of a host-published interface table.
+///
+/// The view copies only the table header and retains no host resource. Its
+/// pointer is valid only for the host/session lifetime carried by `'a`; it is
+/// intentionally `!Send` and `!Sync` because callbacks may have affinity and
+/// revocation semantics.
+pub struct Interface<'a> {
+  pointer: *const c_void,
+  header: AnHeader,
+  context: *mut c_void,
+  _lifetime: PhantomData<&'a c_void>,
+  _not_send: PhantomData<Rc<()>>
+}
+
+impl<'a> Interface<'a> {
+  pub(crate) fn from_query(pointer: *const c_void, size: u32, context: *mut c_void) -> Result<Self> {
+    if pointer.is_null() {
+      return Err(invalid());
+    }
+    let header = unsafe { ptr::read_unaligned(pointer.cast::<AnHeader>()) };
+    if header.struct_size != size || header.struct_size < size_of::<AnHeader>() as u32 {
+      return Err(table_version_error());
+    }
+    Ok(Self {
+      pointer,
+      header,
+      context,
+      _lifetime: PhantomData,
+      _not_send: PhantomData
+    })
+  }
+
+  /// Returns the opaque host table address without transferring ownership.
+  pub fn as_ptr(&self) -> *const c_void {
+    self.pointer
+  }
+
+  pub fn header(&self) -> AnHeader {
+    self.header
+  }
+
+  pub fn size(&self) -> u32 {
+    self.header.struct_size
+  }
+
+  /// Returns the opaque session context for a table callback.
+  pub fn session_context(&self) -> *mut c_void {
+    self.context
+  }
+
+  /// Returns the opaque session context for a table callback.
+  pub fn context(&self) -> *mut c_void {
+    self.context
+  }
+
+  /// Reads a typed value from a validated table prefix.
+  ///
+  /// # Safety
+  ///
+  /// `T` must be a valid `Copy` representation for the table field at `offset`.
+  /// The field must be initialized according to the interface contract. This
+  /// method performs the prefix bound check and uses an unaligned read, but it
+  /// cannot prove that an arbitrary Rust type matches the published bytes.
+  pub unsafe fn read<T: Copy>(&self, offset: usize) -> Result<T> {
+    if offset > isize::MAX as usize {
+      return Err(invalid());
+    }
+    require_field::<T>(self.size(), offset)?;
+    Ok(unsafe { ptr::read_unaligned(self.pointer.cast::<u8>().add(offset).cast::<T>()) })
+  }
 }
 
 #[derive(Clone, Copy)]

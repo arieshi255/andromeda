@@ -7,10 +7,14 @@ edition = "2024"
 name = "andromeda"
 crate-type = ["cdylib"]
 
+[features]
+default = []
+ffxiv = ["dep:andromeda-adapter-ffxiv"]
+
 [dependencies]
 andromeda-abi = { path = "../andromeda-abi" }
-andromeda-entry = { path = "../andromeda-entry" }
 andromeda-common = { path = "../andromeda-common" }
+andromeda-adapter-ffxiv = { path = "../andromeda-adapter-ffxiv", optional = true }
 ash = "0.38.0"
 egui = "0.32.1"
 egui-directx11 = "0.10.0"

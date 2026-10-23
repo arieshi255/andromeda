@@ -3,13 +3,15 @@ use std::{fs, io::Write, str::FromStr};
 use log::info;
 
 pub mod adapters;
-pub mod api;
 pub mod config;
 pub mod errors;
 pub mod exports;
-pub mod games;
 pub mod services;
 pub mod utils;
+
+/// Export signature shared by the bootstrap and payload without a crate-level
+/// dependency between their DLL implementations.
+pub type InjectAndromedaEntrypointFn = unsafe extern "system" fn(config::StartupConfig) -> bool;
 
 pub mod logging {
   use std::fmt;

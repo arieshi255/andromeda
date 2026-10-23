@@ -1,16 +1,17 @@
 # Implementation Checkpoint
 
-Status: current integration and migration checkpoint with reconciled evidence
-(2026-10-23).
+Status: Phase 4 complete; Phase 5.1 next (2026-10-23).
 The earlier plan is superseded by the user-selected order: lifecycle/input,
-common services, then a build-gated FFXIV adapter. This is not a claim of full
-native Windows/game support, a completed full MVP, or completed game-agnostic
-separation.
+common services, then a build-gated FFXIV adapter. Phase 4 extraction, evidence,
+and review are complete. Phase 5 is planned only; this is not a claim of full
+native Windows/game support or live-game activation.
 
 ## Accepted references
 
 - [Plugin API](plugin-api.md) is the accepted ABI, lifecycle, ownership, and
   loader contract.
+- [Startup policy](startup-policy.md) is authoritative for bootstrap ownership,
+  patch removal, startup ordering, and evidence limits.
 - [UI subsystem](ui-subsystem.md) is authoritative for the immediate egui
   facade, frame/scope validation, and rendering rules.
 - `andromeda-abi` and `andromeda-abi/include/andromeda.h` are the canonical
@@ -34,10 +35,16 @@ separation.
 - `andromeda-common/src/services` owns the runtime common-service
   implementation, and `andromeda-lib/src/plugins/common_api.rs` owns the C ABI
   wiring for `common.memory` and `common.scan`.
-- `andromeda-common/src/games` owns the build-gated FFXIV provider, while
-  `andromeda-lib/src/plugins/game_api.rs` owns its C ABI wiring. The provider is
-  typed and host-wired but is not advertised in production while
-  `VERIFIED_FFXIV_BUILDS` is empty.
+- `andromeda-ffxiv-api` owns the separate C/Rust game wire declarations and
+  header; `andromeda-ffxiv-sdk` owns the typed `FfxivHostExt` extension over
+  `Host::query_interface`. The game SDK may depend on the generic ABI for
+  canonical status/header/protocol values, but no base SDK/common/runtime
+  package depends on a concrete game package.
+- `andromeda-adapter-ffxiv` owns the build-gated FFXIV provider, identity and
+  version policy, resolver/profile fixtures, player interface, and chat hook.
+  `andromeda-lib/src/composition.rs` is the sole builtin registration point;
+  the `ffxiv` feature is optional and off by default, and
+  `VERIFIED_FFXIV_BUILDS` remains empty.
 - Payload initialization installs DX11 hooks first, then stages
   `%CONFIG%/Andromeda/plugins` through the bounded plugin loader. Directory
   creation is best-effort, and the loader's once-only gate prevents duplicate
@@ -56,10 +63,10 @@ separation.
   and game-gated entries, and resident modules. Loaded means active; Unloaded
   is inactive and does not hot-unload a DLL. The UI states: “DLL remains
   resident until the game restarts.”
-- The alternate FFXIV `/andromeda` path requests the same atomic visibility
+- The adapter-owned FFXIV `/andromeda` path requests the same atomic visibility
   control. It calls the original `TryInvokeDebugCommand` first and once, only
-  handles the native `-1` unknown result, and is separately documented and
-  build-gated.
+  handles the native `-1` unknown result, and is separately build-gated. This
+  is fixture/evidence coverage, not a live-game claim.
 - Plugin loading and export resolution run on the loader worker, outside
   `DllMain`. The loader validates Windows AMD64 PE images, manifest ABI
   versions, descriptor prefixes, required interfaces, sessions, revocation,
@@ -94,42 +101,60 @@ separation.
   are fixture-only proofs; they are not production-game trust bypasses or native
   game evidence.
 
-The generic architecture is now registry-based, but it is not yet FFXIV
-agnostic. Concrete FFXIV declarations and policy remain in
-`andromeda-common/src/games`, `andromeda-abi`, `andromeda-sdk`,
-`andromeda-lib/src/plugins/game_api.rs`, and the startup chat hook. The neutral
-UI sink reaches the atomic host-window control path and the legacy FFXIV factory
-receives the neutral service bundle; extracting the concrete API/SDK and routing
-chat through the final adapter-owned boundary remain Phase 4 work. There is no
-generic allowlist activation mechanism.
+The generic architecture is now game-agnostic at its maintained core boundary.
+Concrete FFXIV declarations, typed wrappers, and native policy live in the
+three game-owned crates. The generic registry and composition root contain no
+game type or game-specific selection branch; only the composition root names
+the optional builtin adapter. There is no generic allowlist activation
+mechanism.
+
+### Phase 4 extraction
+
+- The separate `andromeda_ffxiv.h` package preserves the historical game table
+  prefix, namespace, status values, callback convention, and layout without
+  retaining game declarations in the generic ABI header.
+- `FfxivHostExt` calls the generic `Host::query_interface` with an independent
+  game-interface major. Generic plugin ABI major and game-interface major are
+  separate compatibility dimensions.
+- The bootstrap passes process identity plus an empty version hint. The adapter
+  interprets its own version file only after executable gating; the bootstrap
+  performs no game-file read or legacy process/symbol patch.
+- Phase 4 is complete. The second Oracle gate accepted the extraction after
+  confirming failed adapter hook installation deactivates/unpublishes the
+  adapter while retaining native owners and continuing generic startup, and
+  that snapshot prefix validation precedes all uninitialized header/field reads.
+  One-shot installation, revocation, ordinary plugin frames, and common/UI
+  availability remain covered.
 
 ## Evidence
 
-- `cargo check --workspace` exits zero. The current captured log is
-  `/tmp/opencode/andromeda-main-ui-check.log`.
-- The common-service Windows GNU/Wine suite reports 26 passing tests, including
-  runtime memory/scan/file/fingerprint behavior and gated raw-PE/root/player
-  fixtures. The current captured log is
-  `/tmp/opencode/andromeda-main-ui-common.log`.
-- The reconciled host Windows GNU/Wine suite reports 58 passing tests,
-  including lifecycle/input, platform fixtures, host services, snapshot FFI,
-  configured-shortcut chord cycling, truthful inventory tabs, pointer-click
-  filtering, resident copy, and X-close behavior. The independently rerun log is
-  `/tmp/opencode/andromeda-main-ui-host.log`.
-- Portable ABI 4 and SDK 10 tests remain passing without contract changes. The
-  captured log is `/tmp/opencode/andromeda-main-ui-portable.log`.
-- `./scripts/check-plugin-abi.sh` passes with independently compiled native and
-  Windows GNU C/Rust plugins. The actual manager exercises UI plus common
-  memory owned read/write/verify/restore, module lease, MZ scan/close, and
-  positive counters for both plugins. The captured log is
-  `/tmp/opencode/andromeda-main-ui-plugins.log`.
-- Owned formatting passes in `/tmp/opencode/andromeda-main-ui-owned-fmt.log`.
-  The full format check remains blocked only by the pre-existing
-  `andromeda-common/src/utils/win32.rs` chain, which was not changed. Scoped
-  diff/whitespace checks pass. The previously raised librarian credit issue is
-  resolved; no documentation credit blocker remains.
+- Current parent evidence reports 21 common-service tests and 0 entry tests in
+  the core run, 56 runtime tests in both default and opt-in runs, and 17
+  native-adapter tests. The corresponding phase4 logs are
+  `phase4-core-wine.log`, `phase4-optin-wine.log`, and
+  `phase4-adapter-wine.log`.
+- Portable evidence reports 18 tests: ABI 4, generic SDK 8, game API 1, and
+  game SDK 5 in `phase4-portable.log`.
+- `phase4-plugin.log` records independently compiled C/Rust plugin probes and
+  the manager integration. The old compiled plugin-manager compatibility run
+  is separately recorded in `phase4-old-plugin-manager.log`, with its old Rust
+  release build in `phase4-old-rust-build.log`.
+- `phase4-isolation.log` proves the default `andromeda-lib` graph is game-free;
+  the opt-in graph contains the adapter and game API but not the game SDK.
+- `phase4-guard-tests.log` records 14 passing guard self-tests, including
+  deliberate negative size/source/dependency fixtures; `phase4-guard.log`
+  records the positive repository guard scanning 87 maintained code files in 10
+  workspace members, with zero production source or edge allowances. The small
+  FFXIV SDK import-order fix is complete; the parent will rerun the full
+  workspace format check. No old common-formatting gap remains.
+- The generic C/Rust probes and the old `20a5611` C/Rust DLL compatibility run
+  remain passing through the current manager path. Miri is unavailable, and no
+  native Windows or live-game smoke evidence exists.
+- No evidence above is a native Windows/game smoke result. Wine, fixtures, and
+  old compiled plugin probes establish compatibility and behavior boundaries,
+  not a deployed hook or exact live FFXIV build.
 
-### Phase 2 migration evidence
+### Phase 2 migration evidence (historical)
 
 - The frozen baseline logs are `/tmp/opencode/andromeda-migration/baseline-{check,wine,portable,plugin}.log`.
   They passed before migration from commit `319a5bc`; the untracked DLL/libmem
@@ -146,7 +171,7 @@ generic allowlist activation mechanism.
   26 common and 58 host tests, plugin probes, scoped formatting, and both guard
   checks; all passed. The final ratchet tracks 84 source allowances and 2 edges.
 
-### Phase 3 migration evidence
+### Phase 3 migration evidence (historical)
 
 - Independent Phase 3 evidence is recorded in
   `/tmp/opencode/andromeda-migration/phase3-{check,wine,portable,plugin,guard-tests,guard,fmt}.log`:
@@ -202,9 +227,8 @@ duplicated in this checkpoint.
 
 ## Next step
 
-Phase 3 is implemented and independently evidenced. Validate and integrate the
-generic registry results, then begin Phase 4.1: extract the concrete FFXIV wire
-declarations into the game API and the typed wrappers into the game SDK without
-changing their canonical C layouts. Native Windows smoke and exact FFXIV binary
-verification remain outstanding; the existing concrete verified-build gate is
-unchanged and no generic allowlist activation is claimed.
+Phase 4 is complete and the accepted Oracle gate is recorded. Phase 5.1 is the
+next planned subsystem split; no Phase 5 implementation is claimed. Native
+Windows smoke, Miri, and exact FFXIV binary verification remain outstanding;
+the existing empty verified-build gate is unchanged and no generic allowlist
+activation is claimed.

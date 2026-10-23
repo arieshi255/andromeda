@@ -1,8 +1,8 @@
 use super::{catalog::*, discovery::*, dispatch::*, interfaces::*, model::*, native_loader::*, session::*};
 use andromeda_abi::{
   ABI_MAJOR, ABI_MINOR, AN_OK, AN_STATUS_FAULT, AN_STATUS_INVALID_ARGUMENT, AN_STATUS_NOT_FOUND, AN_STATUS_NOT_READY,
-  AN_STATUS_REVOKED, AN_STATUS_STALE, AN_STATUS_VERSION, AnFfxivPlayerV1, AnHeader, AnHostV1, AnMemoryV1,
-  AnPluginFrameFn, AnPluginStartFn, AnPluginStopFn, AnScanV1, AnStatus, AnStr
+  AN_STATUS_REVOKED, AN_STATUS_STALE, AN_STATUS_VERSION, AnHeader, AnHostV1, AnMemoryV1, AnPluginFrameFn,
+  AnPluginStartFn, AnPluginStopFn, AnScanV1, AnStatus, AnStr
 };
 use andromeda_common::adapters::{
   ActiveAdapter, AdapterFactory, AdapterServices, BuildIdentity, GameId, GameRequirement, InterfaceProvider,
@@ -252,7 +252,7 @@ fn session_queries_revoke_and_game_requirements_fail_closed() {
   assert!(!required_interfaces_available(
     &session,
     &[RequiredInterface {
-      name: "game.ffxiv.player".to_string(),
+      name: "fixture.sandbox.table".to_string(),
       major: 1,
       min_minor: 0,
       min_size: size_of::<AnHeader>() as u32
@@ -885,169 +885,6 @@ fn common_tables_operate_on_real_process_memory_and_module_image() {
     unsafe { (memory.read.unwrap())(session.context(), address, read_back.as_mut_ptr(), 1, &mut transferred) },
     AN_STATUS_REVOKED
   );
-}
-
-#[test]
-fn gated_ffxiv_table_exposes_typed_fixture_without_affecting_common_tables() {
-  let _lock = TEST_LOCK.lock().unwrap();
-  reset_test_state();
-  let snapshot = andromeda_abi::AnFfxivPlayerSnapshotV1 {
-    header: AnHeader {
-      struct_size: size_of::<andromeda_abi::AnFfxivPlayerSnapshotV1>() as u32,
-      major: ABI_MAJOR,
-      minor: ABI_MINOR
-    },
-    sampled_at_ns: 1234,
-    sequence: 7,
-    module_generation: 11,
-    entity_id: 22,
-    health: 80,
-    max_health: 100,
-    mana: 40,
-    max_mana: 60,
-    current_world: 42,
-    home_world: 7,
-    class_job: 19,
-    level: 90,
-    reserved: [0; 2],
-    flags: andromeda_abi::FFXIV_PLAYER_FLAG_BEST_EFFORT,
-    name_len: 7,
-    name_utf8: {
-      let mut value = [0u8; 64];
-      value[..7].copy_from_slice(b"Warrior");
-      value
-    }
-  };
-  crate::plugins::game_api::install_test_fixture(snapshot, AN_OK, true);
-  let session = create_session();
-
-  let mut output = 1usize as *const c_void;
-  assert_eq!(
-    unsafe {
-      host_query(
-        session.context(),
-        an_str("game.ffxiv.player"),
-        ABI_MAJOR,
-        0,
-        size_of::<AnHeader>() as u32,
-        &mut output
-      )
-    },
-    AN_OK
-  );
-  let table = unsafe { &*(output as *const AnFfxivPlayerV1) };
-  let mut wrong_prefix = 1usize as *const c_void;
-  assert_eq!(
-    unsafe {
-      host_query(
-        session.context(),
-        an_str("game.ffxiv.player"),
-        ABI_MAJOR + 1,
-        0,
-        size_of::<AnHeader>() as u32,
-        &mut wrong_prefix
-      )
-    },
-    AN_STATUS_VERSION
-  );
-  assert!(wrong_prefix.is_null());
-  let mut result = MaybeUninit::<andromeda_abi::AnFfxivPlayerSnapshotV1>::uninit();
-  assert_eq!(
-    unsafe {
-      (table.snapshot.unwrap())(
-        session.context(),
-        result.as_mut_ptr(),
-        size_of::<andromeda_abi::AnFfxivPlayerSnapshotV1>() as u32
-      )
-    },
-    AN_OK
-  );
-  let result = unsafe { result.assume_init() };
-  assert_eq!(result.health, 80);
-  assert_eq!(result.max_health, 100);
-  assert_eq!(result.entity_id, 22);
-  assert_eq!(result.name_len, 7);
-  assert_eq!(&result.name_utf8[..7], b"Warrior");
-
-  let mut short = [0xA5u8; size_of::<andromeda_abi::AnFfxivPlayerSnapshotV1>() + 8];
-  let short_before = short;
-  assert_eq!(
-    unsafe {
-      (table.snapshot.unwrap())(
-        session.context(),
-        short.as_mut_ptr().cast(),
-        (size_of::<andromeda_abi::AnFfxivPlayerSnapshotV1>() - 1) as u32
-      )
-    },
-    andromeda_abi::AN_STATUS_BUFFER_TOO_SMALL
-  );
-  assert_eq!(short, short_before);
-
-  let mut wrong_snapshot = snapshot;
-  wrong_snapshot.header.major = ABI_MAJOR + 1;
-  crate::plugins::game_api::install_test_fixture(wrong_snapshot, AN_OK, true);
-  let mut wrong_output = [0xA5u8; size_of::<andromeda_abi::AnFfxivPlayerSnapshotV1>() + 8];
-  let wrong_before = wrong_output;
-  assert_eq!(
-    unsafe {
-      (table.snapshot.unwrap())(
-        session.context(),
-        wrong_output.as_mut_ptr().cast(),
-        size_of::<andromeda_abi::AnFfxivPlayerSnapshotV1>() as u32
-      )
-    },
-    AN_STATUS_VERSION
-  );
-  assert_eq!(wrong_output, wrong_before);
-
-  for name in ["common.memory", "common.scan", "ui.immediate"] {
-    let mut common_output = ptr::null();
-    assert_eq!(
-      unsafe {
-        host_query(
-          session.context(),
-          an_str(name),
-          ABI_MAJOR,
-          0,
-          size_of::<AnHeader>() as u32,
-          &mut common_output
-        )
-      },
-      AN_OK
-    );
-    assert!(!common_output.is_null());
-  }
-
-  session.revoke();
-  let mut revoked_output = MaybeUninit::<andromeda_abi::AnFfxivPlayerSnapshotV1>::uninit();
-  assert_eq!(
-    unsafe {
-      (table.snapshot.unwrap())(
-        session.context(),
-        revoked_output.as_mut_ptr(),
-        size_of::<andromeda_abi::AnFfxivPlayerSnapshotV1>() as u32
-      )
-    },
-    AN_STATUS_REVOKED
-  );
-
-  crate::plugins::game_api::install_test_fixture(snapshot, AN_STATUS_NOT_READY, false);
-  let replacement = create_session();
-  let mut unavailable = 1usize as *const c_void;
-  assert_eq!(
-    unsafe {
-      host_query(
-        replacement.context(),
-        an_str("game.ffxiv.player"),
-        ABI_MAJOR,
-        0,
-        size_of::<AnHeader>() as u32,
-        &mut unavailable
-      )
-    },
-    AN_STATUS_NOT_FOUND
-  );
-  assert!(unavailable.is_null());
 }
 
 #[cfg(windows)]

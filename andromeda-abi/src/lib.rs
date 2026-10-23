@@ -28,7 +28,6 @@ pub const AN_STATUS_FAULT: AnStatus = -11;
 pub const COMMON_RUNTIME: &[u8] = b"common.runtime";
 pub const COMMON_MEMORY: &[u8] = b"common.memory";
 pub const COMMON_SCAN: &[u8] = b"common.scan";
-pub const GAME_FFXIV_PLAYER: &[u8] = b"game.ffxiv.player";
 pub const UI_IMMEDIATE: &[u8] = b"ui.immediate";
 
 pub type AnStatus = i32;
@@ -252,76 +251,6 @@ impl Default for AnScanV1 {
   }
 }
 
-pub const FFXIV_PLAYER_FLAG_BEST_EFFORT: u32 = 1;
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct AnFfxivPlayerSnapshotV1 {
-  pub header: AnHeader,
-  pub sampled_at_ns: u64,
-  pub sequence: u64,
-  pub module_generation: u64,
-  pub entity_id: u32,
-  pub health: u32,
-  pub max_health: u32,
-  pub mana: u32,
-  pub max_mana: u32,
-  pub current_world: u16,
-  pub home_world: u16,
-  pub class_job: u8,
-  pub level: u8,
-  pub reserved: [u8; 2],
-  pub flags: u32,
-  pub name_len: u32,
-  pub name_utf8: [u8; 64]
-}
-
-impl Default for AnFfxivPlayerSnapshotV1 {
-  fn default() -> Self {
-    Self {
-      header: AnHeader::default(),
-      sampled_at_ns: 0,
-      sequence: 0,
-      module_generation: 0,
-      entity_id: 0,
-      health: 0,
-      max_health: 0,
-      mana: 0,
-      max_mana: 0,
-      current_world: 0,
-      home_world: 0,
-      class_job: 0,
-      level: 0,
-      reserved: [0; 2],
-      flags: 0,
-      name_len: 0,
-      name_utf8: [0; 64]
-    }
-  }
-}
-
-pub type AnFfxivPlayerSnapshotFn = unsafe extern "C" fn(
-  session_context: *mut c_void,
-  output: *mut AnFfxivPlayerSnapshotV1,
-  out_capacity: u32
-) -> AnStatus;
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct AnFfxivPlayerV1 {
-  pub header: AnHeader,
-  pub snapshot: Option<AnFfxivPlayerSnapshotFn>
-}
-
-impl Default for AnFfxivPlayerV1 {
-  fn default() -> Self {
-    Self {
-      header: AnHeader::default(),
-      snapshot: None
-    }
-  }
-}
-
 pub type AnUiScopeFn = unsafe extern "C" fn(frame_token: u64, scope_token: u64, user: *mut c_void) -> AnStatus;
 pub type AnUiPanelFn = unsafe extern "C" fn(
   frame_token: u64,
@@ -489,18 +418,6 @@ mod tests {
     assert_eq!(offset_of!(AnMemoryV1, query), 16);
     assert_eq!(size_of::<AnScanV1>(), 40);
     assert_eq!(offset_of!(AnScanV1, scan), 32);
-    assert_eq!(size_of::<AnFfxivPlayerSnapshotV1>(), 144);
-    assert_eq!(offset_of!(AnFfxivPlayerSnapshotV1, sampled_at_ns), 16);
-    assert_eq!(offset_of!(AnFfxivPlayerSnapshotV1, sequence), 24);
-    assert_eq!(offset_of!(AnFfxivPlayerSnapshotV1, module_generation), 32);
-    assert_eq!(offset_of!(AnFfxivPlayerSnapshotV1, entity_id), 40);
-    assert_eq!(offset_of!(AnFfxivPlayerSnapshotV1, current_world), 60);
-    assert_eq!(offset_of!(AnFfxivPlayerSnapshotV1, reserved), 66);
-    assert_eq!(offset_of!(AnFfxivPlayerSnapshotV1, flags), 68);
-    assert_eq!(offset_of!(AnFfxivPlayerSnapshotV1, name_len), 72);
-    assert_eq!(offset_of!(AnFfxivPlayerSnapshotV1, name_utf8), 76);
-    assert_eq!(size_of::<AnFfxivPlayerV1>(), 24);
-    assert_eq!(offset_of!(AnFfxivPlayerV1, snapshot), 16);
   }
 
   #[test]

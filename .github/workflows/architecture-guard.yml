@@ -13,3 +13,5 @@ jobs:
         run: python3 scripts/check_architecture.py --self-test
       - name: Check source size and boundaries
         run: python3 scripts/check_architecture.py
+      - name: Check default and opt-in core dependency graphs
+        run: scripts/check-core-isolation.sh

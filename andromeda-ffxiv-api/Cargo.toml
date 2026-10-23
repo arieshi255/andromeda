@@ -1,0 +1,13 @@
+[package]
+name = "andromeda-ffxiv-api"
+version = "0.1.0"
+edition = "2024"
+description = "Canonical Andromeda FFXIV wire declarations"
+license = "MIT"
+
+[dependencies]
+andromeda-abi = { path = "../andromeda-abi" }
+
+[lib]
+name = "andromeda_ffxiv_api"
+path = "src/lib.rs"

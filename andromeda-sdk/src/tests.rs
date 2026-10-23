@@ -1,6 +1,6 @@
 use super::*;
 use crate::abi::*;
-use crate::interface::{UiTableRaw, borrowed_str, bytes_from_an_str};
+use crate::interface::{UiTableRaw, bytes_from_an_str};
 use core::ffi::c_void;
 use core::marker::PhantomData;
 use core::mem::{offset_of, size_of};
@@ -13,9 +13,6 @@ static BUTTONS: AtomicU32 = AtomicU32::new(0);
 static PANELS: AtomicU32 = AtomicU32::new(0);
 static MODULE_CLOSES: AtomicU32 = AtomicU32::new(0);
 static MOCK_REVOKED: AtomicBool = AtomicBool::new(false);
-static MOCK_FFXIV_STATUS: AtomicI32 = AtomicI32::new(AN_OK);
-static MOCK_FFXIV_EXTENDED: AtomicBool = AtomicBool::new(false);
-static MOCK_FFXIV_AVAILABLE: AtomicBool = AtomicBool::new(true);
 static MOCK_MEMORY_ERROR_STATUS: AtomicI32 = AtomicI32::new(AN_OK);
 static MOCK_MEMORY_ERROR_COUNT: AtomicU32 = AtomicU32::new(0);
 static MOCK_MEMORY_FORCE_SUCCESS_COUNT: AtomicBool = AtomicBool::new(false);
@@ -120,33 +117,6 @@ static MOCK_SCAN_TABLE: AnScanV1 = AnScanV1 {
   module_open: Some(mock_module_open),
   module_close: Some(mock_module_close),
   scan: Some(mock_scan)
-};
-
-static MOCK_FFXIV_TABLE: AnFfxivPlayerV1 = AnFfxivPlayerV1 {
-  header: AnHeader {
-    struct_size: size_of::<AnFfxivPlayerV1>() as u32,
-    major: ABI_MAJOR,
-    minor: ABI_MINOR
-  },
-  snapshot: Some(mock_ffxiv_snapshot)
-};
-
-#[repr(C)]
-struct ExtendedFfxivTable {
-  table: AnFfxivPlayerV1,
-  trailing: u64
-}
-
-static MOCK_FFXIV_EXTENDED_TABLE: ExtendedFfxivTable = ExtendedFfxivTable {
-  table: AnFfxivPlayerV1 {
-    header: AnHeader {
-      struct_size: size_of::<ExtendedFfxivTable>() as u32,
-      major: ABI_MAJOR,
-      minor: ABI_MINOR
-    },
-    snapshot: Some(mock_ffxiv_snapshot)
-  },
-  trailing: 0xC0DE
 };
 
 fn mock_revoked(context: *mut c_void) -> bool {
@@ -357,54 +327,6 @@ unsafe extern "C" fn mock_scan(
   }
 }
 
-unsafe extern "C" fn mock_ffxiv_snapshot(
-  context: *mut c_void,
-  output: *mut AnFfxivPlayerSnapshotV1,
-  capacity: u32
-) -> AnStatus {
-  if mock_revoked(context) {
-    return AN_STATUS_REVOKED;
-  }
-  let status = MOCK_FFXIV_STATUS.load(Ordering::Acquire);
-  if status != AN_OK {
-    return status;
-  }
-  if output.is_null() || capacity < size_of::<AnFfxivPlayerSnapshotV1>() as u32 {
-    return AN_STATUS_BUFFER_TOO_SMALL;
-  }
-  let mut name = [0u8; 64];
-  name[..7].copy_from_slice(b"Warrior");
-  unsafe {
-    ptr::write_unaligned(
-      output,
-      AnFfxivPlayerSnapshotV1 {
-        header: AnHeader {
-          struct_size: size_of::<AnFfxivPlayerSnapshotV1>() as u32,
-          major: ABI_MAJOR,
-          minor: ABI_MINOR
-        },
-        sampled_at_ns: 123_456,
-        sequence: 9,
-        module_generation: 17,
-        entity_id: 0x1234,
-        health: 80,
-        max_health: 100,
-        mana: 40,
-        max_mana: 60,
-        current_world: 42,
-        home_world: 7,
-        class_job: 19,
-        level: 90,
-        reserved: [0; 2],
-        flags: abi::FFXIV_PLAYER_FLAG_BEST_EFFORT,
-        name_len: 7,
-        name_utf8: name
-      }
-    );
-  }
-  AN_OK
-}
-
 unsafe extern "C" fn mock_query(
   context: *mut c_void,
   name: AnStr,
@@ -431,16 +353,6 @@ unsafe extern "C" fn mock_query(
     AN_OK
   } else if name == b"common.scan" {
     unsafe { *output = (&MOCK_SCAN_TABLE as *const AnScanV1).cast() };
-    AN_OK
-  } else if name == b"game.ffxiv.player" {
-    if !MOCK_FFXIV_AVAILABLE.load(Ordering::Acquire) {
-      return AN_STATUS_NOT_FOUND;
-    }
-    if MOCK_FFXIV_EXTENDED.load(Ordering::Acquire) {
-      unsafe { *output = (&MOCK_FFXIV_EXTENDED_TABLE.table as *const AnFfxivPlayerV1).cast() };
-    } else {
-      unsafe { *output = (&MOCK_FFXIV_TABLE as *const AnFfxivPlayerV1).cast() };
-    }
     AN_OK
   } else {
     AN_STATUS_NOT_FOUND
@@ -626,99 +538,6 @@ fn invalid_success_counts_become_faults_without_exposing_outputs() {
   );
   MOCK_SCAN_FORCE_SUCCESS_COUNT.store(false, Ordering::Release);
   module.close().expect("module close");
-}
-
-#[test]
-fn ffxiv_player_snapshot_is_normalized_and_failures_are_preserved() {
-  let _lock = MOCK_SERVICES_LOCK.lock().unwrap();
-  MOCK_REVOKED.store(false, Ordering::Release);
-  MOCK_FFXIV_STATUS.store(AN_OK, Ordering::Release);
-  MOCK_FFXIV_EXTENDED.store(true, Ordering::Release);
-  MOCK_FFXIV_AVAILABLE.store(true, Ordering::Release);
-  let host_raw = mock_host();
-  let host = unsafe { Host::from_raw(&host_raw) }.expect("valid host");
-  let player = host.ffxiv_player().expect("FFXIV player interface");
-  let snapshot = player.snapshot().expect("player snapshot");
-  assert_eq!(snapshot.sampled_at_ns, 123_456);
-  assert_eq!(snapshot.sequence, 9);
-  assert_eq!(snapshot.module_generation, 17);
-  assert_eq!(snapshot.entity_id, 0x1234);
-  assert_eq!(snapshot.health, 80);
-  assert_eq!(snapshot.max_health, 100);
-  assert_eq!(snapshot.mana, 40);
-  assert_eq!(snapshot.max_mana, 60);
-  assert_eq!(snapshot.current_world, 42);
-  assert_eq!(snapshot.home_world, 7);
-  assert_eq!(snapshot.class_job, 19);
-  assert_eq!(snapshot.level, 90);
-  assert_eq!(snapshot.flags, abi::FFXIV_PLAYER_FLAG_BEST_EFFORT);
-  assert_eq!(snapshot.name, "Warrior");
-
-  MOCK_FFXIV_STATUS.store(AN_STATUS_NOT_READY, Ordering::Release);
-  assert_eq!(player.snapshot().unwrap_err(), Status(AN_STATUS_NOT_READY));
-
-  MOCK_FFXIV_STATUS.store(AN_OK, Ordering::Release);
-  let mut short = [0xA5u8; size_of::<AnFfxivPlayerSnapshotV1>() + 8];
-  let before = short;
-  let status = unsafe {
-    (MOCK_FFXIV_TABLE.snapshot.unwrap())(
-      ptr::null_mut(),
-      short.as_mut_ptr().cast(),
-      (size_of::<AnFfxivPlayerSnapshotV1>() - 1) as u32
-    )
-  };
-  assert_eq!(status, AN_STATUS_BUFFER_TOO_SMALL);
-  assert_eq!(short, before);
-
-  let mut revoked_raw = mock_host();
-  revoked_raw.session_context = 1usize as *mut c_void;
-  let revoked_host = unsafe { Host::from_raw(&revoked_raw) }.expect("valid revoked host");
-  let revoked_player = revoked_host.ffxiv_player().expect("cached player table");
-  MOCK_REVOKED.store(true, Ordering::Release);
-  assert_eq!(revoked_player.snapshot().unwrap_err(), Status(AN_STATUS_REVOKED));
-  MOCK_REVOKED.store(false, Ordering::Release);
-  MOCK_FFXIV_EXTENDED.store(false, Ordering::Release);
-  MOCK_FFXIV_AVAILABLE.store(true, Ordering::Release);
-}
-
-#[test]
-fn ffxiv_player_interface_can_be_unavailable_and_major_mismatch_fails() {
-  let _lock = MOCK_SERVICES_LOCK.lock().unwrap();
-  MOCK_FFXIV_STATUS.store(AN_OK, Ordering::Release);
-  MOCK_FFXIV_EXTENDED.store(false, Ordering::Release);
-  MOCK_FFXIV_AVAILABLE.store(false, Ordering::Release);
-  let host_raw = mock_host();
-  let host = unsafe { Host::from_raw(&host_raw) }.expect("valid host");
-  assert!(matches!(host.ffxiv_player(), Err(Status(AN_STATUS_NOT_FOUND))));
-  let mut output = ptr::null();
-  assert_eq!(
-    unsafe {
-      (mock_query)(
-        ptr::null_mut(),
-        borrowed_str("game.missing"),
-        ABI_MAJOR,
-        0,
-        size_of::<AnHeader>() as u32,
-        &mut output
-      )
-    },
-    AN_STATUS_NOT_FOUND
-  );
-  MOCK_FFXIV_AVAILABLE.store(true, Ordering::Release);
-  assert!(host.ffxiv_player().is_ok());
-  assert_eq!(
-    unsafe {
-      (mock_query)(
-        ptr::null_mut(),
-        borrowed_str("game.ffxiv.player"),
-        ABI_MAJOR + 1,
-        0,
-        size_of::<AnHeader>() as u32,
-        &mut output
-      )
-    },
-    AN_STATUS_VERSION
-  );
 }
 
 #[test]

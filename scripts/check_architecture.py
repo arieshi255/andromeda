@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the Phase 2 source-size and dependency boundaries.
+"""Check the Phase 4 source-size and dependency boundaries.
 
 The guard intentionally has no third-party dependencies.  It discovers Rust
 workspace members from the root Cargo.toml rather than maintaining a crate
@@ -86,150 +86,12 @@ class LegacyEdgeAllowance:
   default_enabled: bool = True
 
 
-def _source_allowance(identifier: str, path: str, token: str, count: int) -> LegacySourceAllowance:
-  if path.startswith("andromeda-abi/") or path.startswith("andromeda-sdk/"):
-    owner = "ABI/SDK migration lane"
-    milestone = "Phase 4.1"
-    command = "move the game wire declaration or typed wrapper to the game API/SDK and remove this allowance"
-  elif path.startswith("andromeda-common/"):
-    owner = "adapter-contract lane"
-    milestone = "Phase 3.3/4.2"
-    command = "move the game policy/service implementation behind the adapter contract and remove this allowance"
-  elif path.startswith("andromeda-entry/"):
-    owner = "bootstrap/adapter lane"
-    milestone = "Phase 4.5/4.6"
-    command = "remove game detection and startup file access from bootstrap, then remove this allowance"
-  else:
-    owner = "runtime/adapter lane"
-    milestone = "Phase 3.3/4.3-4.4"
-    command = "route the game interface or hook through the optional adapter composition and remove this allowance"
-  return LegacySourceAllowance(
-    identifier,
-    path,
-    token,
-    count,
-    owner,
-    milestone,
-    command,
-  )
-
-
-# Frozen counts from the approved 319a5bc/post-split working tree.  Entries
-# are exact path + token counts: changing a token count in place requires a
-# reviewed migration change and may not be hidden by a whole-file baseline.
-LEGACY_SOURCE_ALLOWANCES: tuple[LegacySourceAllowance, ...] = tuple(
-  _source_allowance(*entry) for entry in (
-    ("BOUNDARY-LEGACY-SOURCE-001", "andromeda-abi/include/andromeda.h", "an_ffxiv_player_flag_best_effort", 1),
-    ("BOUNDARY-LEGACY-SOURCE-002", "andromeda-abi/include/andromeda.h", "an_game_ffxiv_player", 1),
-    ("BOUNDARY-LEGACY-SOURCE-003", "andromeda-abi/include/andromeda.h", "anffxivplayersnapshotfn", 2),
-    ("BOUNDARY-LEGACY-SOURCE-004", "andromeda-abi/include/andromeda.h", "anffxivplayersnapshotv1", 3),
-    ("BOUNDARY-LEGACY-SOURCE-005", "andromeda-abi/include/andromeda.h", "anffxivplayerv1", 2),
-    ("BOUNDARY-LEGACY-SOURCE-006", "andromeda-abi/include/andromeda.h", "ffxiv", 1),
-    ("BOUNDARY-LEGACY-SOURCE-007", "andromeda-abi/src/lib.rs", "anffxivplayersnapshotfn", 2),
-    ("BOUNDARY-LEGACY-SOURCE-008", "andromeda-abi/src/lib.rs", "anffxivplayersnapshotv1", 13),
-    ("BOUNDARY-LEGACY-SOURCE-009", "andromeda-abi/src/lib.rs", "anffxivplayerv1", 4),
-    ("BOUNDARY-LEGACY-SOURCE-010", "andromeda-abi/src/lib.rs", "ffxiv", 1),
-    ("BOUNDARY-LEGACY-SOURCE-011", "andromeda-abi/src/lib.rs", "ffxiv_player_flag_best_effort", 1),
-    ("BOUNDARY-LEGACY-SOURCE-012", "andromeda-abi/src/lib.rs", "game_ffxiv_player", 1),
-    ("BOUNDARY-LEGACY-SOURCE-013", "andromeda-common/src/api.rs", "ffxiv", 5),
-    ("BOUNDARY-LEGACY-SOURCE-014", "andromeda-common/src/api.rs", "ffxiv3_30", 2),
-    ("BOUNDARY-LEGACY-SOURCE-015", "andromeda-common/src/api.rs", "ffxiv7_30h", 2),
-    ("BOUNDARY-LEGACY-SOURCE-016", "andromeda-common/src/api.rs", "ffxiv_3_30_ver", 2),
-    ("BOUNDARY-LEGACY-SOURCE-017", "andromeda-common/src/api.rs", "ffxiv_7_30h_ver", 2),
-    ("BOUNDARY-LEGACY-SOURCE-018", "andromeda-common/src/api.rs", "ffxiv_dx11", 1),
-    ("BOUNDARY-LEGACY-SOURCE-019", "andromeda-common/src/api.rs", "ffxivgameversion", 8),
-    ("BOUNDARY-LEGACY-SOURCE-020", "andromeda-common/src/api/ffxiv/mod.rs", "ffxivapi", 1),
-    ("BOUNDARY-LEGACY-SOURCE-021", "andromeda-common/src/api/ffxiv/mod.rs", "ffxivapi3_30", 1),
-    ("BOUNDARY-LEGACY-SOURCE-022", "andromeda-common/src/api/ffxiv/mod.rs", "ffxivapi7_31", 1),
-    ("BOUNDARY-LEGACY-SOURCE-023", "andromeda-common/src/api/game_versions.rs", "ffxiv_3_30_ver", 1),
-    ("BOUNDARY-LEGACY-SOURCE-024", "andromeda-common/src/api/game_versions.rs", "ffxiv_7_30h_ver", 1),
-    ("BOUNDARY-LEGACY-SOURCE-025", "andromeda-common/src/api/plugin_api.rs", "ffxiv", 3),
-    ("BOUNDARY-LEGACY-SOURCE-026", "andromeda-common/src/api/plugin_api.rs", "ffxivapi7_31", 3),
-    ("BOUNDARY-LEGACY-SOURCE-027", "andromeda-common/src/api/plugin_api.rs", "init_ffxiv_7_31", 1),
-    ("BOUNDARY-LEGACY-SOURCE-028", "andromeda-common/src/config/startup_config.rs", "ffxiv", 2),
-    ("BOUNDARY-LEGACY-SOURCE-029", "andromeda-common/src/games/mod.rs", "anffxivplayersnapshotv1", 6),
-    ("BOUNDARY-LEGACY-SOURCE-030", "andromeda-common/src/games/mod.rs", "ffxiv", 2),
-    ("BOUNDARY-LEGACY-SOURCE-031", "andromeda-common/src/games/mod.rs", "ffxiv_chat_source_url", 1),
-    ("BOUNDARY-LEGACY-SOURCE-032", "andromeda-common/src/games/mod.rs", "ffxiv_dx11", 1),
-    ("BOUNDARY-LEGACY-SOURCE-033", "andromeda-common/src/games/mod.rs", "ffxiv_exe", 9),
-    ("BOUNDARY-LEGACY-SOURCE-034", "andromeda-common/src/games/mod.rs", "ffxiv_source_commit", 3),
-    ("BOUNDARY-LEGACY-SOURCE-035", "andromeda-common/src/games/mod.rs", "ffxiv_source_profile", 29),
-    ("BOUNDARY-LEGACY-SOURCE-036", "andromeda-common/src/games/mod.rs", "ffxiv_source_url", 1),
-    ("BOUNDARY-LEGACY-SOURCE-037", "andromeda-common/src/games/mod.rs", "ffxivclientstructs", 4),
-    ("BOUNDARY-LEGACY-SOURCE-038", "andromeda-common/src/games/mod.rs", "ffxivprovider", 13),
-    ("BOUNDARY-LEGACY-SOURCE-039", "andromeda-common/src/games/mod.rs", "verified_ffxiv_builds", 2),
-    ("BOUNDARY-LEGACY-SOURCE-040", "andromeda-entry/src/lib.rs", "ffxiv", 1),
-    ("BOUNDARY-LEGACY-SOURCE-041", "andromeda-entry/src/util.rs", "ffxivgame", 1),
-    ("BOUNDARY-LEGACY-SOURCE-042", "andromeda-lib/src/hooks/ffxiv_chat.rs", "ffxiv", 5),
-    ("BOUNDARY-LEGACY-SOURCE-043", "andromeda-lib/src/hooks/mod.rs", "ffxiv_chat", 1),
-    ("BOUNDARY-LEGACY-SOURCE-044", "andromeda-lib/src/lib.rs", "ffxiv", 3),
-    ("BOUNDARY-LEGACY-SOURCE-045", "andromeda-lib/src/lib.rs", "ffxiv_chat", 1),
-    ("BOUNDARY-LEGACY-SOURCE-046", "andromeda-lib/src/plugins/game_api.rs", "anffxivplayersnapshotv1", 11),
-    ("BOUNDARY-LEGACY-SOURCE-047", "andromeda-lib/src/plugins/game_api.rs", "anffxivplayerv1", 5),
-    ("BOUNDARY-LEGACY-SOURCE-048", "andromeda-lib/src/plugins/game_api.rs", "ffxiv", 8),
-    ("BOUNDARY-LEGACY-SOURCE-049", "andromeda-lib/src/plugins/game_api.rs", "ffxiv_player_table", 2),
-    ("BOUNDARY-LEGACY-SOURCE-050", "andromeda-lib/src/plugins/game_api.rs", "ffxiv_source_commit", 2),
-    ("BOUNDARY-LEGACY-SOURCE-051", "andromeda-lib/src/plugins/game_api.rs", "ffxiv_source_profile", 2),
-    ("BOUNDARY-LEGACY-SOURCE-052", "andromeda-lib/src/plugins/game_api.rs", "verified_ffxiv_builds", 2),
-    ("BOUNDARY-LEGACY-SOURCE-056", "andromeda-lib/src/plugins/loader/tests.rs", "anffxivplayersnapshotv1", 10),
-    ("BOUNDARY-LEGACY-SOURCE-057", "andromeda-lib/src/plugins/loader/tests.rs", "anffxivplayerv1", 2),
-    ("BOUNDARY-LEGACY-SOURCE-058", "andromeda-lib/src/plugins/loader/tests.rs", "ffxiv", 4),
-    ("BOUNDARY-LEGACY-SOURCE-059", "andromeda-lib/src/plugins/loader/tests.rs", "ffxiv_player_flag_best_effort", 1),
-    ("BOUNDARY-LEGACY-SOURCE-060", "andromeda-lib/src/plugins/loader/tests.rs", "gated_ffxiv_table_exposes_typed_fixture_without_affecting_common_tables", 1),
-    ("BOUNDARY-LEGACY-SOURCE-086", "andromeda-lib/src/plugins/game_api.rs", "ffxiv_dx11", 2),
-    ("BOUNDARY-LEGACY-SOURCE-087", "andromeda-lib/src/plugins/game_api.rs", "ffxivadapter", 6),
-    ("BOUNDARY-LEGACY-SOURCE-088", "andromeda-lib/src/plugins/game_api.rs", "ffxivfactory", 3),
-    ("BOUNDARY-LEGACY-SOURCE-089", "andromeda-lib/src/plugins/game_api.rs", "ffxivinterfaceprovider", 3),
-    ("BOUNDARY-LEGACY-SOURCE-061", "andromeda-sdk/src/game_ffxiv.rs", "anffxivplayersnapshotfn", 1),
-    ("BOUNDARY-LEGACY-SOURCE-062", "andromeda-sdk/src/game_ffxiv.rs", "anffxivplayersnapshotv1", 21),
-    ("BOUNDARY-LEGACY-SOURCE-063", "andromeda-sdk/src/game_ffxiv.rs", "anffxivplayerv1", 4),
-    ("BOUNDARY-LEGACY-SOURCE-064", "andromeda-sdk/src/game_ffxiv.rs", "ffxivplayer", 2),
-    ("BOUNDARY-LEGACY-SOURCE-065", "andromeda-sdk/src/host.rs", "anffxivplayerv1", 2),
-    ("BOUNDARY-LEGACY-SOURCE-066", "andromeda-sdk/src/host.rs", "ffxiv", 1),
-    ("BOUNDARY-LEGACY-SOURCE-067", "andromeda-sdk/src/host.rs", "ffxiv_player", 1),
-    ("BOUNDARY-LEGACY-SOURCE-068", "andromeda-sdk/src/host.rs", "ffxivplayer", 3),
-    ("BOUNDARY-LEGACY-SOURCE-069", "andromeda-sdk/src/host.rs", "game_ffxiv", 1),
-    ("BOUNDARY-LEGACY-SOURCE-070", "andromeda-sdk/src/lib.rs", "ffxivplayer", 1),
-    ("BOUNDARY-LEGACY-SOURCE-071", "andromeda-sdk/src/lib.rs", "game_ffxiv", 2),
-    ("BOUNDARY-LEGACY-SOURCE-072", "andromeda-sdk/src/tests.rs", "anffxivplayersnapshotv1", 6),
-    ("BOUNDARY-LEGACY-SOURCE-073", "andromeda-sdk/src/tests.rs", "anffxivplayerv1", 7),
-    ("BOUNDARY-LEGACY-SOURCE-074", "andromeda-sdk/src/tests.rs", "extendedffxivtable", 4),
-    ("BOUNDARY-LEGACY-SOURCE-075", "andromeda-sdk/src/tests.rs", "ffxiv", 3),
-    ("BOUNDARY-LEGACY-SOURCE-076", "andromeda-sdk/src/tests.rs", "ffxiv_player", 4),
-    ("BOUNDARY-LEGACY-SOURCE-077", "andromeda-sdk/src/tests.rs", "ffxiv_player_flag_best_effort", 2),
-    ("BOUNDARY-LEGACY-SOURCE-078", "andromeda-sdk/src/tests.rs", "ffxiv_player_interface_can_be_unavailable_and_major_mismatch_fails", 1),
-    ("BOUNDARY-LEGACY-SOURCE-079", "andromeda-sdk/src/tests.rs", "ffxiv_player_snapshot_is_normalized_and_failures_are_preserved", 1),
-    ("BOUNDARY-LEGACY-SOURCE-080", "andromeda-sdk/src/tests.rs", "mock_ffxiv_available", 6),
-    ("BOUNDARY-LEGACY-SOURCE-081", "andromeda-sdk/src/tests.rs", "mock_ffxiv_extended", 5),
-    ("BOUNDARY-LEGACY-SOURCE-082", "andromeda-sdk/src/tests.rs", "mock_ffxiv_extended_table", 2),
-    ("BOUNDARY-LEGACY-SOURCE-083", "andromeda-sdk/src/tests.rs", "mock_ffxiv_snapshot", 3),
-    ("BOUNDARY-LEGACY-SOURCE-084", "andromeda-sdk/src/tests.rs", "mock_ffxiv_status", 6),
-    ("BOUNDARY-LEGACY-SOURCE-085", "andromeda-sdk/src/tests.rs", "mock_ffxiv_table", 3),
-  )
-)
-
-LEGACY_EDGE_ALLOWANCES: tuple[LegacyEdgeAllowance, ...] = (
-  LegacyEdgeAllowance(
-    "BOUNDARY-LEGACY-PAYLOAD-BOOTSTRAP",
-    "andromeda-lib",
-    "andromeda-entry",
-    "runtime/bootstrap lane",
-    "Phase 4.6",
-    "remove the Rust dependency after the DLL loading boundary is neutral",
-    False,
-    True,
-  ),
-  LegacyEdgeAllowance(
-    "BOUNDARY-LEGACY-RUNNER-PAYLOAD",
-    "andromeda-runner",
-    "andromeda-lib",
-    "runtime/bootstrap lane",
-    "Phase 4.6",
-    "make the runner a dynamic DirectInput probe with no payload library edge",
-    False,
-    True,
-  ),
-)
+# Phase 4 starts with an empty ratchet.  All legacy source and crate-edge
+# allowances have been retired; any concrete-game reference in generic code or
+# any forbidden dependency edge is now a hard finding.  The self-tests still
+# inject temporary allowances to prove ratchet decrease/deletion behavior.
+LEGACY_SOURCE_ALLOWANCES: tuple[LegacySourceAllowance, ...] = ()
+LEGACY_EDGE_ALLOWANCES: tuple[LegacyEdgeAllowance, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -580,6 +442,16 @@ GENERIC_ALLOWED_INTERNAL_EDGES = {
 }
 
 
+def _allowed_concrete_internal_edges(source: str) -> frozenset[str] | None:
+  if source.startswith("andromeda-adapter-"):
+    return frozenset({"andromeda-common", "andromeda-abi", "andromeda-ffxiv-api"})
+  if source.startswith("andromeda-ffxiv-api"):
+    return frozenset({"andromeda-abi"})
+  if source.startswith("andromeda-ffxiv-sdk"):
+    return frozenset({"andromeda-sdk", "andromeda-abi", "andromeda-ffxiv-api"})
+  return None
+
+
 def check_dependencies(root: Path, packages: tuple[WorkspacePackage, ...]) -> tuple[list[Finding], list[LegacyEdgeAllowance]]:
   findings: list[Finding] = []
   remaining: list[LegacyEdgeAllowance] = []
@@ -614,6 +486,12 @@ def check_dependencies(root: Path, packages: tuple[WorkspacePackage, ...]) -> tu
     elif source == "andromeda-sdk" and target.endswith("-sdk") and target != "andromeda-sdk":
       forbidden = True
       reason = "base SDK may not depend on a game SDK"
+    elif (allowed := _allowed_concrete_internal_edges(source)) is not None and target in known_internal_names and target not in allowed:
+      forbidden = True
+      reason = "concrete game package dependency is outside its approved ABI/SDK/common/API graph"
+    elif source.startswith("andromeda-adapter-") and target in {"egui", "egui-directx11", "egui-wgpu", "egui-glow"}:
+      forbidden = True
+      reason = "native adapter may not depend on egui or graphics/rendering packages"
     elif source in GENERIC_ALLOWED_INTERNAL_EDGES and target in known_internal_names and target not in GENERIC_ALLOWED_INTERNAL_EDGES[source]:
       forbidden = True
       reason = "generic dependency direction is reversed or outside the approved framework graph"
@@ -673,6 +551,10 @@ def run(root: Path) -> int:
 
 
 class GuardSelfTests(unittest.TestCase):
+  def test_phase4_has_no_production_legacy_allowances(self) -> None:
+    self.assertEqual(LEGACY_SOURCE_ALLOWANCES, ())
+    self.assertEqual(LEGACY_EDGE_ALLOWANCES, ())
+
   def _fixture(self, files: dict[str, str]) -> Path:
     directory = Path(tempfile.mkdtemp(prefix="andromeda-guard-"))
     (directory / "Cargo.toml").write_text('[workspace]\nmembers = ["crate"]\n', encoding="utf-8")
@@ -771,6 +653,26 @@ class GuardSelfTests(unittest.TestCase):
     })
     (root / "Cargo.toml").write_text('[workspace]\nmembers = ["common"]\n', encoding="utf-8")
     self.assertEqual(run(root), 1)
+
+  def test_concrete_package_graph_is_restricted(self) -> None:
+    root = self._fixture({
+      "sdk/Cargo.toml": "[package]\nname = 'andromeda-ffxiv-sdk'\nversion = '0.1.0'\n[dependencies]\nruntime = { package = 'andromeda-lib', path = '../runtime' }\n",
+      "runtime/Cargo.toml": "[package]\nname = 'andromeda-lib'\nversion = '0.1.0'\n",
+      "sdk/src/lib.rs": "pub fn sdk() {}\n",
+      "runtime/src/lib.rs": "pub fn runtime() {}\n",
+    })
+    (root / "Cargo.toml").write_text('[workspace]\nmembers = ["sdk", "runtime"]\n', encoding="utf-8")
+    self.assertEqual(run(root), 1)
+
+  def test_game_sdk_protocol_abi_dependency_is_allowed(self) -> None:
+    root = self._fixture({
+      "sdk/Cargo.toml": "[package]\nname = 'andromeda-ffxiv-sdk'\nversion = '0.1.0'\n[dependencies]\nabi = { package = 'andromeda-abi', path = '../abi' }\n",
+      "abi/Cargo.toml": "[package]\nname = 'andromeda-abi'\nversion = '0.1.0'\n",
+      "sdk/src/lib.rs": "pub fn sdk() {}\n",
+      "abi/src/lib.rs": "pub fn abi() {}\n",
+    })
+    (root / "Cargo.toml").write_text('[workspace]\nmembers = ["sdk", "abi"]\n', encoding="utf-8")
+    self.assertEqual(run(root), 0)
 
   def test_ratchet_decrease_and_deleted_allowance_fail(self) -> None:
     allowance = LegacySourceAllowance(

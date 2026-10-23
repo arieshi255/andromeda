@@ -1,9 +1,6 @@
 mod entrypoint;
-mod patches;
-mod util;
 mod utils;
 
-use andromeda_common::api::{Game, get_game};
 use andromeda_common::config::startup_config::StartupStr;
 use andromeda_common::config::{
   AndromedaConfig, StartupConfig, create_andromeda_config, get_andromeda_config, get_andromeda_loader_path,
@@ -31,9 +28,6 @@ use windows::core::{GUID, HRESULT, IUnknown, PCSTR, PCWSTR};
 use windows::{Win32::Foundation::*, Win32::System::LibraryLoader::*};
 
 use crate::entrypoint::InjectAndromedaEntrypointFn;
-use crate::patches::apply_all_patches;
-use crate::util::xiv;
-use crate::utils::win32::module::LoadedModule;
 use crate::utils::win32::process::Process;
 
 type DirectInput8CreateFn = unsafe extern "system" fn(
@@ -46,7 +40,6 @@ type DirectInput8CreateFn = unsafe extern "system" fn(
 
 static PAYLOAD_LOADED: AtomicBool = AtomicBool::new(false);
 static PAYLOAD_LOAD_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-static H_MODULE: OnceLock<Mutex<LoadedModule>> = OnceLock::new();
 
 fn ensure_payload_loaded(config: AndromedaConfig) -> Result<(), AndromedaError> {
   let _load_guard = PAYLOAD_LOAD_LOCK
@@ -85,12 +78,8 @@ fn ensure_payload_loaded(config: AndromedaConfig) -> Result<(), AndromedaError> 
       .map(|p| p.to_string_lossy().into_owned())
       .unwrap_or_default();
 
-    let game_version = match get_game(&process_name) {
-      Game::Ffxiv => xiv::read_game_version(process.path_of().unwrap_or_default()),
-      _ => None
-    };
     let process_name = process_name;
-    let version = game_version.unwrap_or_default();
+    let version = String::new();
     let startup_config = StartupConfig {
       process_name: StartupStr {
         ptr: process_name.as_ptr(),
@@ -298,8 +287,6 @@ unsafe extern "system" fn thread_main(_: *mut c_void) -> u32 {
   //     eerror!("Manual map failed: {}", e);
   //   }
   // }
-  apply_all_patches();
-
   if let Err(error) = ensure_payload_loaded(config) {
     error!("Failed to load payload: {error}");
     return 1;
@@ -334,13 +321,6 @@ pub extern "system" fn DllMain(
       }
     }
 
-    H_MODULE.get_or_init(|| Mutex::new(LoadedModule::default()));
-    let module = H_MODULE.get();
-    if let Some(m) = module {
-      if let Ok(mut h) = m.lock() {
-        h.handle.attach(_hinst.into(), false);
-      }
-    }
     // let result = unsafe { patch_entry_point_for_injection(GetCurrentProcess()) };
 
     // unsafe { (*result).LoadInstalledXivAlexDllOnly = true };

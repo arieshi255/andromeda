@@ -104,11 +104,11 @@ mod tests {
 
   #[test]
   fn valid_span_is_copied() {
-    let bytes = b"ffxiv.exe";
+    let bytes = b"fixture.exe";
     let value = StartupStr {
       ptr: bytes.as_ptr(),
       len: bytes.len()
     };
-    assert_eq!(unsafe { value.to_owned() }.unwrap(), "ffxiv.exe");
+    assert_eq!(unsafe { value.to_owned() }.unwrap(), "fixture.exe");
   }
 }

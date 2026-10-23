@@ -1,0 +1,15 @@
+[package]
+name = "andromeda-ffxiv-sdk"
+version = "0.1.0"
+edition = "2024"
+description = "Typed Andromeda FFXIV SDK extension"
+license = "MIT"
+
+[dependencies]
+andromeda-abi = { path = "../andromeda-abi" }
+andromeda-ffxiv-api = { path = "../andromeda-ffxiv-api" }
+andromeda-sdk = { path = "../andromeda-sdk" }
+
+[lib]
+name = "andromeda_ffxiv_sdk"
+path = "src/lib.rs"

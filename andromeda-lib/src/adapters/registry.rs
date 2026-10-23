@@ -5,7 +5,9 @@ use std::{
   sync::{Arc, Mutex, OnceLock}
 };
 
-use andromeda_abi::{ABI_MAJOR, AN_STATUS_NOT_FOUND, AN_STATUS_VERSION, AnMemoryV1, AnScanV1, AnStatus, AnUiV1};
+use andromeda_abi::{
+  ABI_MAJOR, AN_STATUS_FAULT, AN_STATUS_NOT_FOUND, AN_STATUS_VERSION, AnMemoryV1, AnScanV1, AnStatus, AnUiV1
+};
 use andromeda_common::adapters::{
   ActiveAdapter, AdapterFactory, AdapterServices, BuildIdentity, GameId, GameRequirement, InterfaceProvider,
   InterfaceTable, ProbeResult, ProcessObservation, SessionAccess
@@ -33,6 +35,7 @@ struct RegisteredFactory {
 struct State {
   factories: Vec<RegisteredFactory>,
   selected: Option<Arc<dyn ActiveAdapter>>,
+  hooks_installed: bool,
   interfaces: HashMap<InterfaceKey, Published>,
   common: HashMap<InterfaceKey, Published>,
   retired_adapters: Vec<Arc<dyn ActiveAdapter>>,
@@ -55,6 +58,7 @@ impl AdapterRegistry {
       state: Mutex::new(State {
         factories: Vec::new(),
         selected: None,
+        hooks_installed: false,
         interfaces: common.clone(),
         common,
         retired_adapters: Vec::new(),
@@ -303,6 +307,57 @@ impl AdapterRegistry {
       .any(|requirement| catch_unwind(AssertUnwindSafe(|| adapter.matches_requirement(requirement))).unwrap_or(false))
   }
 
+  fn selected(&self) -> Option<Arc<dyn ActiveAdapter>> {
+    self.state.lock().ok().and_then(|state| state.selected.clone())
+  }
+
+  fn install_selected_hooks_inner(&self) -> Result<(), AnStatus> {
+    let adapter = {
+      let mut state = self.state.lock().map_err(|_| AN_STATUS_FAULT)?;
+      if state.hooks_installed {
+        return Ok(());
+      }
+      let Some(adapter) = state.selected.clone() else {
+        return Ok(());
+      };
+      state.hooks_installed = true;
+      adapter
+    };
+    let result = catch_unwind(AssertUnwindSafe(|| adapter.install_hooks()));
+    match result {
+      Ok(Ok(())) => Ok(()),
+      Ok(Err(status)) => {
+        self.quarantine_selected(format!("selected adapter hook installation failed: status {status}"));
+        Err(status)
+      }
+      Err(_) => {
+        self.quarantine_selected(String::from("selected adapter panicked during hook installation"));
+        Err(AN_STATUS_FAULT)
+      }
+    }
+  }
+
+  fn quarantine_selected(&self, diagnostic: String) {
+    let selected = if let Ok(mut state) = self.state.lock() {
+      let selected = state.selected.take();
+      let providers = state
+        .interfaces
+        .iter()
+        .filter(|(key, _)| !state.common.contains_key(*key))
+        .map(|(_, publication)| publication.provider.clone())
+        .collect::<Vec<_>>();
+      state.retired_providers.extend(providers);
+      state.interfaces = state.common.clone();
+      selected
+    } else {
+      None
+    };
+    if let Some(selected) = selected {
+      self.deactivate_and_retain(selected);
+    }
+    self.record(diagnostic);
+  }
+
   #[allow(dead_code)]
   fn disable_selected_inner(&self) {
     let old = if let Ok(mut state) = self.state.lock() {
@@ -462,6 +517,19 @@ pub(crate) fn disable_selected() {
   }
 }
 
+pub(crate) fn install_selected_hooks() -> Result<(), AnStatus> {
+  GLOBAL
+    .get()
+    .map_or(Ok(()), |registry| registry.install_selected_hooks_inner())
+}
+
+pub(crate) fn selected_version() -> Option<String> {
+  GLOBAL
+    .get()
+    .and_then(|registry| registry.selected())
+    .and_then(|adapter| adapter_identity(&adapter).ok().map(|identity| identity.version))
+}
+
 pub(crate) fn matches_requirements(fingerprint: Option<&str>, requirements: Option<&[GameRequirement]>) -> bool {
   GLOBAL.get().map_or(
     fingerprint.is_none() && requirements.map_or(true, |items| items.is_empty()),
@@ -490,6 +558,7 @@ pub(crate) fn reset_for_test() {
     disable_selected();
     if let Ok(mut state) = registry.state.lock() {
       state.factories.clear();
+      state.hooks_installed = false;
     }
   }
 }
@@ -522,7 +591,8 @@ mod tests {
 
   struct FakeAdapter {
     identity: BuildIdentity,
-    deactivations: Arc<AtomicU32>
+    deactivations: Arc<AtomicU32>,
+    hooks: Arc<AtomicU32>
   }
 
   impl ActiveAdapter for FakeAdapter {
@@ -543,6 +613,11 @@ mod tests {
 
     fn deactivate(&self) {
       self.deactivations.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn install_hooks(&self) -> Result<(), AnStatus> {
+      self.hooks.fetch_add(1, Ordering::Relaxed);
+      Ok(())
     }
   }
 
@@ -576,7 +651,8 @@ mod tests {
             version: String::from("1"),
             fingerprint: String::from("a")
           },
-          deactivations: first_deactivations.clone()
+          deactivations: first_deactivations.clone(),
+          hooks: Arc::new(AtomicU32::new(0))
         })
       });
       let second: Arc<dyn AdapterFactory> = Arc::new(FakeFactory {
@@ -587,7 +663,8 @@ mod tests {
             version: String::from("1"),
             fingerprint: String::from("b")
           },
-          deactivations: second_deactivations.clone()
+          deactivations: second_deactivations.clone(),
+          hooks: Arc::new(AtomicU32::new(0))
         })
       });
       let registry = AdapterRegistry::new(HashMap::new());
@@ -608,5 +685,35 @@ mod tests {
       assert_eq!(first_deactivations.load(Ordering::Relaxed), 1);
       assert_eq!(second_deactivations.load(Ordering::Relaxed), 1);
     }
+  }
+
+  #[test]
+  fn selected_hooks_are_called_after_selection_without_holding_registry_state() {
+    let id = GameId::new("fixture.hooks").unwrap();
+    let hooks = Arc::new(AtomicU32::new(0));
+    let adapter: Arc<dyn ActiveAdapter> = Arc::new(FakeAdapter {
+      identity: BuildIdentity {
+        game_id: id.clone(),
+        version: String::from("1"),
+        fingerprint: String::from("fixture")
+      },
+      deactivations: Arc::new(AtomicU32::new(0)),
+      hooks: hooks.clone()
+    });
+    let registry = AdapterRegistry::new(HashMap::new());
+    registry.register_factories(vec![Arc::new(FakeFactory { id, adapter })]);
+    let services = AdapterServices::new(CommonServices::new(), Arc::new(NoopSession), Arc::new(NoopUi));
+    registry.select(
+      &ProcessObservation {
+        executable_name: String::from("fixture.exe"),
+        architecture: String::from("amd64"),
+        fingerprint: None,
+        version_hint: None
+      },
+      &services
+    );
+    assert_eq!(registry.install_selected_hooks_inner(), Ok(()));
+    assert_eq!(registry.install_selected_hooks_inner(), Ok(()));
+    assert_eq!(hooks.load(Ordering::Relaxed), 1);
   }
 }

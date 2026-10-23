@@ -21,31 +21,27 @@ loading and export resolution are controlled by a worker outside `DllMain`.
 Normal stop is cooperative. The MVP keeps native plugins resident until process
 termination rather than attempting unsafe unload.
 
-## MVP implementation status (2026-10-23)
+## Implementation status (2026-10-23)
 
 The canonical dependency-free ABI crate/header, prefix validators, ergonomic
-Rust SDK, C11 probes, Rust example plugin, native mock-host cross-language
-harness, and bounded native manager are implemented. The manager performs
-deterministic manifest validation, AMD64 PE checks, worker-only loading,
-render-thread ownership, descriptor negotiation, cooperative disable, and
-resident module handling. The actual C and Rust example DLLs have been loaded
-through the manager, negotiated through real egui frames, and disabled/revoked
-in the Windows GNU/Wine suite. Common memory/scan tables are implemented and
-host-wired; the FFXIV table is typed and wired but remains build-gated. This is
-not a deployed native Windows/game smoke result.
+Rust SDK, separate FFXIV API/header and game SDK, optional native adapter, C11
+probes, Rust example plugin, native mock-host cross-language harness, and
+bounded native manager are implemented. The manager performs deterministic
+manifest validation, AMD64 PE checks, worker-only loading, render-thread
+ownership, descriptor negotiation, cooperative disable, and resident module
+handling. The actual C and Rust example DLLs have been loaded through the
+manager, negotiated through real egui frames, and disabled/revoked in the
+Windows GNU/Wine suite. Common memory/scan tables and the gated game table are
+host-wired. This is not a deployed native Windows/game smoke result, and Phase
+4 remains implemented pending integration/Oracle review.
 
-Evidence is recorded in `/tmp/opencode/andromeda-current-check.log`,
-`/tmp/opencode/andromeda-current-portable.log`,
-`/tmp/opencode/andromeda-current-runtime.log`,
-`/tmp/opencode/andromeda-current-common.log`, and
-`/tmp/opencode/andromeda-current-plugins.log`. `cargo check --workspace` exits
-zero; the ABI/SDK portable tests report ABI 4 and SDK 10 passing; the common
-service suite reports 20 passing tests; the host Wine suite reports 45 passing
-tests; and `./scripts/check-plugin-abi.sh` independently compiles and loads
-both example plugins through the real manager. The plugin script also verifies
-owned common-memory read/write/restore, module lease, MZ scan/close, and
-positive counters for both DLLs. Remaining gaps are native Windows/game
-deployment and verified FFXIV enablement.
+Phase 4 evidence is recorded under `/tmp/opencode/andromeda-migration/phase4-*`:
+workspace/core checks, default and opt-in Wine suites, 17 adapter tests,
+portable ABI/API 4, generic SDK 8, game API 1, game SDK 2, plugin probes,
+14 guard tests, the positive repository guard, core isolation, and formatting.
+The old compiled plugin-manager compatibility evidence is recorded separately
+in `phase4-old-plugin-manager.log` and `phase4-old-rust-build.log`. Remaining
+gaps are native Windows/game deployment and verified FFXIV enablement.
 
 Setup for the bounded loader uses the configured `Andromeda/plugins` directory
 under the parent config directory. Each manifest is deterministic JSON with
@@ -65,8 +61,9 @@ an entry written as `{}`, requires a selected adapter. An invalid ID in any arra
 entry invalidates the whole constraint and makes the plugin inactive; the loader
 does not silently accept another alternative. No generic allowlist activation is
 implied by these fields. The parent payload startup stages this directory after
-configuration is available. This manifest matching path does not establish the
-planned game-SDK interface/version seam; that remains Phase 4.1 work.
+configuration is available. The game-SDK interface/version seam is implemented
+separately from this generic manifest path; manifest fields remain untrusted
+requirements rather than permission grants.
 The current implementation exposes `common.runtime`, `common.memory`,
 `common.scan`, and `ui.immediate`. `game.ffxiv.player` is defined, typed in the
 SDK, and host-wired, but is not advertised while `VERIFIED_FFXIV_BUILDS` is
@@ -492,10 +489,21 @@ may use references, lifetimes, and closures locally; those are converted to
 borrowed pointers and synchronous C callbacks and never cross the DLL boundary.
 No ABI-facing type leaks egui, allocator ownership, or a Rust ABI callback.
 
-The current implementation order follows the accepted lifecycle/input,
-common-services, then FFXIV-adapter sequence. Common memory/scan behavior is
-fixture-verified; the game adapter remains gated on thread-affinity and
-exact-build evidence. No dependency is added as part of this RFC.
+Game-owned wire declarations are packaged separately in `andromeda-ffxiv-api`
+and its `andromeda_ffxiv.h` header. The typed `andromeda-ffxiv-sdk` exposes
+`FfxivHostExt`; its implementation uses the generic `Host::query_interface`
+with the game-owned interface major. Interface major/version negotiation is
+independent of the plugin ABI major. The game SDK may depend on
+`andromeda-abi` for canonical status/header/protocol values as a downward wire
+dependency; it does not reverse the generic SDK/API direction or pull in host,
+runtime, native adapter, egui, or rendering internals.
+
+The current implementation follows the accepted lifecycle/input,
+common-services, then FFXIV-adapter sequence. Common memory/scan and game API/
+SDK layout behavior are fixture-verified; the game adapter remains gated on
+thread-affinity, reviewed identity, and exact-build evidence. The default
+runtime feature is off and the composition root is the only concrete adapter
+registration site.
 
 ## Evidence plan and acceptance gates
 

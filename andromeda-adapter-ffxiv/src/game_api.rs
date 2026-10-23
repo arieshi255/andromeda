@@ -1,16 +1,12 @@
 use andromeda_abi::{
-  ABI_MAJOR, AN_OK, AN_STATUS_BUFFER_TOO_SMALL, AN_STATUS_FAULT, AN_STATUS_INVALID_ARGUMENT, AN_STATUS_NOT_READY,
-  AN_STATUS_REVOKED, AnFfxivPlayerSnapshotV1, AnFfxivPlayerV1, AnHeader, AnStatus
+  AN_OK, AN_STATUS_BUFFER_TOO_SMALL, AN_STATUS_FAULT, AN_STATUS_INVALID_ARGUMENT, AN_STATUS_NOT_READY,
+  AN_STATUS_REVOKED, AnHeader, AnStatus
 };
-use andromeda_common::{
-  adapters::{
-    ActiveAdapter, AdapterFactory, AdapterServices, BuildIdentity, GameId, GameRequirement, InterfaceProvider,
-    InterfacePublication, InterfaceTable, ProbeResult, ProcessObservation
-  },
-  games::{
-    Availability, FFXIV_SOURCE_COMMIT, FFXIV_SOURCE_PROFILE, GameRegistry, VERIFIED_FFXIV_BUILDS, VerifiedChatTarget
-  }
+use andromeda_common::adapters::{
+  ActiveAdapter, AdapterFactory, AdapterServices, BuildIdentity, GameId, GameRequirement, InterfaceProvider,
+  InterfacePublication, InterfaceTable, ProbeResult, ProcessObservation, UiRequestSink
 };
+use andromeda_ffxiv_api::{AnFfxivPlayerSnapshotV1, AnFfxivPlayerV1, FFXIV_PLAYER_MAJOR};
 use std::{
   ffi::c_void,
   panic::{AssertUnwindSafe, catch_unwind},
@@ -18,6 +14,14 @@ use std::{
   sync::{
     Arc, Mutex, OnceLock,
     atomic::{AtomicBool, Ordering}
+  }
+};
+
+use crate::{
+  chat,
+  registry::{
+    Availability, FFXIV_EXE, FFXIV_SOURCE_COMMIT, FFXIV_SOURCE_PROFILE, GameRegistry, VERIFIED_FFXIV_BUILDS,
+    VerifiedChatTarget, read_game_version
   }
 };
 
@@ -64,7 +68,8 @@ struct FfxivAdapter {
   identity: BuildIdentity,
   state: Arc<Mutex<GameApiState>>,
   active: Arc<AtomicBool>,
-  sessions: Arc<dyn andromeda_common::adapters::SessionAccess>
+  sessions: Arc<dyn andromeda_common::adapters::SessionAccess>,
+  ui: Arc<dyn UiRequestSink>
 }
 
 impl FfxivAdapter {
@@ -92,36 +97,18 @@ impl FfxivAdapter {
       identity,
       state: state.clone(),
       active,
-      sessions: services.sessions.clone()
+      sessions: services.sessions.clone(),
+      ui: services.ui.clone()
     });
     Ok(adapter)
   }
 
-  #[cfg(test)]
-  fn fixture(snapshot: AnFfxivPlayerSnapshotV1, status: AnStatus, ready: bool) -> Arc<Self> {
-    let sessions = crate::plugins::session_access();
-    let state = Arc::new(Mutex::new(GameApiState {
-      source: Box::new(FixtureSource {
-        snapshot,
-        status,
-        ready
-      }),
-      sessions: sessions.clone(),
-      active: true
-    }));
-    let state = install_game_state(state);
-    let identity = BuildIdentity {
-      game_id: GameId::new("game.ffxiv").expect("fixture game ID"),
-      version: "fixture".to_string(),
-      fingerprint: "fixture".to_string()
-    };
-    let adapter = Arc::new(Self {
-      identity,
-      state: state.clone(),
-      active: Arc::new(AtomicBool::new(true)),
-      sessions
-    });
-    adapter
+  fn verified_chat_target(&self) -> Result<VerifiedChatTarget, AnStatus> {
+    let state = self.state.lock().map_err(|_| AN_STATUS_NOT_READY)?;
+    if !state.active {
+      return Err(AN_STATUS_NOT_READY);
+    }
+    state.source.verified_chat_target()
   }
 }
 
@@ -148,7 +135,7 @@ impl ActiveAdapter for FfxivAdapter {
   fn interfaces(&self) -> Vec<InterfacePublication> {
     vec![InterfacePublication {
       namespace: "game.ffxiv.player".to_string(),
-      major: ABI_MAJOR,
+      major: FFXIV_PLAYER_MAJOR,
       provider: Arc::new(FfxivInterfaceProvider {
         state: self.state.clone(),
         active: self.active.clone(),
@@ -162,6 +149,12 @@ impl ActiveAdapter for FfxivAdapter {
     if let Ok(mut state) = self.state.lock() {
       state.active = false;
     }
+  }
+
+  fn install_hooks(&self) -> Result<(), AnStatus> {
+    chat::try_install_verified_chat_hook(self.verified_chat_target(), self.ui.clone(), self.active.clone())
+      .map(|_| ())
+      .map_err(|_| andromeda_abi::AN_STATUS_FAULT)
   }
 }
 
@@ -195,7 +188,21 @@ impl AdapterFactory for FfxivFactory {
   }
 
   fn prepare(&self, observation: &ProcessObservation, services: &AdapterServices) -> ProbeResult {
-    if !observation.executable_name.eq_ignore_ascii_case("ffxiv_dx11.exe") {
+    self.prepare_with_version_reader(observation, services, read_game_version)
+  }
+}
+
+impl FfxivFactory {
+  fn prepare_with_version_reader<F>(
+    &self,
+    observation: &ProcessObservation,
+    services: &AdapterServices,
+    version_reader: F
+  ) -> ProbeResult
+  where
+    F: FnOnce() -> Option<String>
+  {
+    if !observation.executable_name.eq_ignore_ascii_case(FFXIV_EXE) {
       return ProbeResult::Unsupported;
     }
     if observation.architecture != "amd64" {
@@ -203,11 +210,15 @@ impl AdapterFactory for FfxivFactory {
         diagnostic: format!("FFXIV adapter rejected architecture {}", observation.architecture)
       };
     }
-    let version = observation.version_hint.as_deref().unwrap_or_default();
+    let Some(version) = version_reader() else {
+      return ProbeResult::Candidate {
+        diagnostic: String::from("FFXIV adapter version file was unavailable")
+      };
+    };
     match GameRegistry::from_services(
       services.memory.clone(),
       GAME_API_SESSION_ID,
-      version,
+      &version,
       VERIFIED_FFXIV_BUILDS
     ) {
       Ok(registry) => match FfxivAdapter::new(registry, services) {
@@ -226,7 +237,7 @@ impl AdapterFactory for FfxivFactory {
   }
 }
 
-pub(crate) fn factory() -> Arc<dyn AdapterFactory> {
+pub fn factory() -> Arc<dyn AdapterFactory> {
   Arc::new(FfxivFactory {
     id: GameId::new("game.ffxiv").expect("static FFXIV adapter ID")
   })
@@ -253,19 +264,10 @@ fn current_game_state() -> Option<Arc<Mutex<GameApiState>>> {
     .and_then(|slot| slot.lock().ok().map(|slot| slot.current.clone()))
 }
 
-pub(crate) fn verified_chat_target() -> Result<VerifiedChatTarget, AnStatus> {
-  let state = current_game_state().ok_or(AN_STATUS_NOT_READY)?;
-  let state = state.lock().map_err(|_| AN_STATUS_NOT_READY)?;
-  if !state.active {
-    return Err(AN_STATUS_NOT_READY);
-  }
-  state.source.verified_chat_target()
-}
-
-pub(super) static FFXIV_PLAYER_TABLE: AnFfxivPlayerV1 = AnFfxivPlayerV1 {
+pub(crate) static FFXIV_PLAYER_TABLE: AnFfxivPlayerV1 = AnFfxivPlayerV1 {
   header: AnHeader {
     struct_size: std::mem::size_of::<AnFfxivPlayerV1>() as u32,
-    major: ABI_MAJOR,
+    major: FFXIV_PLAYER_MAJOR,
     minor: andromeda_abi::ABI_MINOR
   },
   snapshot: Some(snapshot)
@@ -283,17 +285,16 @@ unsafe extern "C" fn snapshot(
 }
 
 unsafe fn snapshot_inner(context: *mut c_void, output: *mut AnFfxivPlayerSnapshotV1, out_capacity: u32) -> AnStatus {
-  let state = current_game_state();
-  let sessions = state
-    .as_ref()
-    .and_then(|state| state.lock().ok().map(|state| state.sessions.clone()))
-    .unwrap_or_else(crate::plugins::session_access);
+  let Some(state) = current_game_state() else {
+    return AN_STATUS_NOT_READY;
+  };
+  let sessions = match state.lock() {
+    Ok(state) => state.sessions.clone(),
+    Err(_) => return AN_STATUS_NOT_READY
+  };
   if sessions.validate(context).is_err() {
     return AN_STATUS_REVOKED;
   }
-  let Some(state) = state else {
-    return AN_STATUS_NOT_READY;
-  };
   let Ok(mut state) = state.lock() else {
     return AN_STATUS_NOT_READY;
   };
@@ -309,7 +310,7 @@ unsafe fn snapshot_inner(context: *mut c_void, output: *mut AnFfxivPlayerSnapsho
   match state.source.snapshot() {
     Ok(value) => {
       if value.header.struct_size != std::mem::size_of::<AnFfxivPlayerSnapshotV1>() as u32 ||
-        value.header.major != ABI_MAJOR ||
+        value.header.major != FFXIV_PLAYER_MAJOR ||
         value.header.minor < andromeda_abi::ABI_MINOR
       {
         return andromeda_abi::AN_STATUS_VERSION;
@@ -330,59 +331,160 @@ unsafe fn snapshot_inner(context: *mut c_void, output: *mut AnFfxivPlayerSnapsho
 }
 
 #[cfg(test)]
-struct FixtureSource {
-  snapshot: AnFfxivPlayerSnapshotV1,
-  status: AnStatus,
-  ready: bool
-}
+mod tests {
+  use super::*;
+  use std::mem::{MaybeUninit, size_of};
+  use std::sync::Mutex;
 
-#[cfg(test)]
-impl SnapshotSource for FixtureSource {
-  fn ready(&self) -> bool {
-    self.ready
-  }
+  struct NoopSession;
 
-  fn snapshot(&mut self) -> Result<AnFfxivPlayerSnapshotV1, AnStatus> {
-    if self.status == AN_OK {
-      Ok(self.snapshot)
-    } else {
-      Err(self.status)
+  impl andromeda_common::adapters::SessionAccess for NoopSession {
+    fn validate(&self, _context: *mut c_void) -> Result<u64, AnStatus> {
+      Ok(1)
     }
   }
 
-  fn verified_chat_target(&self) -> Result<VerifiedChatTarget, AnStatus> {
-    Err(AN_STATUS_NOT_READY)
-  }
-}
+  struct NoopUi;
 
-#[cfg(test)]
-struct FixtureFactory {
-  adapter: Arc<FfxivAdapter>
-}
-
-#[cfg(test)]
-impl AdapterFactory for FixtureFactory {
-  fn id(&self) -> &GameId {
-    &self.adapter.identity.game_id
+  impl UiRequestSink for NoopUi {
+    fn request(&self, _request: andromeda_common::adapters::UiRequest) {}
   }
 
-  fn prepare(&self, _observation: &ProcessObservation, _services: &AdapterServices) -> ProbeResult {
-    ProbeResult::Verified(self.adapter.clone())
-  }
-}
+  struct FixtureSessions;
 
-#[cfg(test)]
-pub(super) fn install_test_fixture(snapshot: AnFfxivPlayerSnapshotV1, status: AnStatus, ready: bool) {
-  let adapter = FfxivAdapter::fixture(snapshot, status, ready);
-  crate::adapters::install_test_factory(
-    Arc::new(FixtureFactory { adapter }),
-    ProcessObservation {
-      executable_name: String::from("ffxiv_dx11.exe"),
+  impl andromeda_common::adapters::SessionAccess for FixtureSessions {
+    fn validate(&self, context: *mut c_void) -> Result<u64, AnStatus> {
+      if context as usize == 0x1234 {
+        Ok(7)
+      } else {
+        Err(AN_STATUS_REVOKED)
+      }
+    }
+  }
+
+  struct FixtureSource {
+    value: AnFfxivPlayerSnapshotV1
+  }
+
+  impl SnapshotSource for FixtureSource {
+    fn ready(&self) -> bool {
+      true
+    }
+
+    fn snapshot(&mut self) -> Result<AnFfxivPlayerSnapshotV1, AnStatus> {
+      Ok(self.value)
+    }
+
+    fn verified_chat_target(&self) -> Result<VerifiedChatTarget, AnStatus> {
+      Err(AN_STATUS_NOT_READY)
+    }
+  }
+
+  #[test]
+  fn adapter_table_preserves_wire_layout_and_validates_session_callbacks() {
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+    let _lock = TEST_LOCK.lock().unwrap();
+    let mut name = [0u8; 64];
+    name[..7].copy_from_slice(b"Warrior");
+    let value = AnFfxivPlayerSnapshotV1 {
+      header: AnHeader {
+        struct_size: size_of::<AnFfxivPlayerSnapshotV1>() as u32,
+        major: FFXIV_PLAYER_MAJOR,
+        minor: andromeda_abi::ABI_MINOR
+      },
+      sampled_at_ns: 11,
+      sequence: 2,
+      module_generation: 3,
+      entity_id: 4,
+      health: 80,
+      max_health: 100,
+      mana: 40,
+      max_mana: 60,
+      current_world: 42,
+      home_world: 7,
+      class_job: 19,
+      level: 90,
+      reserved: [0; 2],
+      flags: andromeda_ffxiv_api::FFXIV_PLAYER_FLAG_BEST_EFFORT,
+      name_len: 7,
+      name_utf8: name
+    };
+    let sessions: Arc<dyn andromeda_common::adapters::SessionAccess> = Arc::new(FixtureSessions);
+    let state = install_game_state(Arc::new(Mutex::new(GameApiState {
+      source: Box::new(FixtureSource { value }),
+      sessions: sessions.clone(),
+      active: true
+    })));
+    let mut output = MaybeUninit::<AnFfxivPlayerSnapshotV1>::uninit();
+    assert_eq!(
+      unsafe {
+        snapshot(
+          0x1234usize as *mut c_void,
+          output.as_mut_ptr(),
+          size_of::<AnFfxivPlayerSnapshotV1>() as u32
+        )
+      },
+      AN_OK
+    );
+    assert_eq!(unsafe { output.assume_init() }.entity_id, 4);
+    assert_eq!(
+      FFXIV_PLAYER_TABLE.header.struct_size as usize,
+      size_of::<AnFfxivPlayerV1>()
+    );
+    let mut revoked = MaybeUninit::<AnFfxivPlayerSnapshotV1>::uninit();
+    assert_eq!(
+      unsafe {
+        snapshot(
+          1usize as *mut c_void,
+          revoked.as_mut_ptr(),
+          size_of::<AnFfxivPlayerSnapshotV1>() as u32
+        )
+      },
+      AN_STATUS_REVOKED
+    );
+    drop(state);
+  }
+
+  #[test]
+  fn unknown_process_is_rejected_before_adapter_version_file_access() {
+    let services = AdapterServices::new(
+      andromeda_common::services::CommonServices::new(),
+      Arc::new(NoopSession),
+      Arc::new(NoopUi)
+    );
+    let observation = ProcessObservation {
+      executable_name: String::from("unknown.exe"),
       architecture: String::from("amd64"),
-      fingerprint: Some(String::from("fixture")),
-      version_hint: Some(String::from("fixture"))
-    },
-    crate::composition::adapter_services(),
-    super::loader::session_runtime_access()
-  );
+      fingerprint: None,
+      version_hint: None
+    };
+    let adapter_factory = FfxivFactory {
+      id: GameId::new("game.ffxiv").unwrap()
+    };
+    let reads = std::sync::atomic::AtomicUsize::new(0);
+    assert!(matches!(
+      adapter_factory.prepare_with_version_reader(&observation, &services, || {
+        reads.fetch_add(1, Ordering::AcqRel);
+        Some(String::from("must-not-read"))
+      }),
+      ProbeResult::Unsupported
+    ));
+    assert_eq!(reads.load(Ordering::Acquire), 0);
+
+    let observed = ProcessObservation {
+      executable_name: String::from(FFXIV_EXE),
+      architecture: String::from("amd64"),
+      fingerprint: None,
+      version_hint: Some(String::from("diagnostic-only"))
+    };
+    let reads = std::sync::atomic::AtomicUsize::new(0);
+    assert!(matches!(
+      adapter_factory.prepare_with_version_reader(&observed, &services, || {
+        reads.fetch_add(1, Ordering::AcqRel);
+        Some(String::from("fixture"))
+      }),
+      ProbeResult::Candidate { .. }
+    ));
+    assert_eq!(reads.load(Ordering::Acquire), 1);
+  }
 }

@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 HEADER="$ROOT/andromeda-abi/include"
+FFXIV_HEADER="$ROOT/andromeda-ffxiv-api/include"
 OUT="${ABI_PROBE_OUT:-$ROOT/target/plugin-abi-probes}"
 mkdir -p "$OUT"
 
@@ -45,17 +46,17 @@ for compiler in "${COMPILERS[@]}"; do
   layout_output="$OUT/layout-$name"
   [[ "$name" == *mingw* ]] && layout_output+=".exe"
   echo "checking C11 layout with $compiler"
-  "$compiler" -std=c11 -Wall -Wextra -Werror -I"$HEADER" \
+  "$compiler" -std=c11 -Wall -Wextra -Werror -I"$HEADER" -I"$FFXIV_HEADER" \
     "$ROOT/examples/plugins/c/layout_probe.c" -o "$layout_output"
 
   echo "building independent C plugin with $compiler"
   case "$name" in
     *mingw*)
-      "$compiler" -std=c11 -Wall -Wextra -Werror -shared -I"$HEADER" \
+       "$compiler" -std=c11 -Wall -Wextra -Werror -shared -I"$HEADER" -I"$FFXIV_HEADER" \
         "$ROOT/examples/plugins/c/plugin.c" -o "$OUT/plugin-$name.dll"
       ;;
     *)
-      "$compiler" -std=c11 -Wall -Wextra -Werror -fPIC -shared -I"$HEADER" \
+       "$compiler" -std=c11 -Wall -Wextra -Werror -fPIC -shared -I"$HEADER" -I"$FFXIV_HEADER" \
         "$ROOT/examples/plugins/c/plugin.c" -o "$OUT/plugin-$name.so"
       ;;
   esac
@@ -63,7 +64,7 @@ done
 
 if command -v c++ >/dev/null 2>&1; then
   echo "checking C++17 linkage compatibility with c++"
-  c++ -std=c++17 -Wall -Wextra -Werror -I"$HEADER" \
+  c++ -std=c++17 -Wall -Wextra -Werror -I"$HEADER" -I"$FFXIV_HEADER" \
     "$ROOT/examples/plugins/c/cpp_probe.cpp" -o "$OUT/layout-cpp"
 fi
 
@@ -94,7 +95,7 @@ if [[ "$native_machine" != *mingw* && "$native_machine" != *windows* ]]; then
     if [[ "$native_machine" == *linux* ]]; then
       link_flags=(-ldl)
     fi
-    "$native_cc" -std=c11 -Wall -Wextra -Werror -I"$HEADER" \
+    "$native_cc" -std=c11 -Wall -Wextra -Werror -I"$HEADER" -I"$FFXIV_HEADER" \
       "$ROOT/examples/plugins/c/host_harness.c" -o "$harness" "${link_flags[@]}"
     rust_plugin="$ROOT/target/$rust_target/release/libandromeda_rust_plugin_example.so"
     "$harness" "$OUT/plugin-$(basename "$native_cc").so" "$rust_plugin"
@@ -111,7 +112,7 @@ if command -v "$win_compiler" >/dev/null 2>&1 && command -v cargo >/dev/null 2>&
     -p andromeda-rust-plugin-example --target "$win_target" --release
 
   win_harness="$OUT/plugin-host-harness.exe"
-  "$win_compiler" -std=c11 -Wall -Wextra -Werror -I"$HEADER" \
+  "$win_compiler" -std=c11 -Wall -Wextra -Werror -I"$HEADER" -I"$FFXIV_HEADER" \
     "$ROOT/examples/plugins/c/host_harness.c" -o "$win_harness"
   win_c_plugin="$OUT/plugin-$win_compiler.dll"
   win_rust_plugin="$ROOT/target/$win_target/release/andromeda_rust_plugin_example.dll"

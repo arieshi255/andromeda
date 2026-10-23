@@ -1,8 +1,9 @@
 # FFXIV player adapter
 
-Status: build-gated host integration (2026-10-23). The canonical ABI, typed Rust
-SDK, common-service provider, and host query/callback wiring are implemented,
-but `VERIFIED_FFXIV_BUILDS` is intentionally empty. The adapter is not advertised
+Status: Phase 4 build-gated adapter integration, pending review (2026-10-23).
+The canonical ABI, separate FFXIV API, typed Rust SDK extension, common-service
+provider, and host query/callback wiring are implemented, but
+`VERIFIED_FFXIV_BUILDS` is intentionally empty. The adapter is not advertised
 in production and this does not claim a live FFXIV installation, a current patch
 match, a verified game binary, or a force-enabled adapter.
 
@@ -58,9 +59,12 @@ observed; the contract does not invent a level cap or other game limit.
 its status and must not publish stale output as a successful snapshot. The
 initial API provides no game actions or function calls.
 
-The Rust SDK exposes:
+The extracted `andromeda-ffxiv-sdk` exposes this through the explicit
+`FfxivHostExt` extension trait:
 
 ```rust
+use andromeda_ffxiv_sdk::FfxivHostExt;
+
 let player = host.ffxiv_player()?;
 let snapshot = player.snapshot()?;
 println!("{} / {}", snapshot.health, snapshot.max_health);
@@ -105,19 +109,14 @@ The host integration has a test-only dependency-injection source for schema
 and FFI tests. It is clearly separate from production discovery and does not
 provide a public force-enable or unsafe offset switch.
 
-The ABI and SDK tests cover natural x64 C/Rust layout, C++ and MinGW probes,
+The ABI/API/SDK tests cover natural x64 C/Rust layout, C++ and MinGW probes,
 successful typed snapshots, unknown trailing table bytes, unavailable and
 major-mismatch negotiation, not-ready results, revoked cached tables, and
 short-output canaries. The host integration test covers fixture-backed query
 and snapshot values, common-table availability while the game table is gated,
-revocation, and output canaries; the Windows GNU/Wine host suite reports 43
-passing tests. The common-service suite reports 20 passing tests, and the
-independent plugin script exercises both example DLLs through common memory and
-scan callbacks. These are schema, fixture, and callback-contract evidence, not
-live-game or native Windows evidence. See
-`/tmp/opencode/andromeda-current-runtime.log`,
-`/tmp/opencode/andromeda-current-common.log`, and
-`/tmp/opencode/andromeda-current-plugins.log`.
+revocation, and output canaries. Phase 4 evidence is recorded under
+`/tmp/opencode/andromeda-migration/phase4-*`; these are schema, fixture, and
+callback-contract results, not live-game or native Windows evidence.
 
 The independent C and Rust example DLLs also exercise the available common
 services during plugin start: each reads, modifies, verifies, and restores

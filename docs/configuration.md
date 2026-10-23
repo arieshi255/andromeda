@@ -52,6 +52,17 @@ shortcut is rejected; the existing file is preserved and is never silently
 overwritten with a default. If the file is absent, unreadable, or invalid at
 startup, the payload logs a warning and uses `F12` in memory.
 
-The `/andromeda` command and FFXIV-specific support remain gated integration
-surfaces. This configuration lane makes no claim of a live game installation
-or live FFXIV support.
+## Startup and game adapter boundaries
+
+The bootstrap passes the process name and an empty optional version hint through
+the unchanged `StartupConfig` span ABI. It does not read a game version file,
+identify a game, or apply process/symbol patches. The selected adapter owns
+game-specific version interpretation and reads its own version file only after
+its executable identity gate.
+
+The FFXIV runtime feature is optional and off by default. There is no
+configuration switch that enables an unverified game build: the production
+verified-build allowlist remains empty, and unknown processes receive no game
+startup action. The `/andromeda` command and FFXIV-specific support remain
+gated integration surfaces. This configuration lane makes no claim of a live
+game installation, native Windows hook success, or live FFXIV support.

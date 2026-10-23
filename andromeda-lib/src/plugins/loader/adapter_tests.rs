@@ -4,6 +4,13 @@ static FIXTURE_INTERFACE_AVAILABLE: AtomicBool = AtomicBool::new(true);
 static FIXTURE_INTERFACE_CALLS: AtomicU64 = AtomicU64::new(0);
 static FIXTURE_FACTORY_PREPARES: AtomicU64 = AtomicU64::new(0);
 
+#[derive(Clone, Copy)]
+enum HookInstall {
+  Succeed,
+  ReturnError,
+  Panic
+}
+
 #[repr(C)]
 struct FixtureInterfaceV1 {
   header: AnHeader,
@@ -104,7 +111,10 @@ struct FixtureAdapter {
   provider: Arc<FixtureInterfaceProvider>,
   provider_v2: Arc<FixtureInterfaceProvider>,
   malformed_provider: Arc<FixtureInterfaceProvider>,
-  race_provider: Arc<FixtureInterfaceProvider>
+  race_provider: Arc<FixtureInterfaceProvider>,
+  hook_install: HookInstall,
+  hook_calls: Arc<AtomicU64>,
+  deactivate_calls: Arc<AtomicU64>
 }
 
 struct FixtureFactory {
@@ -169,17 +179,23 @@ impl ActiveAdapter for FixtureAdapter {
 
   fn deactivate(&self) {
     FIXTURE_INTERFACE_AVAILABLE.store(false, Ordering::Release);
+    self.deactivate_calls.fetch_add(1, Ordering::AcqRel);
+  }
+
+  fn install_hooks(&self) -> Result<(), AnStatus> {
+    self.hook_calls.fetch_add(1, Ordering::AcqRel);
+    match self.hook_install {
+      HookInstall::Succeed => Ok(()),
+      HookInstall::ReturnError => Err(AN_STATUS_FAULT),
+      HookInstall::Panic => panic!("fixture hook installer panic")
+    }
   }
 }
 
-#[test]
-fn selected_fixture_adapter_publishes_and_revokes_a_real_plugin_interface() {
-  let _lock = TEST_LOCK.lock().unwrap();
-  reset_test_state();
-  FIXTURE_INTERFACE_AVAILABLE.store(true, Ordering::Release);
-  FIXTURE_INTERFACE_CALLS.store(0, Ordering::Release);
-  FIXTURE_FACTORY_PREPARES.store(0, Ordering::Release);
+fn fixture_adapter(hook_install: HookInstall) -> (Arc<FixtureAdapter>, Arc<AtomicU64>, Arc<AtomicU64>) {
   let sessions = crate::plugins::session_access();
+  let hook_calls = Arc::new(AtomicU64::new(0));
+  let deactivate_calls = Arc::new(AtomicU64::new(0));
   let adapter = Arc::new(FixtureAdapter {
     identity: BuildIdentity {
       game_id: GameId::new("fixture.sandbox").unwrap(),
@@ -205,8 +221,22 @@ fn selected_fixture_adapter_publishes_and_revokes_a_real_plugin_interface() {
       sessions,
       pointer: (&FIXTURE_INTERFACE_TABLE_RACE as *const FixtureInterfaceV1) as usize,
       revoke_before_validation: true
-    })
+    }),
+    hook_install,
+    hook_calls: hook_calls.clone(),
+    deactivate_calls: deactivate_calls.clone()
   });
+  (adapter, hook_calls, deactivate_calls)
+}
+
+#[test]
+fn selected_fixture_adapter_publishes_and_revokes_a_real_plugin_interface() {
+  let _lock = TEST_LOCK.lock().unwrap();
+  reset_test_state();
+  FIXTURE_INTERFACE_AVAILABLE.store(true, Ordering::Release);
+  FIXTURE_INTERFACE_CALLS.store(0, Ordering::Release);
+  FIXTURE_FACTORY_PREPARES.store(0, Ordering::Release);
+  let (adapter, _, _) = fixture_adapter(HookInstall::Succeed);
   crate::adapters::install_test_factory(
     Arc::new(FixtureFactory { adapter }),
     ProcessObservation {
@@ -446,4 +476,102 @@ fn selected_fixture_adapter_publishes_and_revokes_a_real_plugin_interface() {
     lock_manager().plugins.get(&ordinary_id).unwrap().lifecycle,
     Lifecycle::Active
   );
+}
+
+#[test]
+fn adapter_hook_failure_isolated_for_error_and_panic() {
+  let _lock = TEST_LOCK.lock().unwrap();
+  for hook_install in [HookInstall::ReturnError, HookInstall::Panic] {
+    reset_test_state();
+    FIXTURE_INTERFACE_AVAILABLE.store(true, Ordering::Release);
+    let (adapter, hook_calls, deactivate_calls) = fixture_adapter(hook_install);
+    crate::adapters::install_test_factory(
+      Arc::new(FixtureFactory { adapter }),
+      ProcessObservation {
+        executable_name: String::from("fixture.exe"),
+        architecture: String::from("amd64"),
+        fingerprint: Some(String::from("fixture-digest")),
+        version_hint: Some(String::from("season-blue"))
+      },
+      crate::composition::adapter_services(),
+      crate::plugins::session_runtime_access()
+    );
+
+    let session = create_session();
+    let mut output = ptr::null();
+    assert_eq!(
+      unsafe {
+        host_query(
+          session.context(),
+          an_str("fixture.sandbox.table"),
+          7,
+          1,
+          size_of::<AnHeader>() as u32,
+          &mut output
+        )
+      },
+      AN_OK
+    );
+    let table = unsafe { &*(output as *const FixtureInterfaceV1) };
+    let mut before = 0;
+    assert_eq!(
+      unsafe { (table.callback.unwrap())(session.context(), &mut before) },
+      AN_OK
+    );
+
+    let install_status = crate::adapters::install_selected_hooks();
+    assert_eq!(install_status, Err(AN_STATUS_FAULT));
+    assert_eq!(crate::adapters::install_selected_hooks(), Ok(()));
+    assert_eq!(hook_calls.load(Ordering::Acquire), 1);
+    assert_eq!(deactivate_calls.load(Ordering::Acquire), 1);
+
+    let mut after = 0;
+    assert_eq!(
+      unsafe { (table.callback.unwrap())(session.context(), &mut after) },
+      AN_STATUS_NOT_READY
+    );
+    let mut unavailable = 1usize as *const c_void;
+    assert_eq!(
+      unsafe {
+        host_query(
+          session.context(),
+          an_str("fixture.sandbox.table"),
+          7,
+          1,
+          size_of::<AnHeader>() as u32,
+          &mut unavailable
+        )
+      },
+      AN_STATUS_NOT_FOUND
+    );
+    assert!(unavailable.is_null());
+
+    for name in ["common.memory", "ui.immediate"] {
+      let mut common = ptr::null();
+      assert_eq!(
+        unsafe {
+          host_query(
+            session.context(),
+            an_str(name),
+            ABI_MAJOR,
+            0,
+            size_of::<AnHeader>() as u32,
+            &mut common
+          )
+        },
+        AN_OK
+      );
+      assert!(!common.is_null());
+    }
+
+    let ordinary_id = format!("ordinary.failure.{}", NEXT_SESSION_ID.load(Ordering::Relaxed));
+    activate_candidate(mock_candidate(&ordinary_id, 0x91));
+    let frames_before = MOCK_FRAMES.load(Ordering::Acquire);
+    draw_real_frame(&egui::Context::default());
+    assert!(MOCK_FRAMES.load(Ordering::Acquire) > frames_before);
+    assert_eq!(
+      lock_manager().plugins.get(&ordinary_id).unwrap().lifecycle,
+      Lifecycle::Active
+    );
+  }
 }

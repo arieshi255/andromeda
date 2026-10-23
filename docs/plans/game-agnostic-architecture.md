@@ -1,6 +1,6 @@
 ---
 status: in-progress
-phase: 4
+phase: 5
 updated: 2026-10-23
 ---
 
@@ -9,9 +9,9 @@ updated: 2026-10-23
 ## Goal
 Make Andromeda's framework independent of any game, isolate game implementations and public game APIs behind explicit adapter boundaries, and keep every first-party code file at or below 2,000 physical lines.
 
-This began as a refactoring proposal. The implementation status and evidence below
-are updated as the approved migration proceeds; they do not claim that the target
-architecture is complete.
+This began as a refactoring proposal. Phase 4 extraction and its review gates are
+complete. Phase 5 remains planned work; this document makes no Phase 5
+implementation claim.
 
 ## Context & Decisions
 
@@ -33,6 +33,10 @@ These are the historical Phase 1 physical-line counts, including untracked
 first-party files, comments, blank lines, and inline tests. They are not estimates
 of executable statements and are retained for comparison; the Phase 2 result is
 recorded separately below.
+
+The concrete paths and ownership descriptions in this baseline section are
+intentionally historical pre-extraction references. They are retained to explain
+the migration, not as current source locations.
 
 | Current file | Lines | Responsibilities to separate |
 |---|---:|---|
@@ -109,7 +113,7 @@ Allowed dependency direction:
 generic SDK ----------------------> generic ABI
 common contracts/services --------> generic ABI
 FFXIV API ------------------------> generic ABI
-FFXIV SDK ------------------------> generic SDK + FFXIV API
+FFXIV SDK ------------------------> generic SDK + generic ABI + FFXIV API
 FFXIV adapter --------------------> common contracts/services + FFXIV API
 runtime --------------------------> common + generic ABI
 runtime composition --------------> optional FFXIV adapter
@@ -164,7 +168,13 @@ Prefer roughly 200–600 lines for cohesive implementation modules; smaller wiri
 
 Preserve `andromeda_plugin_entry`, all existing generic table prefixes, status values, calling conventions, and callback ownership/thread rules. Keep the `game.ffxiv.player` namespace, version, and wire layout unchanged when moving its declarations.
 
-New C sources include `andromeda_ffxiv.h` in addition to the generic header. New Rust sources depend on `andromeda-ffxiv-sdk` and import its extension trait rather than calling a game-specific inherent method in the base SDK. Expose a generic version-aware query/validation seam for extension SDKs; it must not force every interface to use the host ABI's version number.
+New C sources include the separately packaged `andromeda_ffxiv.h` in addition
+to the generic header. New Rust sources depend on `andromeda-ffxiv-sdk` and
+import `FfxivHostExt`; the extension calls the generic `Host::query_interface`
+with the game-owned major rather than adding a game method to the base SDK.
+Interface majors remain independent of the plugin ABI major. The game SDK may
+depend downward on the generic ABI for canonical status/header/protocol values;
+that is a wire-definition dependency, not a game dependency into the core.
 
 This is an explicit **source API migration**, not a plugin wire break. Do not retain game-specific declarations in default generic builds as a compatibility shortcut. If released consumers later require a transition shim, decide that separately; do not create reverse dependencies or two canonical definitions now.
 
@@ -225,35 +235,46 @@ Acceptance: both current size violations are eliminated with no size exemptions;
 - [x] 3.4 Evaluate manifest requirements through the selected adapter's `matches_requirement` policy. Alternatives are OR-ed, fields within one requirement are adapter-owned AND constraints, and a missing adapter disables only constrained plugin work; common providers remain available.
 - [x] 3.5 Prove the contract with the `fixture.sandbox` test adapter, independent interface majors, session-revocation races, duplicate/ambiguous selection cases, and the no-adapter/common-provider path. These are fixture tests, not production-game trust or native-game evidence.
 
-Phase 3 leaves the concrete FFXIV source in its existing common-game, ABI, SDK,
-payload `game_api`, and chat-hook locations. The neutral UI request sink,
-atomic main-window request path, and opaque session validator are active runtime
-boundaries; they do not by themselves extract the concrete provider or change
-the wire contract. The generic registry has no game allowlist activation path.
+Phase 3 left the concrete FFXIV source in its then-current common-game, ABI,
+SDK, payload, and chat-hook locations. That was a historical checkpoint, not
+the Phase 4 ownership model. The neutral UI request sink, atomic main-window
+request path, and opaque session validator became the boundaries used by the
+extracted adapter. The generic registry has no game allowlist activation path.
 
-Current guard output after Phase 3 covers 89 maintained source files in 7
-workspace crates. The live ratchet has 86 remaining source allowances and 2
-dependency-edge allowances: source allowances `053`, `054`, and `055` were
-pruned, while later Phase 3 source additions are recorded by the ratchet. This
-count is distinct from the historical Phase 2 evidence above.
+The Phase 4 guard retires every source and dependency allowance. Its enforced
+state is zero legacy debt, with no remaining source-cleanup blocker or ratchet
+exception.
 
 Acceptance: the fixture adapter can be added/selected/queried without changing the registry, plugin loader, generic ABI/SDK, graphics, or UI. Rejected/unknown adapters leave common services and ordinary plugins working.
 
-## Phase 4: Extract FFXIV contracts and implementation [IN PROGRESS]
+## Phase 4: Extract FFXIV contracts and implementation [COMPLETE]
 
-- [ ] **4.1 Move FFXIV wire declarations into `andromeda-ffxiv-api`; move typed wrappers into `andromeda-ffxiv-sdk` using the generic extension seam.** ← CURRENT
-- [ ] 4.2 Move identification, version interpretation, reviewed fingerprints, source profiles, resolvers, snapshots, chat hook, and their fixtures/provenance into `andromeda-adapter-ffxiv`.
-- [ ] 4.3 Connect chat through the neutral UI-request sink and native hook/service facilities; remove direct dependencies on UI and plugin-manager internals.
-- [ ] 4.4 Add the runtime's optional, off-by-default `ffxiv` composition feature. The composition root is the only concrete registration site.
-- [ ] 4.5 Complete the patch timing/activation audit; move justified game-owned actions to adapter startup lifecycle and explicitly document disabled legacy behavior. Apply the pre-payload timing stop condition before proceeding.
-- [ ] 4.6 Migrate remaining bootstrap consumers: remove game/version detection and game-file reads; remove payload-to-bootstrap dependency and unnecessary runner-to-payload linkage. Keep intermediate builds working before deleting legacy APIs.
-- [ ] 4.7 Remove old `Game`/`GameVersion` dispatch and placeholder per-version APIs after a reference audit; update source migration examples/header packaging and remove all remaining legacy dependency allowances.
+- [x] **4.1 Move FFXIV wire declarations into `andromeda-ffxiv-api`; move typed wrappers into `andromeda-ffxiv-sdk` using the generic extension seam.** The C game header is separate from the generic header; `FfxivHostExt` reaches `Host::query_interface`, and its interface major is independent of the generic/plugin ABI major.
+- [x] 4.2 Move identification, version interpretation, reviewed fingerprints, source profiles, resolvers, snapshots, chat hook, and their fixtures/provenance into `andromeda-adapter-ffxiv`.
+- [x] 4.3 Connect chat through the neutral UI-request sink and native hook/service facilities; remove direct dependencies on UI and plugin-manager internals.
+- [x] 4.4 Add the runtime's optional, off-by-default `ffxiv` composition feature. `andromeda-lib/src/composition.rs` is the only concrete registration site.
+- [x] 4.5 Complete the patch timing/activation audit; move justified game-owned actions to adapter startup lifecycle and document disabled legacy behavior. The pre-payload timing stop condition is recorded in [Startup policy](../design/startup-policy.md).
+- [x] 4.6 Migrate remaining bootstrap consumers: remove game/version detection and game-file reads, payload-to-bootstrap linkage, and runner-to-payload linkage. Startup spans remain ABI-compatible and the bootstrap passes an empty version hint.
+- [x] **4.7 Remove stale source references in maintained documentation/examples and complete integration review.** The second Oracle gate is accepted; the maintained source guard has zero allowances.
 
-Acceptance: default generic ABI/SDK/common sources contain no FFXIV API declarations or policy; framework-only runtime builds do not link FFXIV. Opt-in FFXIV fixtures preserve existing wire behavior, parser/forwarding semantics, and the empty production allowlist.
+Implementation evidence and review are complete. The default core graph is
+game-free; the opt-in graph contains the adapter and game API but not the game
+SDK. No native Windows or live-game claim is made, and the production
+verified-build allowlist remains empty.
 
-## Phase 5: Remaining subsystem splits [PENDING]
+Current parent evidence reports 21 common-service tests and 0 entry tests in the
+core run, 56 runtime tests in both default and opt-in runs, 17 native-adapter
+tests, and 18 portable tests: ABI 4, generic SDK 8, game API 1, and game SDK 5.
+The guard reports 14 self-tests, zero production source/edge allowances, and 87
+maintained code files across 10 workspace members. The accepted Oracle review
+confirmed failed adapter hook installation deactivates/unpublishes the adapter
+while retaining owners and continues generic startup, and that snapshot prefix
+validation precedes all uninitialized header/field reads. One-shot installation,
+revocation, ordinary plugin frames, and common/UI availability remain covered.
 
-- [ ] 5.1 Separate Win32 input/capture/window/clipboard/IME/output responsibilities, keeping one documented owner and consistent capture-transition logic.
+## Phase 5: Remaining subsystem splits [NEXT — PLANNED]
+
+- [ ] **5.1 Separate Win32 input/capture/window/clipboard/IME/output responsibilities, keeping one documented owner and consistent capture-transition logic.** ← NEXT PLANNED TASK
 - [ ] 5.2 Separate graphics discovery, continuations, target lifetime, resource management, and DX11 state guards from egui frame execution.
 - [ ] 5.3 Split common memory/module/scanner concerns and test fixtures into cohesive modules; remove stale compatibility paths, duplicate abstractions, and abandoned facades after reference checks.
 
@@ -296,5 +317,5 @@ Expected post-migration core checks include `cargo check -p andromeda-lib --no-d
 ## Notes
 
 - 2026-10-23: Confirmed the two line-cap violations directly with a first-party workspace/example/script scan; external downloaded packages and build output were excluded explicitly. `ref:ses_e98844fcaffeETXWBVvzHNb3jK`
-- 2026-10-23: The approved migration began after baseline commit `319a5bc`. Phase 2 mechanical SDK/loader extraction and Phase 3 generic adapter contracts/registry are implemented. Phase 4.1 is current; extracting the concrete FFXIV API and SDK remains pending. Native Windows/game proof remains unchanged and is not implied by the migration logs.
+- 2026-10-23: The approved migration began after baseline commit `319a5bc`. Phase 2 mechanical SDK/loader extraction, Phase 3 generic adapter contracts/registry, and Phase 4 contract/adapter/bootstrap extraction are complete. Phase 5.1 is the next planned task; native Windows/game proof remains unchanged and is not implied by the migration logs.
 - 2026-10-23: Plan review identified dependency-guard rollout and bootstrap-consumer migration ordering issues. Reconciled by freezing legacy violations temporarily and migrating bootstrap/patch ownership before deleting legacy APIs or asserting framework-only isolation. `ref:ses_e988e5692ffetJwffCMaJmQF2W`

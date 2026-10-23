@@ -1,6 +1,7 @@
 #include <stddef.h>
 
 #include "andromeda.h"
+#include "andromeda_ffxiv.h"
 
 _Static_assert(sizeof(AnHeader) == 12, "AnHeader size");
 _Static_assert(_Alignof(AnHeader) == 4, "AnHeader alignment");
@@ -33,6 +34,7 @@ _Static_assert(offsetof(AnFfxivPlayerSnapshotV1, name_len) == 72, "AnFfxivPlayer
 _Static_assert(offsetof(AnFfxivPlayerSnapshotV1, name_utf8) == 76, "AnFfxivPlayerSnapshotV1 name offset");
 _Static_assert(sizeof(AnFfxivPlayerV1) == 24, "AnFfxivPlayerV1 size");
 _Static_assert(offsetof(AnFfxivPlayerV1, snapshot) == 16, "AnFfxivPlayerV1 snapshot offset");
+_Static_assert(AN_GAME_FFXIV_PLAYER_MAJOR == UINT32_C(1), "FFXIV interface major");
 
 int main(void)
 {

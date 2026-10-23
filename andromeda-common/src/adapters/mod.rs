@@ -248,6 +248,13 @@ pub trait ActiveAdapter: Send + Sync {
   /// Revokes availability for new and cached calls. It must not drop or unload
   /// native hook owners; those remain resident until process exit.
   fn deactivate(&self);
+
+  /// Installs adapter-owned native hooks after the generic hook library is
+  /// initialized and before graphics/plugin staging. Implementations must not
+  /// unload their hook owners during deactivation.
+  fn install_hooks(&self) -> Result<(), AnStatus> {
+    Ok(())
+  }
 }
 
 /// A factory that probes one adapter-owned identity policy.

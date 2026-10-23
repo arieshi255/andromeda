@@ -9,7 +9,9 @@ pub(crate) use registry::install_test_factory;
 #[cfg(test)]
 pub(crate) use registry::reset_for_test;
 #[allow(unused_imports)]
-pub(crate) use registry::{disable_selected, initialize, matches_requirements, query_interface};
+pub(crate) use registry::{
+  disable_selected, initialize, install_selected_hooks, matches_requirements, query_interface, selected_version
+};
 
 /// The loader-owned bridge used by common providers and adapter providers.  The
 /// registry never dereferences a plugin context itself; it asks this bridge to
