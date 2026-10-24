@@ -80,6 +80,15 @@ the ABI tables themselves are immutable static values. Every callback first
 validates the session registry entry and revocation state, and every Rust
 callback is panic-guarded before returning across the C boundary.
 
+The implementation facade is `andromeda-common/src/services/mod.rs`; its
+single `Arc<Inner>` state owner delegates to cohesive modules: `state.rs`
+owns session/module leases and generation state, `memory.rs` owns Win32 memory
+transfer and region protection checks, `modules.rs` owns loader handles,
+`pe.rs` owns loaded-image validation, `scanner.rs` owns bounded matching and
+chunk overlap, `budget.rs` owns active-scan reservations, and `hash.rs` owns
+file identity/hash inspection. OS calls occur after the state mutex is
+released, and `Arc<ModuleLease>` remains held across in-flight operations.
+
 ## Memory semantics
 
 `query` reports the raw Win32 region fields. `read` and `write` preserve the

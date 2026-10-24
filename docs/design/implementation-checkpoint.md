@@ -1,11 +1,11 @@
 # Implementation Checkpoint
 
-Status: Phases 5.1–5.2 complete; Phase 5.3 common services is next (2026-10-24).
+Status: Phase 5 complete; Phase 6 architecture proof/documentation is next (2026-10-24).
 The earlier plan is superseded by the user-selected order: lifecycle/input,
 common services, then a build-gated FFXIV adapter. The extracted runtime remains
 separate from the newly restored, optional pre-payload FFXIV bootstrap plan.
 The correction is accepted by the parent Gate 1/preload review. Phase 5 may
-resume. Phase 5.1 now separates Win32 platform responsibilities. This is not a claim of
+resume. Phase 5 now separates platform, graphics, and common-service responsibilities. This is not a claim of
 native FFXIV injection or live-game activation.
 
 ## Accepted references
@@ -296,7 +296,7 @@ verification is accepted; the manual runner has exited.
 Retest log: `/tmp/opencode/andromeda-runner-verification/manual-input-retest.log`.
 Logs: `/tmp/opencode/andromeda-runner-verification/manual-wayland.log`.
 
-## Current task: Phase 5 subsystem splits
+## Phase 5 subsystem splits (complete)
 
 Phase 5.1 is complete: `platform/win32/` owns cohesive window, input, shortcut,
 capture, clipboard, IME, and output modules backed by one documented state owner.
@@ -313,6 +313,23 @@ guards. `UiHost` retains egui execution and delegates graphics through one
 resource owner. Old hook/swapchain modules are removed. Gate 2 and the structure
 scan accepted the extraction; parent independently reran the 64 runtime/21 common
 Wine suites, workspace check, formatting, and architecture guard.
-Next: Phase 5.3 common memory/module/scanner separation and reference-checked
-removal of obsolete facades. ABI, resident ownership, runner input,
+Phase 5.3 separates common state, memory, modules, loaded-image PE, scanner,
+budget, and hash concerns while retaining the live `CommonServices` facade.
+Reference checks found no additional safe obsolete facade deletion. Gate 3 found
+a moved-test import error; parent corrected it and freshly compiled/ran 21 common,
+64 default runtime, 64 opt-in runtime, and 17 adapter tests. C/Rust layout and
+plugin probes pass, as do formatting, architecture/self-tests, isolation, and
+supplier provenance/self-tests.
+
+Fresh standalone and framework runners each completed 240 D3D11 frames on the
+existing Wayland session with cleanup/return true and Windows child exit zero.
+Framework C plugin frames 1/120 and Rust startup were observed; targeted framework
+resize/minimize/restore/F12 commands succeeded. No new screenshot or UI-click
+claim is made. The cold-prefix smoke attempt hit temporary-storage capacity;
+runtime proof completed using the existing owned prefix. Logs remain under
+`/tmp/opencode/andromeda-phase5/`.
+
+Next: Phase 6 architecture proof and documentation. Its full checklist remains
+pending; Phase 5 evidence is not a blanket Phase 6 completion claim.
+ABI, resident ownership, runner input,
 early FFXIV policies, and the empty verified-build allowlist remain unchanged.

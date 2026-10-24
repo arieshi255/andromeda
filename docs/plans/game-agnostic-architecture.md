@@ -1,6 +1,6 @@
 ---
 status: in-progress
-phase: 5
+phase: 6
 updated: 2026-10-24
 ---
 
@@ -11,7 +11,8 @@ Make Andromeda's framework independent of any game, isolate game implementations
 
 This began as a refactoring proposal. The Phase 4 runtime extraction and
 required early-bootstrap correction are accepted; Phase 5 may resume at its
-planned boundary. Phases 5.1 and 5.2 are complete; the common-service split remains pending.
+planned boundary. Phase 5 subsystem splits are complete; Phase 6 architecture
+proof and documentation remains pending.
 
 ## Context & Decisions
 
@@ -304,11 +305,20 @@ pass over 97 files in 11 members; and dependency graphs pass in four modes.
 A Wine-prefix host-tool timeout was resumed with the unchanged binary and does
 not alter the passing cases.
 
-## Phase 5: Remaining subsystem splits [IN PROGRESS]
+## Phase 5: Remaining subsystem splits [COMPLETE]
 
 - [x] **5.1 Separate Win32 input/capture/window/clipboard/IME/output responsibilities, keeping one documented owner and consistent capture-transition logic.** Canonical modules now live under `andromeda-lib/src/platform/win32/`; the former backend is removed. Windows GNU/Wine default and opt-in runtime suites pass 64 tests each, common passes 21, and the same-target snapshot regression includes a failing deliberate mutation. Gate 1's snapshot invalidation finding was corrected and independently verified; structure, formatting, architecture, and isolation checks pass.
 - [x] 5.2 Separate graphics discovery, continuations, target lifetime, resource management, and DX11 state guards from egui frame execution. Canonical `graphics/dx11/` modules own the native paths and resources; `UiHost` delegates through one resource owner. Gate 2 and the structure scan accept the extraction; parent reran 64 runtime/21 common Wine tests and workspace/format/architecture checks. Default and opt-in runtime suites each pass 64 tests.
-- [ ] 5.3 Split common memory/module/scanner concerns and test fixtures into cohesive modules; remove stale compatibility paths, duplicate abstractions, and abandoned facades after reference checks.
+- [x] 5.3 Split common memory/module/scanner concerns and test fixtures into cohesive modules; remove stale compatibility paths, duplicate abstractions, and abandoned facades after reference checks. `CommonServices` remains the live facade over single-owner state, memory, modules, PE, scanner, budget, and hash responsibilities. Reference checks found no additional safe facade deletion. Gate 3's moved-test import error was fixed; parent freshly compiled and ran 21 common, 64 default/64 opt-in runtime, and 17 adapter tests. C/Rust ABI/plugin probes, formatting, architecture/isolation, and supplier checks pass.
+
+Final Phase 5 runtime evidence uses the existing Wayland session and an owned
+Wine prefix: freshly built standalone/framework runners each completed 240
+D3D11 frames, normal cleanup/return, and a signaled child exit of zero. The
+framework run logged C plugin frames 1/120 and Rust plugin startup. Targeted
+framework resize/minimize/restore/F12 commands succeeded; this is not a fresh
+visual or UI-click proof. A cold-prefix attempt hit temporary-storage capacity;
+reusing the existing owned prefix completed runtime validation. Logs are under
+`/tmp/opencode/andromeda-phase5/`. No native Windows/live-game claim is made.
 
 Acceptance: bootstrap can run on an unrecognized executable without any game-owned patch or file access; the selected early plan gates payload loading permanently on failure; native hooks preserve arguments/results, resize/backbuffer release ordering, reentry protection, and lifecycle behavior.
 
