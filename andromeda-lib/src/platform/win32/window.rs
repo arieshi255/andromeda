@@ -92,7 +92,7 @@ unsafe fn teardown_window(hwnd: HWND) -> WNDPROC {
     .compare_exchange(key, 0, Ordering::AcqRel, Ordering::Acquire)
     .is_ok()
   {
-    crate::internal::swapchain_util::retire_window(key as usize);
+    crate::graphics::dx11::retire_window(key as usize);
     capture::clear_interactive_snapshot(hwnd);
     state::WINDOW_GENERATION.fetch_add(1, Ordering::AcqRel);
     if let Ok(mut q) = state::queue().lock() {

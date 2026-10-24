@@ -11,7 +11,7 @@ Make Andromeda's framework independent of any game, isolate game implementations
 
 This began as a refactoring proposal. The Phase 4 runtime extraction and
 required early-bootstrap correction are accepted; Phase 5 may resume at its
-planned boundary. Phase 5.1 is complete; graphics and common-service splits remain pending.
+planned boundary. Phases 5.1 and 5.2 are complete; the common-service split remains pending.
 
 ## Context & Decisions
 
@@ -307,7 +307,7 @@ not alter the passing cases.
 ## Phase 5: Remaining subsystem splits [IN PROGRESS]
 
 - [x] **5.1 Separate Win32 input/capture/window/clipboard/IME/output responsibilities, keeping one documented owner and consistent capture-transition logic.** Canonical modules now live under `andromeda-lib/src/platform/win32/`; the former backend is removed. Windows GNU/Wine default and opt-in runtime suites pass 64 tests each, common passes 21, and the same-target snapshot regression includes a failing deliberate mutation. Gate 1's snapshot invalidation finding was corrected and independently verified; structure, formatting, architecture, and isolation checks pass.
-- [ ] 5.2 Separate graphics discovery, continuations, target lifetime, resource management, and DX11 state guards from egui frame execution.
+- [x] 5.2 Separate graphics discovery, continuations, target lifetime, resource management, and DX11 state guards from egui frame execution. Canonical `graphics/dx11/` modules own the native paths and resources; `UiHost` delegates through one resource owner. Gate 2 and the structure scan accept the extraction; parent reran 64 runtime/21 common Wine tests and workspace/format/architecture checks. Default and opt-in runtime suites each pass 64 tests.
 - [ ] 5.3 Split common memory/module/scanner concerns and test fixtures into cohesive modules; remove stale compatibility paths, duplicate abstractions, and abandoned facades after reference checks.
 
 Acceptance: bootstrap can run on an unrecognized executable without any game-owned patch or file access; the selected early plan gates payload loading permanently on failure; native hooks preserve arguments/results, resize/backbuffer release ordering, reentry protection, and lifecycle behavior.

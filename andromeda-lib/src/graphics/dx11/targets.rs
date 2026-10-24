@@ -1,40 +1,38 @@
+//! DXGI target identity, generation, selection, and retirement ownership.
+
 use crate::exports::{PresentFn, ResizeBuffersFn};
 use log::debug;
 use std::{
   sync::atomic::{AtomicU64, Ordering},
-  sync::{Arc, Condvar, Mutex, OnceLock},
-  thread::ThreadId
+  sync::{Arc, Mutex, OnceLock}
 };
 use windows::Win32::{
   Foundation::HWND,
-  Graphics::{
-    Direct3D11::{ID3D11Device, ID3D11DeviceContext},
-    Dxgi::IDXGISwapChain
-  }
-};
-use windows::Win32::{
+  Graphics::{Direct3D11::ID3D11Device, Dxgi::IDXGISwapChain},
   System::Threading::GetCurrentProcessId,
   UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetForegroundWindow, GetWindowThreadProcessId, IsWindowVisible}
 };
 use windows_core::{IUnknown, Interface};
 
+use super::resources::ResizeGate;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Backend {
+pub(crate) enum Backend {
   DX11,
   Vulkan
 }
 
 #[derive(Clone)]
-pub struct TargetMetadata {
-  pub key: usize,
-  pub hwnd: usize,
-  pub generation: u64,
-  pub device_identity: usize,
-  pub release_vtable: usize,
-  pub creation_ticket: u64,
-  pub present: PresentFn,
-  pub resize: Option<ResizeBuffersFn>,
-  pub gate: Arc<ResizeGate>
+pub(crate) struct TargetMetadata {
+  pub(crate) key: usize,
+  pub(crate) hwnd: usize,
+  pub(crate) generation: u64,
+  pub(crate) device_identity: usize,
+  pub(crate) release_vtable: usize,
+  pub(crate) creation_ticket: u64,
+  pub(crate) present: PresentFn,
+  pub(crate) resize: Option<ResizeBuffersFn>,
+  pub(crate) gate: Arc<ResizeGate>
 }
 
 static TARGETS: OnceLock<Mutex<Vec<TargetMetadata>>> = OnceLock::new();
@@ -94,7 +92,7 @@ pub(crate) fn dx11_device_identity(device: &ID3D11Device) -> usize {
     .unwrap_or(device.as_raw() as usize)
 }
 
-pub fn register_swapchain(meta: TargetMetadata) {
+pub(crate) fn register_swapchain(meta: TargetMetadata) {
   if let Ok(mut targets) = registry().lock() {
     if let Some(old) = targets.iter_mut().find(|old| old.key == meta.key) {
       if !release_in_progress(meta.key, meta.release_vtable) &&
@@ -124,10 +122,10 @@ pub fn register_swapchain(meta: TargetMetadata) {
     }
   }
 }
-pub fn find_dx11(key: usize) -> Option<TargetMetadata> {
+pub(crate) fn find_dx11(key: usize) -> Option<TargetMetadata> {
   registry().lock().ok()?.iter().find(|meta| meta.key == key).cloned()
 }
-pub fn unique_dx11_target(hwnd: usize) -> Option<usize> {
+pub(crate) fn unique_dx11_target(hwnd: usize) -> Option<usize> {
   let targets = registry().lock().ok()?;
   let mut result = None;
   for target in targets.iter().filter(|target| target.hwnd == hwnd) {
@@ -245,197 +243,6 @@ pub fn candidate_dx11_target() -> Option<(usize, usize)> {
 /// a device context or a back-buffer view.  The mutex is held only while
 /// changing this state; neither callbacks nor the original DXGI functions are
 /// called while it is held.
-pub struct ResizeGate {
-  state: Mutex<ResizeState>,
-  changed: Condvar
-}
-
-#[derive(Clone, Copy)]
-enum ResizeState {
-  Open {
-    owner: Option<ThreadId>
-  },
-  Draining {
-    present_owner: Option<ThreadId>,
-    resize_owner: ThreadId
-  },
-  Resizing {
-    owner: ThreadId
-  },
-  Suspended
-}
-
-impl ResizeGate {
-  pub fn new() -> Self {
-    Self {
-      state: Mutex::new(ResizeState::Open { owner: None }),
-      changed: Condvar::new()
-    }
-  }
-
-  pub fn acquire_present(self: &Arc<Self>) -> Option<PresentLease> {
-    let mut state = self.state.lock().ok()?;
-    match *state {
-      ResizeState::Open { owner: None } => {
-        *state = ResizeState::Open {
-          owner: Some(std::thread::current().id())
-        };
-        Some(PresentLease { gate: Arc::clone(self) })
-      }
-      ResizeState::Open { owner: Some(_) } |
-      ResizeState::Draining { .. } |
-      ResizeState::Resizing { .. } |
-      ResizeState::Suspended => None
-    }
-  }
-
-  /// Begin a resize, waiting for a frame on another thread to drain.  A
-  /// resize called recursively by the Present owner cannot safely release the
-  /// current frame's references, so it is rejected and the caller must still
-  /// forward the original call unchanged. Plugin callbacks must not call
-  /// ResizeBuffers/original ResizeBuffers during their frame callback.
-  pub fn begin_resize(&self) -> ResizeBegin {
-    let current = std::thread::current().id();
-    let mut state = match self.state.lock() {
-      Ok(state) => state,
-      Err(_) => return ResizeBegin::Rejected
-    };
-    loop {
-      match *state {
-        ResizeState::Open { owner: None } | ResizeState::Suspended => {
-          *state = ResizeState::Resizing { owner: current };
-          return ResizeBegin::Owned;
-        }
-        ResizeState::Open { owner: Some(owner) } if owner == current => {
-          return ResizeBegin::Rejected;
-        }
-        ResizeState::Open {
-          owner: Some(present_owner)
-        } => {
-          *state = ResizeState::Draining {
-            present_owner: Some(present_owner),
-            resize_owner: current
-          };
-          state = match self.changed.wait(state) {
-            Ok(state) => state,
-            Err(_) => return ResizeBegin::Rejected
-          };
-        }
-        ResizeState::Draining {
-          present_owner: None,
-          resize_owner
-        } if resize_owner == current => {
-          *state = ResizeState::Resizing { owner: resize_owner };
-          return ResizeBegin::Owned;
-        }
-        ResizeState::Draining {
-          present_owner: None, ..
-        } => {
-          state = match self.changed.wait(state) {
-            Ok(state) => state,
-            Err(_) => return ResizeBegin::Rejected
-          };
-        }
-        ResizeState::Draining {
-          present_owner: Some(owner),
-          resize_owner
-        } if resize_owner == current || owner == current => {
-          return ResizeBegin::Rejected;
-        }
-        ResizeState::Draining { .. } => {
-          state = match self.changed.wait(state) {
-            Ok(state) => state,
-            Err(_) => return ResizeBegin::Rejected
-          };
-        }
-        ResizeState::Resizing { owner } if owner == current => {
-          return ResizeBegin::Rejected;
-        }
-        ResizeState::Resizing { .. } => {
-          state = match self.changed.wait(state) {
-            Ok(state) => state,
-            Err(_) => return ResizeBegin::Rejected
-          };
-        }
-      }
-    }
-  }
-
-  pub fn finish_resize(&self, succeeded: bool) {
-    if let Ok(mut state) = self.state.lock() {
-      *state = if succeeded {
-        ResizeState::Open { owner: None }
-      } else {
-        ResizeState::Suspended
-      };
-      self.changed.notify_all();
-    }
-  }
-}
-
-pub enum ResizeBegin {
-  Owned,
-  Rejected
-}
-
-pub struct PresentLease {
-  gate: Arc<ResizeGate>
-}
-
-impl Drop for PresentLease {
-  fn drop(&mut self) {
-    if let Ok(mut state) = self.gate.state.lock() {
-      match &mut *state {
-        ResizeState::Open { owner } if owner.is_some() => {
-          *owner = None;
-          self.gate.changed.notify_all();
-        }
-        ResizeState::Draining { present_owner, .. } if present_owner.is_some() => {
-          *present_owner = None;
-          self.gate.changed.notify_all();
-        }
-        _ => {}
-      }
-    }
-  }
-}
-
-pub struct DX11Swapchain {
-  pub swapchain: IDXGISwapChain,
-  pub device: ID3D11Device,
-  pub context: ID3D11DeviceContext,
-  pub hwnd: HWND,
-  pub generation: u64,
-  pub device_identity: usize,
-  pub original_present: PresentFn,
-  pub original_resize: Option<ResizeBuffersFn>,
-  pub(crate) lease: PresentLease
-}
-impl DX11Swapchain {
-  pub unsafe fn from_present(this: *mut IDXGISwapChain, meta: TargetMetadata) -> Option<Self> {
-    let lease = meta.gate.acquire_present()?;
-    let sc = IDXGISwapChain::from_raw_borrowed(&(this as *mut _))?.clone();
-    let device = sc.GetDevice::<ID3D11Device>().ok()?;
-    if dx11_device_identity(&device) != meta.device_identity {
-      return None;
-    }
-    let context = device.GetImmediateContext().ok()?;
-    Some(Self {
-      swapchain: sc,
-      device,
-      context,
-      hwnd: HWND(meta.hwnd as _),
-      generation: meta.generation,
-      device_identity: meta.device_identity,
-      original_present: meta.present,
-      original_resize: meta.resize,
-      lease
-    })
-  }
-  pub fn key(&self) -> usize {
-    self.swapchain.as_raw() as usize
-  }
-}
 
 #[cfg(test)]
 mod tests {
@@ -460,7 +267,6 @@ mod tests {
   ) -> HRESULT {
     HRESULT(0)
   }
-
   #[test]
   fn metadata_keeps_distinct_chain_ids_with_shared_present_slot() {
     let gate_a = Arc::new(ResizeGate::new());
@@ -574,53 +380,5 @@ mod tests {
     assert_eq!(find_dx11(key).map(|meta| meta.generation), Some(replacement.generation));
     retire_swapchain(key, release_vtable, replacement.generation);
     assert!(find_dx11(key).is_none());
-  }
-
-  #[test]
-  fn resize_gate_rejects_owner_and_suspends_after_failed_resize() {
-    let gate = Arc::new(ResizeGate::new());
-    let lease = gate.acquire_present().expect("present lease");
-    assert!(matches!(gate.begin_resize(), ResizeBegin::Rejected));
-    drop(lease);
-
-    assert!(matches!(gate.begin_resize(), ResizeBegin::Owned));
-    gate.finish_resize(false);
-    assert!(gate.acquire_present().is_none());
-    assert!(matches!(gate.begin_resize(), ResizeBegin::Owned));
-    gate.finish_resize(true);
-    assert!(gate.acquire_present().is_some());
-  }
-
-  #[test]
-  fn resize_gate_rejects_overlapping_present_without_sleeping() {
-    let gate = Arc::new(ResizeGate::new());
-    let first = gate.acquire_present().expect("first Present owner");
-    let barrier = Arc::new(Barrier::new(2));
-    let other_gate = Arc::clone(&gate);
-    let other_barrier = Arc::clone(&barrier);
-    let other = thread::spawn(move || {
-      other_barrier.wait();
-      other_gate.acquire_present().is_none()
-    });
-    barrier.wait();
-    assert!(other.join().expect("overlap worker"));
-    drop(first);
-  }
-
-  #[test]
-  fn resize_gate_drains_other_owner_without_polling() {
-    let gate = Arc::new(ResizeGate::new());
-    let first = gate.acquire_present().expect("first Present owner");
-    let (started, ready) = channel();
-    let other_gate = Arc::clone(&gate);
-    let worker = thread::spawn(move || {
-      started.send(()).expect("resize worker start");
-      let result = other_gate.begin_resize();
-      other_gate.finish_resize(true);
-      result
-    });
-    ready.recv().expect("resize worker started");
-    drop(first);
-    assert!(matches!(worker.join().expect("resize worker"), ResizeBegin::Owned));
   }
 }

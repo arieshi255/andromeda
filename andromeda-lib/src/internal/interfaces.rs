@@ -3,9 +3,8 @@ use std::{cell::RefCell, sync::Arc, thread::ThreadId};
 use windows::Win32::Foundation::HWND;
 
 use crate::{
-  internal::swapchain_util::{
-    DX11Swapchain, acknowledge_thread_host_retirement, candidate_dx11_target, dx11_device_identity, find_dx11,
-    thread_host_needs_retirement
+  graphics::dx11::{
+    DX11Swapchain, acknowledge_thread_host_retirement, candidate_dx11_target, find_dx11, thread_host_needs_retirement
   },
   ui::UiHost
 };
@@ -125,7 +124,7 @@ pub(crate) unsafe fn render_on_present_thread(target: Arc<DX11Swapchain>, flags:
       .map(|host| {
         host.swapchain_key != target.key() ||
           host.generation != target.generation ||
-          dx11_device_identity(&host.device) != target.device_identity
+          host.device_identity() != target.device_identity
       })
       .unwrap_or(true)
     {
@@ -215,7 +214,7 @@ mod tests {
   use std::sync::Arc;
 
   use super::{Interfaces, UI_HOST, retire_thread_host_for_window};
-  use crate::internal::swapchain_util::{
+  use crate::graphics::dx11::{
     ResizeGate, TargetMetadata, acknowledge_thread_host_retirement, find_dx11, register_swapchain, retire_window,
     thread_host_needs_retirement
   };

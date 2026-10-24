@@ -1,6 +1,6 @@
 # Implementation Checkpoint
 
-Status: Phase 5.1 complete; Phase 5.2 graphics separation is next (2026-10-24).
+Status: Phases 5.1–5.2 complete; Phase 5.3 common services is next (2026-10-24).
 The earlier plan is superseded by the user-selected order: lifecycle/input,
 common services, then a build-gated FFXIV adapter. The extracted runtime remains
 separate from the newly restored, optional pre-payload FFXIV bootstrap plan.
@@ -307,6 +307,12 @@ positive routing regression that fails when unconditional invalidation is restor
 Default and opt-in Windows GNU/Wine runtime suites each pass 64 tests; common
 passes 21. Parent independently reran default runtime/common suites, isolation,
 formatting, and architecture checks. Evidence: `/tmp/opencode/andromeda-phase5/`.
-Next: Phase 5.2 DX11 discovery, continuation, target/resource lifetime, and state
-guard separation from egui execution. ABI, resident ownership, runner input,
+Phase 5.2 is also complete: `graphics/dx11/` owns discovery, factory/swapchain
+hooks, immutable continuations, target/resource lifetimes, and pipeline state
+guards. `UiHost` retains egui execution and delegates graphics through one
+resource owner. Old hook/swapchain modules are removed. Gate 2 and the structure
+scan accepted the extraction; parent independently reran the 64 runtime/21 common
+Wine suites, workspace check, formatting, and architecture guard.
+Next: Phase 5.3 common memory/module/scanner separation and reference-checked
+removal of obsolete facades. ABI, resident ownership, runner input,
 early FFXIV policies, and the empty verified-build allowlist remain unchanged.

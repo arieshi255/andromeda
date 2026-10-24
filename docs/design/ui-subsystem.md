@@ -268,6 +268,16 @@ target-scoped backbuffer RTV; device resources may survive a target resize while
 RTV cannot. It must not use a global `RT_VIEW` for every target, nor assume the first
 `RENDER_TARGETS` item is the game target.
 
+The mechanical implementation is isolated under
+`andromeda-lib/src/graphics/dx11/`: discovery and immutable continuations are
+owned separately from factory/swapchain hooks, target generations, resize
+leases, render resources, and the state guard. `UiHost` owns one
+`Dx11RenderResources` value for the Present-thread device, context, renderer,
+and frame-local RTV creation/reset boundary. `ui/mod.rs` remains responsible
+for egui begin/end-pass ordering, plugin drawing, interactive/platform-output
+publication, and invoking that graphics facade; it does not own individual
+DX11 COM resources or state backup/restore.
+
 MVP has one selected target. Adapter discovery proposes candidates matching the game
 HWND; ambiguity disables overlay selection with a diagnostic rather than guessing.
 Additional swapchains are registered but suspended with no plugin dispatch and no

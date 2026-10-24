@@ -2,6 +2,7 @@ mod adapters;
 mod composition;
 mod egui_backend;
 mod exports;
+mod graphics;
 mod hooks;
 mod internal;
 mod platform;
@@ -15,7 +16,6 @@ use andromeda_common::{
     get_andromeda_log_path
   },
   errors::AndromedaError,
-  exports::{D3D11CreateDeviceAndSwapChainFn, D3D11CreateDeviceFn},
   logging::{andromeda_file_logging_format, andromeda_stdout_logging_format}
 };
 use chrono::Local;
@@ -34,7 +34,7 @@ use windows::{
 };
 
 use crate::{
-  hooks::try_install_dx11_hooks,
+  graphics::dx11::try_install_dx11_hooks,
   internal::{INTERFACES, interfaces::Interfaces},
   util::log
 };

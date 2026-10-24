@@ -1,5 +1,4 @@
 pub(crate) mod interfaces;
-pub(crate) mod swapchain_util;
 
 use std::sync::{Mutex, OnceLock};
 
