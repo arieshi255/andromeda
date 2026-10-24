@@ -57,9 +57,9 @@ impl Interfaces {
     let accepted =
       self.accept_validated_selection(selected as isize, key, target.generation, std::thread::current().id());
     if accepted {
-      crate::egui_backend::win32_backend::bind_target(target.hwnd);
+      crate::platform::win32::bind_target(target.hwnd);
       unsafe {
-        crate::egui_backend::win32_backend::request_wndproc_install(target.hwnd);
+        crate::platform::win32::request_wndproc_install(target.hwnd);
       }
     }
     accepted
@@ -146,7 +146,7 @@ pub(crate) unsafe fn render_on_present_thread(target: Arc<DX11Swapchain>, flags:
         return;
       }
     };
-    let input = crate::egui_backend::win32_backend::take_input(target.hwnd);
+    let input = crate::platform::win32::take_input(target.hwnd);
     if host
       .frame(input, Some(rtv), |ctx| {
         crate::ui::main_window::draw(ctx);

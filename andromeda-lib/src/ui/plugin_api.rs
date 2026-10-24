@@ -67,7 +67,7 @@ pub(crate) static TABLE: AnUiV1 = AnUiV1 {
 #[cfg(test)]
 pub(crate) mod test_support {
   use super::{AnStr, AnUiScopeFn, TABLE, with_scope};
-  use crate::egui_backend::win32_backend;
+  use crate::platform::win32;
   use crate::ui::input;
   use egui::{Context, RawInput};
   use std::ffi::c_void;
@@ -94,14 +94,8 @@ pub(crate) mod test_support {
       });
     });
     let frame_input = input::finish_frame(context);
-    let (hwnd, generation) = win32_backend::bind_test_target();
-    win32_backend::publish_interactive_snapshot(
-      hwnd,
-      generation,
-      1.0,
-      &frame_input.regions,
-      frame_input.wants_keyboard
-    );
+    let (hwnd, generation) = win32::bind_test_target();
+    win32::publish_interactive_snapshot(hwnd, generation, 1.0, &frame_input.regions, frame_input.wants_keyboard);
   }
 
   pub(crate) fn draw_keyboard_fixture(
@@ -128,14 +122,8 @@ pub(crate) mod test_support {
       input::record_interactive_rect(text_rect);
     });
     let frame_input = input::finish_frame(context);
-    let (hwnd, generation) = win32_backend::bind_test_target();
-    win32_backend::publish_interactive_snapshot(
-      hwnd,
-      generation,
-      1.0,
-      &frame_input.regions,
-      frame_input.wants_keyboard
-    );
+    let (hwnd, generation) = win32::bind_test_target();
+    win32::publish_interactive_snapshot(hwnd, generation, 1.0, &frame_input.regions, frame_input.wants_keyboard);
     text_rect
   }
 

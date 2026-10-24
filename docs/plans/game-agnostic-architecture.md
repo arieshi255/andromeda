@@ -1,7 +1,7 @@
 ---
 status: in-progress
 phase: 5
-updated: 2026-10-23
+updated: 2026-10-24
 ---
 
 # Game-agnostic architecture and source separation plan
@@ -11,7 +11,7 @@ Make Andromeda's framework independent of any game, isolate game implementations
 
 This began as a refactoring proposal. The Phase 4 runtime extraction and
 required early-bootstrap correction are accepted; Phase 5 may resume at its
-planned boundary. This document makes no Phase 5 implementation claim.
+planned boundary. Phase 5.1 is complete; graphics and common-service splits remain pending.
 
 ## Context & Decisions
 
@@ -304,9 +304,9 @@ pass over 97 files in 11 members; and dependency graphs pass in four modes.
 A Wine-prefix host-tool timeout was resumed with the unchanged binary and does
 not alter the passing cases.
 
-## Phase 5: Remaining subsystem splits [NEXT — PLANNED]
+## Phase 5: Remaining subsystem splits [IN PROGRESS]
 
-- [ ] **5.1 Separate Win32 input/capture/window/clipboard/IME/output responsibilities, keeping one documented owner and consistent capture-transition logic.** ← NEXT PLANNED TASK
+- [x] **5.1 Separate Win32 input/capture/window/clipboard/IME/output responsibilities, keeping one documented owner and consistent capture-transition logic.** Canonical modules now live under `andromeda-lib/src/platform/win32/`; the former backend is removed. Windows GNU/Wine default and opt-in runtime suites pass 64 tests each, common passes 21, and the same-target snapshot regression includes a failing deliberate mutation. Gate 1's snapshot invalidation finding was corrected and independently verified; structure, formatting, architecture, and isolation checks pass.
 - [ ] 5.2 Separate graphics discovery, continuations, target lifetime, resource management, and DX11 state guards from egui frame execution.
 - [ ] 5.3 Split common memory/module/scanner concerns and test fixtures into cohesive modules; remove stale compatibility paths, duplicate abstractions, and abandoned facades after reference checks.
 

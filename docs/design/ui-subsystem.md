@@ -231,6 +231,27 @@ rate. Repaint scheduling is coalesced per host target.
 - If WndProc and Present observe different window generations, discard events for the
   stale generation. All queue and focus state is cleared during target destruction.
 
+### Win32 platform ownership
+
+The maintained Win32 boundary is `andromeda-lib/src/platform/win32/`. Its
+`state.rs` owns the single bounded input queue, HWND-generation atomics,
+generation-stamped interactive snapshot, and platform-output queue. `window.rs`
+owns subclass installation, binding, `WM_NCDESTROY`, and the render-owner TLS
+retirement callback. `input.rs` is the WndProc producer/Present consumer;
+`capture.rs` owns the cached hit-test/keyboard policy; `shortcut.rs` owns only
+configured shortcut edges; and `clipboard.rs`, `ime.rs`, and `output.rs` own
+their respective native operations.
+
+The queue mutex is never held while invoking egui, plugin code, or waiting for
+the other thread. The actual lock nesting is operation-specific: `bind_target`
+and DPI invalidation acquire the queue and then the interactive snapshot
+(`QUEUE -> snapshot`); ordinary message reads acquire the snapshot before the
+queue; and window teardown clears the snapshot before draining the queue and
+output queue. Publication and every later read validate the HWND generation,
+so a rebind cannot inherit old geometry or platform output.
+The facade at `platform/win32/mod.rs` is the only runtime entry point; no
+egui/plugin callback is reachable from the WndProc path.
+
 ## Backend and DX11 adapter boundary
 
 The backend-neutral layer owns context, input, output, target selection, frame

@@ -88,7 +88,7 @@ impl UiHost {
     // Capture the HWND lifecycle origin before plugin/UI code runs.  The
     // resulting platform output must never be retagged with a later window
     // generation after WM_NCDESTROY/rebind has happened.
-    let origin_generation = crate::egui_backend::win32_backend::window_generation(self.hwnd);
+    let origin_generation = crate::platform::win32::window_generation(self.hwnd);
     self.in_frame = true;
     let _frame_guard = InFrameGuard(&mut self.in_frame as *mut bool);
     self.frame_count += 1;
@@ -98,17 +98,17 @@ impl UiHost {
     let full = self.egui.end_pass();
     let frame_input = input::finish_frame(&self.egui);
     if let Some(origin_generation) = origin_generation {
-      crate::egui_backend::win32_backend::publish_interactive_snapshot(
+      crate::platform::win32::publish_interactive_snapshot(
         self.hwnd,
         origin_generation,
-        crate::egui_backend::win32_backend::pixels_per_point(self.hwnd),
+        crate::platform::win32::pixels_per_point(self.hwnd),
         &frame_input.regions,
         frame_input.wants_keyboard
       );
     }
     let (output, platform, _viewports) = egui_directx11::split_output(full);
     if let Some(origin_generation) = origin_generation {
-      crate::egui_backend::win32_backend::marshal_platform_output(self.hwnd, origin_generation, platform);
+      crate::platform::win32::marshal_platform_output(self.hwnd, origin_generation, platform);
     }
     if let (Some(renderer), Some(rtv_ref)) = (self.renderer.as_mut(), rtv.as_ref()) {
       if Dx11StateGuard::has_backbuffer_conflict(&self.context, rtv_ref) {
@@ -122,7 +122,7 @@ impl UiHost {
         rtv_ref,
         &self.egui,
         output,
-        crate::egui_backend::win32_backend::pixels_per_point(self.hwnd)
+        crate::platform::win32::pixels_per_point(self.hwnd)
       );
       drop(guard); // restores even when renderer returns an error
       let _ = rtv.take();

@@ -1,11 +1,11 @@
 # Implementation Checkpoint
 
-Status: Phase 4 correction accepted; Phase 5 may resume (2026-10-23).
+Status: Phase 5.1 complete; Phase 5.2 graphics separation is next (2026-10-24).
 The earlier plan is superseded by the user-selected order: lifecycle/input,
 common services, then a build-gated FFXIV adapter. The extracted runtime remains
 separate from the newly restored, optional pre-payload FFXIV bootstrap plan.
 The correction is accepted by the parent Gate 1/preload review. Phase 5 may
-resume, but no Phase 5 implementation is claimed here. This is not a claim of
+resume. Phase 5.1 now separates Win32 platform responsibilities. This is not a claim of
 native FFXIV injection or live-game activation.
 
 ## Accepted references
@@ -259,11 +259,11 @@ copy AGPL source.
 The parent Gate 1 review accepted the two entry builds and fresh-process
 preload probes, with the feature-disabled and feature-enabled paths, and
 confirmed the retained failed-resident owner behavior. Phase 5 may now resume
-from its planned 5.1 task; no Phase 5 implementation is claimed here. Native
+from its planned 5.1 task, now completed below. Native
 Windows smoke, Miri, and exact FFXIV binary verification remain outstanding;
 the payload game-API verified-build allowlist must remain unchanged.
 
-## Current task: rendering test consumer
+## Runner milestone (completed in `dec403f`)
 
 The user prioritized `andromeda-runner` before Phase 5 and authorized maintained
 rendering crates instead of raw DirectX. bgfx-rs failed the Windows GNU build;
@@ -295,3 +295,18 @@ F12 and after opening and hiding the main menu on `wayland-1`. Live input
 verification is accepted; the manual runner has exited.
 Retest log: `/tmp/opencode/andromeda-runner-verification/manual-input-retest.log`.
 Logs: `/tmp/opencode/andromeda-runner-verification/manual-wayland.log`.
+
+## Current task: Phase 5 subsystem splits
+
+Phase 5.1 is complete: `platform/win32/` owns cohesive window, input, shortcut,
+capture, clipboard, IME, and output modules backed by one documented state owner.
+All callers use the canonical platform facade; the old Win32 backend is removed.
+The review caught over-eager snapshot invalidation during repeated Present target
+acceptance. The correction preserves same-target snapshots and includes a
+positive routing regression that fails when unconditional invalidation is restored.
+Default and opt-in Windows GNU/Wine runtime suites each pass 64 tests; common
+passes 21. Parent independently reran default runtime/common suites, isolation,
+formatting, and architecture checks. Evidence: `/tmp/opencode/andromeda-phase5/`.
+Next: Phase 5.2 DX11 discovery, continuation, target/resource lifetime, and state
+guard separation from egui execution. ABI, resident ownership, runner input,
+early FFXIV policies, and the empty verified-build allowlist remain unchanged.

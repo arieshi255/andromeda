@@ -4,6 +4,7 @@ mod egui_backend;
 mod exports;
 mod hooks;
 mod internal;
+mod platform;
 mod plugins;
 mod ui;
 mod util;
