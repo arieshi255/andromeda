@@ -262,3 +262,36 @@ confirmed the retained failed-resident owner behavior. Phase 5 may now resume
 from its planned 5.1 task; no Phase 5 implementation is claimed here. Native
 Windows smoke, Miri, and exact FFXIV binary verification remain outstanding;
 the payload game-API verified-build allowlist must remain unchanged.
+
+## Current task: rendering test consumer
+
+The user prioritized `andromeda-runner` before Phase 5 and authorized maintained
+rendering crates instead of raw DirectX. bgfx-rs failed the Windows GNU build;
+the maintained Sokol fallback initialized D3D11 in an isolated patched-build
+probe. Implement the consumer under `docs/design/runner.md`: a verified supplier
+snapshot with a narrow portability patch, backend-neutral cube scene, explicit
+payload loading, normal teardown, and positive rendering/interop evidence.
+The feasibility probe forced process exit during cleanup; do not treat that as
+clean application shutdown. Normal return and runtime proof are still gates.
+The user prohibits Xvfb: validate GUI behavior on the existing Wayland session
+(`wayland-1`, `/run/user/1000`, confirmed socket). Do not start a new display
+server or silently switch display paths; historical Xvfb probes are not current
+acceptance evidence.
+
+Native Wayland runtime smoke now passes standalone and framework modes at 240
+D3D11 frames with normal process exit and real C/Rust plugin callback evidence.
+Wine's target-window GDI captures were black. The user supplied a screenshot
+and confirmed the cube and framework UI look good on the existing Wayland
+session. It shows the cube, Andromeda's main tabs, and both example plugin panels.
+The user found a routing bug: plugin UI receives no input until F12 opens the
+main window. Fix capture independently of main-window visibility, retaining
+game input outside interactive UI and balanced key/button ownership. The fix now
+publishes generation-tagged interactive regions and keyboard intent independently
+of main-window visibility. Parent verification: 63 Windows GNU/Wine core tests
+pass, including actual hidden-main plugin button/checkbox outcomes and text-focus
+dismissal, plus workspace check/build, formatting, and architecture guard.
+The user confirmed the rebuilt runner's plugin controls work before pressing
+F12 and after opening and hiding the main menu on `wayland-1`. Live input
+verification is accepted; the manual runner has exited.
+Retest log: `/tmp/opencode/andromeda-runner-verification/manual-input-retest.log`.
+Logs: `/tmp/opencode/andromeda-runner-verification/manual-wayland.log`.

@@ -6,3 +6,4 @@ max_width = 120
 brace_style = "SameLineWhere"
 control_brace_style = "AlwaysSameLine"
 single_line_if_else_max_width = 70
+ignore = ["third_party/sokol-rust"]

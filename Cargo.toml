@@ -13,6 +13,7 @@ members = [
   "andromeda-bootstrap-ffxiv",
   "examples/plugins/rust"
 ]
+exclude = ["third_party/sokol-rust"]
 
 [workspace.dependencies]
 serde = { version = "1.0.219", features = [ "derive" ] }

@@ -122,8 +122,11 @@ fn draw_with_plugins(context: &Context, plugins: &[crate::plugins::PluginView]) 
       });
     });
   #[cfg(test)]
-  if let Some(window_response) = window_response {
+  if let Some(window_response) = window_response.as_ref() {
     test_observer::record_window(window_response.response.rect);
+  }
+  if let Some(window_response) = window_response.as_ref() {
+    super::input::record_interactive_rect(window_response.response.rect);
   }
   if !open {
     control::hide_main_window();

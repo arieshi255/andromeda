@@ -20,6 +20,7 @@ use windows::Win32::{
 use windows_core::{Interface, Result};
 
 pub(crate) mod control;
+pub(crate) mod input;
 pub(crate) mod main_window;
 pub(crate) mod plugin_api;
 
@@ -92,8 +93,19 @@ impl UiHost {
     let _frame_guard = InFrameGuard(&mut self.in_frame as *mut bool);
     self.frame_count += 1;
     self.egui.begin_pass(raw_input);
+    input::begin_frame();
     draw(&self.egui);
     let full = self.egui.end_pass();
+    let frame_input = input::finish_frame(&self.egui);
+    if let Some(origin_generation) = origin_generation {
+      crate::egui_backend::win32_backend::publish_interactive_snapshot(
+        self.hwnd,
+        origin_generation,
+        crate::egui_backend::win32_backend::pixels_per_point(self.hwnd),
+        &frame_input.regions,
+        frame_input.wants_keyboard
+      );
+    }
     let (output, platform, _viewports) = egui_directx11::split_output(full);
     if let Some(origin_generation) = origin_generation {
       crate::egui_backend::win32_backend::marshal_platform_output(self.hwnd, origin_generation, platform);

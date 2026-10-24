@@ -64,6 +64,86 @@ pub(crate) static TABLE: AnUiV1 = AnUiV1 {
   slider_f32: Some(slider_f32)
 };
 
+#[cfg(test)]
+pub(crate) mod test_support {
+  use super::{AnStr, AnUiScopeFn, TABLE, with_scope};
+  use crate::egui_backend::win32_backend;
+  use crate::ui::input;
+  use egui::{Context, RawInput};
+  use std::ffi::c_void;
+
+  pub(crate) fn draw_panel_with_input(
+    context: &Context,
+    callback: AnUiScopeFn,
+    state: *mut c_void,
+    mut raw_input: RawInput
+  ) {
+    raw_input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+    raw_input.time = Some(1.0);
+    input::begin_frame();
+    context.run(raw_input, |context| {
+      with_scope(context, 44, |frame, root| {
+        let title = AnStr {
+          ptr: b"Panel".as_ptr(),
+          len: 5
+        };
+        assert_eq!(
+          unsafe { (TABLE.panel.unwrap())(frame, root, 1, title, Some(callback), state) },
+          super::AN_OK
+        );
+      });
+    });
+    let frame_input = input::finish_frame(context);
+    let (hwnd, generation) = win32_backend::bind_test_target();
+    win32_backend::publish_interactive_snapshot(
+      hwnd,
+      generation,
+      1.0,
+      &frame_input.regions,
+      frame_input.wants_keyboard
+    );
+  }
+
+  pub(crate) fn draw_keyboard_fixture(
+    context: &Context,
+    text: &mut String,
+    mut raw_input: RawInput,
+    request_focus: bool
+  ) -> egui::Rect {
+    raw_input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+    raw_input.time = Some(1.0);
+    let mut text_rect = egui::Rect::NOTHING;
+    input::begin_frame();
+    context.run(raw_input, |context| {
+      let response = egui::Window::new("Keyboard fixture").show(context, |ui| {
+        let response = ui.text_edit_singleline(text);
+        if request_focus {
+          response.request_focus();
+        }
+        text_rect = response.rect;
+      });
+      if let Some(response) = response {
+        input::record_interactive_rect(response.response.rect);
+      }
+      input::record_interactive_rect(text_rect);
+    });
+    let frame_input = input::finish_frame(context);
+    let (hwnd, generation) = win32_backend::bind_test_target();
+    win32_backend::publish_interactive_snapshot(
+      hwnd,
+      generation,
+      1.0,
+      &frame_input.regions,
+      frame_input.wants_keyboard
+    );
+    text_rect
+  }
+
+  pub(crate) fn last_widget_rect() -> Option<egui::Rect> {
+    super::LAST_WIDGET_RECT.with(|rect| *rect.borrow())
+  }
+}
+
 fn next_token() -> u64 {
   loop {
     let value = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
@@ -294,7 +374,7 @@ unsafe fn panel_impl(
   });
   let result = catch_unwind(AssertUnwindSafe(|| {
     let mut status = AN_OK;
-    egui::Window::new(title).id(id).show(context, |ui| {
+    let window_response = egui::Window::new(title).id(id).show(context, |ui| {
       REGISTRY.with(|registry| {
         if let Some((_, entry)) = registry
           .borrow_mut()
@@ -307,6 +387,9 @@ unsafe fn panel_impl(
       });
       status = invoke(body, frame, child, user);
     });
+    if let Some(window_response) = window_response {
+      crate::ui::input::record_interactive_rect(window_response.response.rect);
+    }
     status
   }))
   .unwrap_or(AN_STATUS_FAULT);

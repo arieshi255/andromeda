@@ -1,5 +1,7 @@
 use std::{cell::RefCell, sync::Arc, thread::ThreadId};
 
+use windows::Win32::Foundation::HWND;
+
 use crate::{
   internal::swapchain_util::{
     DX11Swapchain, acknowledge_thread_host_retirement, candidate_dx11_target, dx11_device_identity, find_dx11,
@@ -160,21 +162,69 @@ pub(crate) unsafe fn render_on_present_thread(target: Arc<DX11Swapchain>, flags:
 /// Drops retired UI state only on the thread that owns the TLS.  Release and
 /// window-destruction callbacks merely enqueue generations from their caller.
 pub(crate) fn retire_thread_host() {
-  let host_identity = UI_HOST.with(|slot| slot.borrow().as_ref().map(|host| (host.swapchain_key, host.generation)));
-  let Some((key, generation)) = host_identity else {
+  drain_retired_thread_host(None);
+}
+
+/// Drain a retired host at the end of the selected window's teardown path.
+///
+/// A window can be destroyed after its final Present, so waiting for another
+/// Present leaves the owner-local TLS host alive until CRT/loader teardown.
+/// This function only observes and drops the host in the calling thread's TLS;
+/// it never touches a host owned by another thread.
+pub(crate) fn retire_thread_host_for_window(hwnd: HWND) {
+  drain_retired_thread_host(Some(hwnd));
+}
+
+fn drain_retired_thread_host(expected_hwnd: Option<HWND>) {
+  let identity = UI_HOST
+    .try_with(|slot| {
+      let host = slot.try_borrow().ok()?;
+      let host = host.as_ref()?;
+      expected_hwnd
+        .map_or(true, |hwnd| host.hwnd == hwnd)
+        .then_some((host.hwnd, host.swapchain_key, host.generation))
+    })
+    .ok()
+    .flatten();
+  let Some((host_hwnd, key, generation)) = identity else {
     return;
   };
-  if thread_host_needs_retirement(key, generation) {
-    UI_HOST.with(|slot| {
-      *slot.borrow_mut() = None;
-    });
-    acknowledge_thread_host_retirement(key, generation);
+  if !thread_host_needs_retirement(key, generation) {
+    return;
   }
+  let retired = UI_HOST
+    .try_with(|slot| {
+      let mut slot = slot.try_borrow_mut().ok()?;
+      let host = slot.as_ref()?;
+      if host.hwnd != host_hwnd || host.swapchain_key != key || host.generation != generation {
+        return None;
+      }
+      slot.take().map(|host| (key, generation, host))
+    })
+    .ok()
+    .flatten();
+  let Some((key, generation, retired)) = retired else {
+    return;
+  };
+  drop(retired);
+  acknowledge_thread_host_retirement(key, generation);
 }
 
 #[cfg(test)]
 mod tests {
-  use super::Interfaces;
+  use std::sync::Arc;
+
+  use super::{Interfaces, UI_HOST, retire_thread_host_for_window};
+  use crate::internal::swapchain_util::{
+    ResizeGate, TargetMetadata, acknowledge_thread_host_retirement, find_dx11, register_swapchain, retire_window,
+    thread_host_needs_retirement
+  };
+  use windows::Win32::{Foundation::HWND, Graphics::Dxgi::IDXGISwapChain};
+  use windows::core::HRESULT;
+
+  unsafe extern "system" fn test_present(_this: *mut IDXGISwapChain, _sync: u32, _flags: u32) -> HRESULT {
+    HRESULT(0)
+  }
 
   #[test]
   fn retired_owner_survives_rejected_selection_until_different_owner_is_accepted() {
@@ -208,5 +258,34 @@ mod tests {
     assert_eq!(interfaces.take_owner_change(), None);
     assert!(interfaces.accept_validated_selection(1, 11, 2, thread));
     assert_eq!(interfaces.take_owner_change(), None);
+  }
+
+  #[test]
+  fn borrowed_ui_tls_defers_window_retirement_without_panicking() {
+    let key = 0xF00D;
+    let hwnd = 0xF00E;
+    register_swapchain(TargetMetadata {
+      key,
+      hwnd,
+      generation: 0,
+      device_identity: 1,
+      release_vtable: 0xF01,
+      creation_ticket: 0xF02,
+      present: test_present,
+      resize: None,
+      gate: Arc::new(ResizeGate::new())
+    });
+    let generation = find_dx11(key).expect("test target").generation;
+
+    UI_HOST.with(|slot| {
+      let borrow = slot.borrow();
+      retire_window(hwnd);
+      retire_thread_host_for_window(HWND(hwnd as _));
+      assert!(thread_host_needs_retirement(key, generation));
+      drop(borrow);
+    });
+    assert!(thread_host_needs_retirement(key, generation));
+    acknowledge_thread_host_retirement(key, generation);
+    assert!(!thread_host_needs_retirement(key, generation));
   }
 }

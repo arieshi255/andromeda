@@ -10,6 +10,7 @@ static void *g_plugin_context;
 static uint8_t g_checked;
 static uint8_t g_enabled;
 static float g_slider = 0.5f;
+static uint32_t g_successful_frames;
 
 static AnStr an_literal(const char *text);
 
@@ -205,11 +206,13 @@ static AnStatus AN_CALL plugin_start(void *plugin_context, const AnHostV1 *host)
     if (plugin_context != g_plugin_context || host == NULL ||
         !an_header_matches(&host->header, UINT32_MAX, AN_ABI_MAJOR, 0) ||
         !an_field_present(host->header.struct_size, offsetof(AnHostV1, session_context), sizeof(host->session_context)) ||
+        !an_field_present(host->header.struct_size, offsetof(AnHostV1, log), sizeof(host->log)) ||
         !an_field_present(host->header.struct_size, offsetof(AnHostV1, query_interface), sizeof(host->query_interface)) ||
-        host->query_interface == NULL) {
+        host->log == NULL || host->query_interface == NULL) {
         return AN_STATUS_INVALID_ARGUMENT;
     }
     g_host = host;
+    g_successful_frames = 0;
     status = host->query_interface(host->session_context, an_literal("ui.immediate"), 1, 0, sizeof(AnUiV1), &table);
     if (status != AN_OK || table == NULL) {
         return status == AN_OK ? AN_STATUS_NOT_FOUND : status;
@@ -234,10 +237,24 @@ static AnStatus AN_CALL plugin_start(void *plugin_context, const AnHostV1 *host)
 
 static AnStatus AN_CALL plugin_frame(void *plugin_context, uint64_t frame_token, uint64_t scope_token)
 {
+    AnStatus status;
     if (plugin_context != g_plugin_context || g_checked == 0 || g_host == NULL || g_ui == NULL || g_ui->panel == NULL) {
         return AN_STATUS_NOT_READY;
     }
-    return g_ui->panel(frame_token, scope_token, UINT64_C(100), an_literal("Andromeda C"), draw_panel_body, (void *)g_ui);
+    status = g_ui->panel(frame_token, scope_token, UINT64_C(100), an_literal("Andromeda C"), draw_panel_body, (void *)g_ui);
+    if (status != AN_OK) {
+        return status;
+    }
+    ++g_successful_frames;
+    if (g_successful_frames == 1 || g_successful_frames == 120) {
+        return g_host->log(
+            g_host->session_context,
+            2,
+            g_successful_frames == 1
+                ? an_literal("C plugin frame 1 completed")
+                : an_literal("C plugin frame 120 completed"));
+    }
+    return AN_OK;
 }
 
 static AnStatus AN_CALL plugin_stop(void *plugin_context, uint32_t reason)

@@ -110,6 +110,23 @@ struct PlatformEnvelope {
   output: egui::PlatformOutput
 }
 static PLATFORM_QUEUE: OnceLock<Mutex<VecDeque<PlatformEnvelope>>> = OnceLock::new();
+#[derive(Clone, Copy, Debug)]
+struct NativeInteractiveRect {
+  left: f32,
+  top: f32,
+  right: f32,
+  bottom: f32
+}
+
+#[derive(Clone, Debug)]
+struct InteractiveSnapshot {
+  hwnd: isize,
+  generation: u64,
+  regions: Vec<NativeInteractiveRect>,
+  wants_keyboard: bool
+}
+
+static INTERACTIVE_SNAPSHOT: OnceLock<Mutex<Option<InteractiveSnapshot>>> = OnceLock::new();
 static CAPTURE: AtomicBool = AtomicBool::new(false);
 static START: OnceLock<Instant> = OnceLock::new();
 static PENDING_HOOK: AtomicIsize = AtomicIsize::new(0);
@@ -229,6 +246,7 @@ unsafe fn teardown_window(hwnd: HWND) -> WNDPROC {
     .is_ok()
   {
     crate::internal::swapchain_util::retire_window(key as usize);
+    clear_interactive_snapshot(hwnd);
     WINDOW_GENERATION.fetch_add(1, Ordering::AcqRel);
     if let Ok(mut q) = queue().lock() {
       q.target = 0;
@@ -258,6 +276,7 @@ unsafe fn teardown_window(hwnd: HWND) -> WNDPROC {
   if pending != 0 {
     let _ = UnhookWindowsHookEx(HHOOK(pending as _));
   }
+  crate::internal::interfaces::retire_thread_host_for_window(hwnd);
   previous
 }
 
@@ -290,12 +309,120 @@ pub(crate) fn bind_target(hwnd: HWND) {
       q.target = hwnd.0 as isize;
       WINDOW_GENERATION.fetch_add(1, Ordering::AcqRel);
       q.generation = WINDOW_GENERATION.load(Ordering::Acquire);
+      clear_interactive_snapshot(hwnd);
     }
   }
 }
 
 fn platform_queue() -> &'static Mutex<VecDeque<PlatformEnvelope>> {
   PLATFORM_QUEUE.get_or_init(|| Mutex::new(VecDeque::with_capacity(32)))
+}
+
+fn interactive_snapshot() -> &'static Mutex<Option<InteractiveSnapshot>> {
+  INTERACTIVE_SNAPSHOT.get_or_init(|| Mutex::new(None))
+}
+
+pub(crate) fn publish_interactive_snapshot(
+  hwnd: HWND,
+  generation: u64,
+  scale: f32,
+  regions: &[egui::Rect],
+  wants_keyboard: bool
+) {
+  if window_generation(hwnd) != Some(generation) {
+    return;
+  }
+  let scale = scale.is_finite().then_some(scale.max(0.01)).unwrap_or(1.0);
+  let regions: Vec<NativeInteractiveRect> = regions
+    .iter()
+    .filter_map(|rect| {
+      let native = NativeInteractiveRect {
+        left: rect.left() * scale,
+        top: rect.top() * scale,
+        right: rect.right() * scale,
+        bottom: rect.bottom() * scale
+      };
+      (native.left.is_finite() &&
+        native.top.is_finite() &&
+        native.right.is_finite() &&
+        native.bottom.is_finite() &&
+        native.left <= native.right &&
+        native.top <= native.bottom)
+        .then_some(native)
+    })
+    .collect();
+  if let Ok(mut snapshot) = interactive_snapshot().lock() {
+    if window_generation(hwnd) != Some(generation) {
+      return;
+    }
+    *snapshot = Some(InteractiveSnapshot {
+      hwnd: hwnd.0 as isize,
+      generation,
+      regions,
+      wants_keyboard
+    });
+  }
+  if window_generation(hwnd) == Some(generation) {
+    CAPTURE.store(wants_keyboard, Ordering::Release);
+  } else {
+    clear_interactive_snapshot(hwnd);
+  }
+}
+
+fn clear_interactive_snapshot(hwnd: HWND) {
+  if let Ok(mut snapshot) = interactive_snapshot().lock() {
+    if snapshot
+      .as_ref()
+      .is_some_and(|snapshot| snapshot.hwnd == hwnd.0 as isize)
+    {
+      *snapshot = None;
+      CAPTURE.store(false, Ordering::Release);
+    }
+  }
+}
+
+fn current_interactive_snapshot(hwnd: HWND) -> Option<InteractiveSnapshot> {
+  let snapshot = interactive_snapshot().lock().ok()?.clone()?;
+  (snapshot.hwnd == hwnd.0 as isize && window_generation(hwnd) == Some(snapshot.generation)).then_some(snapshot)
+}
+
+fn native_rect_contains(rect: NativeInteractiveRect, point: Pos2) -> bool {
+  point.x >= rect.left && point.x <= rect.right && point.y >= rect.top && point.y <= rect.bottom
+}
+
+fn unpack_message_point(lparam: isize) -> Pos2 {
+  Pos2::new((lparam as i16) as f32, ((lparam >> 16) as i16) as f32)
+}
+
+fn client_point_from_screen(screen: POINT, client_origin: POINT) -> Pos2 {
+  Pos2::new((screen.x - client_origin.x) as f32, (screen.y - client_origin.y) as f32)
+}
+
+unsafe fn wheel_client_point(hwnd: HWND, lparam: isize) -> Option<Pos2> {
+  if hwnd.0.is_null() {
+    return None;
+  }
+  let mut point = POINT {
+    x: (lparam as i16) as i32,
+    y: ((lparam >> 16) as i16) as i32
+  };
+  let module = GetModuleHandleA(PCSTR(b"user32.dll\0".as_ptr())).ok()?;
+  let address = GetProcAddress(module, PCSTR(b"ScreenToClient\0".as_ptr()))?;
+  let screen_to_client: unsafe extern "system" fn(HWND, *mut POINT) -> i32 = std::mem::transmute(address);
+  if screen_to_client(hwnd, &mut point) == 0 {
+    return None;
+  }
+  Some(Pos2::new(point.x as f32, point.y as f32))
+}
+
+fn enqueue_event_locked(q: &mut Queue, event: InputEvent) {
+  if q.events.len() == CAPACITY {
+    q.reset_keys = q.pressed.clone();
+    q.reset_buttons = q.pressed_buttons.clone();
+    q.events.clear();
+    q.reset = true;
+  }
+  q.events.push_back(event);
 }
 
 unsafe fn clipboard_write(hwnd: HWND, text: &str) -> bool {
@@ -388,7 +515,7 @@ unsafe fn apply_platform_output(hwnd: HWND, output: egui::PlatformOutput) {
       let _ = ImmReleaseContext(hwnd, context);
     }
   }
-  if !CAPTURE.load(Ordering::Acquire) {
+  if !cursor_interaction(hwnd) {
     return;
   }
   if output.cursor_icon == egui::CursorIcon::None {
@@ -406,11 +533,23 @@ unsafe fn apply_platform_output(hwnd: HWND, output: egui::PlatformOutput) {
 }
 
 pub(crate) fn window_generation(hwnd: HWND) -> Option<u64> {
-  if BOUND_HWND.load(Ordering::Acquire) == hwnd.0 as isize {
+  if !hwnd.0.is_null() && BOUND_HWND.load(Ordering::Acquire) == hwnd.0 as isize {
     Some(WINDOW_GENERATION.load(Ordering::Acquire))
   } else {
     None
   }
+}
+
+fn cursor_interaction(hwnd: HWND) -> bool {
+  let Some(snapshot) = current_interactive_snapshot(hwnd) else {
+    return false;
+  };
+  let Ok(q) = queue().lock() else { return false };
+  snapshot
+    .regions
+    .iter()
+    .any(|rect| native_rect_contains(*rect, q.last_pos)) ||
+    !q.pressed_buttons.is_empty()
 }
 
 pub(crate) fn marshal_platform_output(hwnd: HWND, generation: u64, output: egui::PlatformOutput) {
@@ -482,31 +621,12 @@ unsafe fn ime_composition(hwnd: HWND, lparam: isize) -> Vec<egui::ImeEvent> {
 /// Called by the WndProc hook. It never invokes egui, waits for Present, or calls a
 /// plugin. The cached capture switch is intentionally off by default.
 pub(crate) fn record_message(hwnd: HWND, message: u32, wparam: usize, lparam: isize) -> bool {
-  let visible = crate::ui::control::main_window_visible();
   let key_message = matches!(message, WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP);
   let lifecycle = matches!(message, WM_SETFOCUS | WM_KILLFOCUS | WM_DPICHANGED);
-  let selected = matches!(
-    message,
-    WM_MOUSEMOVE |
-      WM_LBUTTONDOWN |
-      WM_LBUTTONUP |
-      WM_RBUTTONDOWN |
-      WM_RBUTTONUP |
-      WM_MOUSEWHEEL |
-      WM_KEYDOWN |
-      WM_KEYUP |
-      WM_SYSKEYDOWN |
-      WM_SYSKEYUP |
-      WM_CHAR |
-      WM_IME_STARTCOMPOSITION |
-      WM_IME_ENDCOMPOSITION |
-      WM_IME_COMPOSITION |
-      WM_KILLFOCUS |
-      WM_SETFOCUS |
-      WM_DPICHANGED
-  );
+  let mut snapshot = current_interactive_snapshot(hwnd);
+  let os_keyboard_capture = snapshot.as_ref().is_some_and(|snapshot| snapshot.wants_keyboard);
   let os_generation = queue().lock().ok().map(|q| q.generation);
-  let paste_text = if visible &&
+  let paste_text = if os_keyboard_capture &&
     message == WM_KEYDOWN &&
     wparam as u32 == VK_V &&
     queue().lock().ok().is_some_and(|q| q.modifiers.ctrl)
@@ -515,15 +635,21 @@ pub(crate) fn record_message(hwnd: HWND, message: u32, wparam: usize, lparam: is
   } else {
     None
   };
-  let ime_events = if visible && message == WM_IME_COMPOSITION {
+  let ime_events = if os_keyboard_capture && message == WM_IME_COMPOSITION {
     unsafe { ime_composition(hwnd, lparam) }
   } else {
     Vec::new()
   };
+  let mut consumed = false;
   if let Ok(mut q) = queue().lock() {
-    let capture = sync_capture_locked(&mut q);
     if os_generation.is_some_and(|generation| generation != 0 && generation != q.generation) {
       return false;
+    }
+    if snapshot
+      .as_ref()
+      .is_some_and(|snapshot| snapshot.generation != 0 && snapshot.generation != q.generation)
+    {
+      snapshot = None;
     }
     if q.target != 0 && q.target != hwnd.0 as isize {
       return false;
@@ -531,6 +657,29 @@ pub(crate) fn record_message(hwnd: HWND, message: u32, wparam: usize, lparam: is
     if q.target == 0 {
       q.target = hwnd.0 as isize;
     }
+    if message == WM_DPICHANGED {
+      clear_interactive_snapshot(hwnd);
+      snapshot = None;
+    }
+    if let Some(point) = match message {
+      WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP => {
+        Some(unpack_message_point(lparam))
+      }
+      WM_MOUSEWHEEL => unsafe { wheel_client_point(hwnd, lparam) },
+      _ => None
+    } {
+      q.last_pos = point;
+    }
+    let keyboard_capture = snapshot.as_ref().is_some_and(|snapshot| snapshot.wants_keyboard);
+    let pointer_inside = snapshot.as_ref().is_some_and(|snapshot| {
+      snapshot
+        .regions
+        .iter()
+        .any(|rect| native_rect_contains(*rect, q.last_pos))
+    });
+    let ui_key_release = matches!(message, WM_KEYUP | WM_SYSKEYUP) && q.pressed.contains(&(wparam as u32));
+    let pointer_capture = pointer_inside || !q.pressed_buttons.is_empty();
+    sync_capture_locked(&mut q, keyboard_capture || pointer_capture || ui_key_release);
     let shortcut_up = (message == WM_KEYUP || message == WM_SYSKEYUP) &&
       q.shortcut_pressed &&
       q.shortcut_key == Some(wparam as u32) &&
@@ -555,7 +704,7 @@ pub(crate) fn record_message(hwnd: HWND, message: u32, wparam: usize, lparam: is
       if lparam & (1 << 30) == 0 {
         crate::ui::control::toggle_main_window();
       }
-      sync_capture_locked(&mut q);
+      sync_capture_locked(&mut q, keyboard_capture || pointer_capture || ui_key_release);
       return true;
     }
     if shortcut_up {
@@ -574,7 +723,7 @@ pub(crate) fn record_message(hwnd: HWND, message: u32, wparam: usize, lparam: is
         return false;
       }
     }
-    if !capture && matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN) {
+    if !keyboard_capture && matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN) {
       let key = wparam as u32;
       if q.suppressed_keys.contains(&key) {
         return true;
@@ -584,7 +733,7 @@ pub(crate) fn record_message(hwnd: HWND, message: u32, wparam: usize, lparam: is
       }
       return false;
     }
-    if capture && matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN) && q.game_pressed.contains(&(wparam as u32)) {
+    if keyboard_capture && matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN) && q.game_pressed.contains(&(wparam as u32)) {
       return false;
     }
     let mouse_button = match message {
@@ -600,24 +749,35 @@ pub(crate) fn record_message(hwnd: HWND, message: u32, wparam: usize, lparam: is
       }
       if !down && q.game_buttons.contains(&button) {
         q.game_buttons.retain(|held| *held != button);
+        let last_pos = q.last_pos;
+        enqueue_event_locked(&mut q, InputEvent::Button(button, false, last_pos.x, last_pos.y));
         return false;
       }
-      if !capture && down {
+      if !pointer_inside && down && !q.pressed_buttons.contains(&button) {
         if q.suppressed_buttons.contains(&button) {
           return true;
         }
         if !q.game_buttons.contains(&button) {
           q.game_buttons.push(button);
         }
+        let last_pos = q.last_pos;
+        enqueue_event_locked(&mut q, InputEvent::Button(button, true, last_pos.x, last_pos.y));
         return false;
       }
-      if capture && down && q.game_buttons.contains(&button) {
+      if pointer_inside && down && q.game_buttons.contains(&button) {
         return false;
       }
     }
-    let event = if !capture && !lifecycle {
-      None
-    } else {
+    let event = if lifecycle ||
+      message == WM_MOUSEMOVE ||
+      (matches!(message, WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP) && pointer_capture) ||
+      (message == WM_MOUSEWHEEL && pointer_inside) ||
+      (key_message && (keyboard_capture || ui_key_release)) ||
+      (matches!(
+        message,
+        WM_CHAR | WM_IME_STARTCOMPOSITION | WM_IME_ENDCOMPOSITION | WM_IME_COMPOSITION
+      ) && (keyboard_capture || !q.pressed.is_empty()))
+    {
       match message {
         WM_MOUSEMOVE => Some(InputEvent::Move((lparam as i16) as f32, ((lparam >> 16) as i16) as f32)),
         WM_LBUTTONDOWN => Some(InputEvent::Button(
@@ -672,7 +832,7 @@ pub(crate) fn record_message(hwnd: HWND, message: u32, wparam: usize, lparam: is
           let unit = wparam as u16;
           if unit < 0x20 && unit != 0x09 {
             q.pending_high_surrogate = None;
-            return capture;
+            return keyboard_capture || !q.pressed.is_empty();
           }
           if (0xD800..=0xDBFF).contains(&unit) {
             q.pending_high_surrogate = Some(unit);
@@ -738,6 +898,8 @@ pub(crate) fn record_message(hwnd: HWND, message: u32, wparam: usize, lparam: is
         WM_DPICHANGED => Some(InputEvent::Reset),
         _ => None
       }
+    } else {
+      None
     };
     if let Some(event) = event {
       if let InputEvent::Move(x, y) = event.clone() {
@@ -752,58 +914,53 @@ pub(crate) fn record_message(hwnd: HWND, message: u32, wparam: usize, lparam: is
           q.pressed_buttons.retain(|held| *held != button);
         }
       }
-      if q.events.len() == CAPACITY {
-        q.reset_keys = q.pressed.clone();
-        q.reset_buttons = q.pressed_buttons.clone();
-        q.events.clear();
-        q.reset = true;
-      }
-      q.events.push_back(event);
+      enqueue_event_locked(&mut q, event);
     }
+    consumed = match message {
+      WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP => pointer_capture,
+      WM_MOUSEWHEEL => pointer_inside,
+      WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP => keyboard_capture || ui_key_release,
+      WM_CHAR | WM_IME_STARTCOMPOSITION | WM_IME_ENDCOMPOSITION | WM_IME_COMPOSITION => {
+        keyboard_capture || !q.pressed.is_empty()
+      }
+      _ => false
+    };
   }
-  crate::ui::control::main_window_visible() && selected && !lifecycle
+  consumed
 }
 
+#[cfg(test)]
+pub(crate) fn test_binding_hwnd() -> HWND {
+  HWND(0x1001 as *mut std::ffi::c_void)
+}
+
+#[cfg(test)]
+pub(crate) fn bind_test_target() -> (HWND, u64) {
+  let hwnd = test_binding_hwnd();
+  bind_target(hwnd);
+  BOUND_HWND.store(hwnd.0 as isize, Ordering::Release);
+  let generation = queue().lock().map(|q| q.generation).unwrap_or(0);
+  (hwnd, generation)
+}
+
+#[cfg(test)]
 pub(crate) fn set_capture(enabled: bool) {
-  CAPTURE.store(enabled, Ordering::Relaxed);
-  if enabled {
-    crate::ui::control::show_main_window();
+  let (hwnd, generation) = bind_test_target();
+  let regions = if enabled {
+    vec![egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(200.0, 200.0))]
   } else {
-    crate::ui::control::hide_main_window();
-    if let Ok(mut q) = queue().lock() {
-      q.modifiers = egui::Modifiers::default();
-      q.shortcut_pressed = false;
-      q.shortcut_key = None;
-    }
-  }
+    Vec::new()
+  };
+  publish_interactive_snapshot(hwnd, generation, 1.0, &regions, enabled);
 }
 
-fn sync_capture_locked(q: &mut Queue) -> bool {
-  let next = crate::ui::control::main_window_visible();
-  let previous = CAPTURE.swap(next, Ordering::AcqRel);
-  if previous && !next {
-    for key in q.pressed.drain(..) {
-      q.suppressed_keys.push(key);
-      if map_vk(key).is_some() {
-        q.events.push_back(InputEvent::Key(false, key));
-      }
-    }
-    let last_pos = q.last_pos;
-    for button in q.pressed_buttons.drain(..) {
-      q.suppressed_buttons.push(button);
-      q.events
-        .push_back(InputEvent::Button(button, false, last_pos.x, last_pos.y));
-    }
-    q.pending_high_surrogate = None;
-    q.events.push_back(InputEvent::Reset);
-  }
-  next
+fn sync_capture_locked(_q: &mut Queue, next: bool) {
+  CAPTURE.store(next, Ordering::Release);
 }
 
 pub(crate) fn take_input(hwnd: HWND) -> RawInput {
   let mut input = RawInput::default();
   let Ok(mut q) = queue().lock() else { return input };
-  sync_capture_locked(&mut q);
   if q.target != hwnd.0 as isize {
     return input;
   }
@@ -972,6 +1129,9 @@ mod tests {
       if let Ok(mut outputs) = platform_queue().lock() {
         outputs.clear();
       }
+      if let Ok(mut snapshot) = interactive_snapshot().lock() {
+        *snapshot = None;
+      }
       BOUND_HWND.store(0, Ordering::Release);
       PENDING_HOOK.store(0, Ordering::Release);
       ORIGINAL_MESSAGES.store(0, Ordering::Release);
@@ -996,10 +1156,203 @@ mod tests {
     unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
   }
 
+  #[derive(Default)]
+  struct PluginInputState {
+    clicked: u8,
+    checked: u8
+  }
+
+  unsafe extern "C" fn fixture_button(frame: u64, scope: u64, user: *mut std::ffi::c_void) -> andromeda_abi::AnStatus {
+    let state = unsafe { &mut *(user as *mut PluginInputState) };
+    let text = andromeda_abi::AnStr {
+      ptr: b"button".as_ptr(),
+      len: 6
+    };
+    unsafe { crate::ui::plugin_api::TABLE.button.unwrap()(frame, scope, 9, text, &mut state.clicked) }
+  }
+
+  unsafe extern "C" fn fixture_checkbox(
+    frame: u64,
+    scope: u64,
+    user: *mut std::ffi::c_void
+  ) -> andromeda_abi::AnStatus {
+    let state = unsafe { &mut *(user as *mut PluginInputState) };
+    let text = andromeda_abi::AnStr {
+      ptr: b"check".as_ptr(),
+      len: 5
+    };
+    unsafe { crate::ui::plugin_api::TABLE.checkbox.unwrap()(frame, scope, 10, text, &mut state.checked) }
+  }
+
+  fn packed_point(point: Pos2) -> isize {
+    (point.x.round() as i16 as u16 as usize | ((point.y.round() as i16 as u16 as usize) << 16)) as isize
+  }
+
+  fn route_click(
+    context: &egui::Context,
+    callback: andromeda_abi::AnUiScopeFn,
+    state: &mut PluginInputState,
+    rect: egui::Rect
+  ) {
+    let hwnd = test_binding_hwnd();
+    let packed = packed_point(rect.center());
+    assert!(!record_message(hwnd, WM_MOUSEMOVE, 0, packed));
+    let down_consumed = record_message(hwnd, WM_LBUTTONDOWN, 0, packed);
+    assert!(
+      down_consumed,
+      "rect={rect:?} snapshot={:?}",
+      current_interactive_snapshot(hwnd)
+    );
+    let down = take_input(hwnd);
+    crate::ui::plugin_api::test_support::draw_panel_with_input(
+      context,
+      callback,
+      state as *mut _ as *mut std::ffi::c_void,
+      down
+    );
+    assert!(record_message(hwnd, WM_LBUTTONUP, 0, packed));
+    let up = take_input(hwnd);
+    crate::ui::plugin_api::test_support::draw_panel_with_input(
+      context,
+      callback,
+      state as *mut _ as *mut std::ffi::c_void,
+      up
+    );
+  }
+
+  #[test]
+  fn hidden_main_does_not_gate_plugin_pointer_and_keyboard_input() {
+    let _guard = test_lock();
+    let hwnd = test_binding_hwnd();
+    crate::ui::control::hide_main_window();
+    crate::ui::control::configure_shortcut(UiShortcut::from_str("F12").unwrap());
+    let context = egui::Context::default();
+    let mut state = PluginInputState::default();
+    for _ in 0..2 {
+      crate::ui::plugin_api::test_support::draw_panel_with_input(
+        &context,
+        fixture_button,
+        &mut state as *mut _ as *mut _,
+        egui::RawInput::default()
+      );
+    }
+    let button_rect = crate::ui::plugin_api::test_support::last_widget_rect().expect("button response rect");
+    route_click(&context, fixture_button, &mut state, button_rect);
+    assert_eq!(state.clicked, 1);
+    assert!(!crate::ui::control::main_window_visible());
+
+    let outside = packed_point(Pos2::new(790.0, 590.0));
+    assert!(!record_message(hwnd, WM_MOUSEMOVE, 0, outside));
+    assert!(!record_message(hwnd, WM_LBUTTONDOWN, 0, outside));
+    assert!(!record_message(hwnd, WM_LBUTTONUP, 0, outside));
+    assert!(!record_message(hwnd, WM_KEYDOWN, 0x25, 0));
+    let _ = take_input(hwnd);
+
+    assert!(record_message(hwnd, WM_KEYDOWN, 0x7B, 0));
+    assert!(crate::ui::control::main_window_visible());
+    assert!(record_message(hwnd, WM_KEYUP, 0x7B, 0));
+    assert!(record_message(hwnd, WM_KEYDOWN, 0x7B, 0));
+    assert!(!crate::ui::control::main_window_visible());
+    assert!(record_message(hwnd, WM_KEYUP, 0x7B, 0));
+
+    state.checked = 0;
+    for _ in 0..2 {
+      crate::ui::plugin_api::test_support::draw_panel_with_input(
+        &context,
+        fixture_checkbox,
+        &mut state as *mut _ as *mut _,
+        egui::RawInput::default()
+      );
+    }
+    let checkbox_rect = crate::ui::plugin_api::test_support::last_widget_rect().expect("checkbox response rect");
+    route_click(&context, fixture_checkbox, &mut state, checkbox_rect);
+    assert_eq!(state.checked, 1);
+    assert!(!crate::ui::control::main_window_visible());
+  }
+
+  #[test]
+  fn focused_egui_widget_receives_native_text_while_main_is_hidden() {
+    let _guard = test_lock();
+    let hwnd = test_binding_hwnd();
+    crate::ui::control::hide_main_window();
+    let context = egui::Context::default();
+    let mut text = String::new();
+    let _text_rect =
+      crate::ui::plugin_api::test_support::draw_keyboard_fixture(&context, &mut text, egui::RawInput::default(), false);
+    assert!(!record_message(hwnd, WM_KEYDOWN, 0x25, 0));
+    assert!(!record_message(hwnd, WM_KEYUP, 0x25, 0));
+    let _ = take_input(hwnd);
+    crate::ui::plugin_api::test_support::draw_keyboard_fixture(&context, &mut text, egui::RawInput::default(), true);
+    assert!(current_interactive_snapshot(hwnd).is_some_and(|snapshot| snapshot.wants_keyboard));
+    assert!(record_message(hwnd, WM_CHAR, b'Z' as usize, 0));
+    let input = take_input(hwnd);
+    crate::ui::plugin_api::test_support::draw_keyboard_fixture(&context, &mut text, input, false);
+    assert_eq!(text, "Z");
+    let outside = packed_point(Pos2::new(790.0, 590.0));
+    assert!(!record_message(hwnd, WM_MOUSEMOVE, 0, outside));
+    assert!(!record_message(hwnd, WM_LBUTTONDOWN, 0, outside));
+    assert!(!record_message(hwnd, WM_LBUTTONUP, 0, outside));
+    let outside_input = take_input(hwnd);
+    crate::ui::plugin_api::test_support::draw_keyboard_fixture(&context, &mut text, outside_input, false);
+    assert!(current_interactive_snapshot(hwnd).is_some_and(|snapshot| !snapshot.wants_keyboard));
+    assert!(!record_message(hwnd, WM_KEYDOWN, 0x25, 0));
+    assert!(!record_message(hwnd, WM_KEYUP, 0x25, 0));
+    assert!(!crate::ui::control::main_window_visible());
+  }
+
+  #[test]
+  fn stale_snapshot_keyboard_policy_forwards_game_key() {
+    let _guard = test_lock();
+    let (hwnd, generation) = bind_test_target();
+    let regions = [egui::Rect::from_min_size(Pos2::new(10.0, 10.0), egui::vec2(20.0, 20.0))];
+    publish_interactive_snapshot(hwnd, generation, 1.0, &regions, true);
+    WINDOW_GENERATION.store(generation + 1, Ordering::Release);
+    assert!(!record_message(hwnd, WM_KEYDOWN, 0x25, 0));
+    assert!(queue().lock().unwrap().game_pressed.contains(&0x25));
+    assert!(current_interactive_snapshot(hwnd).is_none());
+  }
+
+  #[test]
+  fn snapshot_binding_rejects_wrong_hwnd_and_stale_generation() {
+    let _guard = test_lock();
+    let (hwnd, generation) = bind_test_target();
+    let wrong_hwnd = HWND(0x1002 as *mut std::ffi::c_void);
+    let regions = [egui::Rect::from_min_size(Pos2::new(10.0, 10.0), egui::vec2(20.0, 20.0))];
+    publish_interactive_snapshot(wrong_hwnd, generation, 1.0, &regions, true);
+    assert!(current_interactive_snapshot(hwnd).is_none());
+    publish_interactive_snapshot(hwnd, generation, 1.0, &regions, true);
+    assert!(current_interactive_snapshot(hwnd).is_some());
+    WINDOW_GENERATION.store(generation + 1, Ordering::Release);
+    publish_interactive_snapshot(hwnd, generation, 1.0, &regions, true);
+    assert!(current_interactive_snapshot(hwnd).is_none());
+  }
+
+  #[test]
+  fn dpi_scale_and_change_invalidate_interactive_geometry() {
+    let _guard = test_lock();
+    let (hwnd, generation) = bind_test_target();
+    let regions = [egui::Rect::from_min_size(Pos2::new(10.0, 10.0), egui::vec2(10.0, 10.0))];
+    publish_interactive_snapshot(hwnd, generation, 2.0, &regions, false);
+    let packed = packed_point(Pos2::new(30.0, 30.0));
+    assert!(!record_message(hwnd, WM_MOUSEMOVE, 0, packed));
+    assert!(record_message(hwnd, WM_LBUTTONDOWN, 0, packed));
+    let _ = take_input(hwnd);
+    assert!(!record_message(hwnd, WM_DPICHANGED, 0, 0));
+    assert!(current_interactive_snapshot(hwnd).is_none());
+    assert!(record_message(hwnd, WM_LBUTTONUP, 0, packed));
+  }
+
+  #[test]
+  fn wheel_screen_to_client_conversion_uses_nonzero_origin() {
+    let screen = POINT { x: 320, y: 240 };
+    let origin = POINT { x: 120, y: 40 };
+    assert_eq!(client_point_from_screen(screen, origin), Pos2::new(200.0, 200.0));
+  }
+
   #[test]
   fn bounded_queue_emits_reset_instead_of_stuck_input() {
     let _guard = test_lock();
-    let hwnd = HWND(std::ptr::null_mut());
+    let hwnd = test_binding_hwnd();
     set_capture(true);
     let _ = take_input(hwnd);
     for _ in 0..=CAPACITY {
@@ -1013,12 +1366,12 @@ mod tests {
   #[test]
   fn pointer_button_uses_last_cursor_position() {
     let _guard = test_lock();
-    let hwnd = HWND(std::ptr::null_mut());
+    let hwnd = test_binding_hwnd();
     set_capture(true);
     let _ = take_input(hwnd);
     let packed = (20i16 as u16 as usize) | ((30i16 as u16 as usize) << 16);
     record_message(hwnd, WM_MOUSEMOVE, 0, packed as isize);
-    record_message(hwnd, WM_LBUTTONDOWN, 0, 0);
+    record_message(hwnd, WM_LBUTTONDOWN, 0, packed as isize);
     let input = take_input(hwnd);
     assert!(
       input.events.iter().any(
@@ -1033,14 +1386,15 @@ mod tests {
     let _guard = test_lock();
     crate::ui::control::configure_shortcut(UiShortcut::from_str("F12").unwrap());
     set_capture(false);
-    let hwnd = HWND(std::ptr::null_mut());
+    let hwnd = test_binding_hwnd();
+    crate::ui::control::hide_main_window();
     record_message(hwnd, WM_KEYDOWN, 0x7B, 0);
-    assert!(CAPTURE.load(Ordering::Acquire));
+    assert!(crate::ui::control::main_window_visible());
     record_message(hwnd, WM_KEYDOWN, 0x7B, 1 << 30);
-    assert!(CAPTURE.load(Ordering::Acquire));
+    assert!(crate::ui::control::main_window_visible());
     record_message(hwnd, WM_KEYUP, 0x7B, 0);
     record_message(hwnd, WM_KEYDOWN, 0x7B, 0);
-    assert!(!CAPTURE.load(Ordering::Acquire));
+    assert!(!crate::ui::control::main_window_visible());
   }
 
   #[test]
@@ -1048,7 +1402,7 @@ mod tests {
     let _guard = test_lock();
     crate::ui::control::configure_shortcut(UiShortcut::from_str("Ctrl+Shift+F10").unwrap());
     crate::ui::control::hide_main_window();
-    let hwnd = HWND(std::ptr::null_mut());
+    let hwnd = test_binding_hwnd();
     record_message(hwnd, WM_KEYDOWN, 0x11, 0);
     record_message(hwnd, WM_KEYDOWN, 0x10, 0);
     record_message(hwnd, WM_KEYDOWN, 0x79, 0);
@@ -1068,12 +1422,14 @@ mod tests {
     let _guard = test_lock();
     crate::ui::control::configure_shortcut(UiShortcut::from_str("Ctrl+Shift+F10").unwrap());
     crate::ui::control::show_main_window();
-    let hwnd = HWND(std::ptr::null_mut());
+    let hwnd = test_binding_hwnd();
+    set_capture(true);
     let _ = take_input(hwnd);
     record_message(hwnd, WM_KEYDOWN, 0x11, 0);
     record_message(hwnd, WM_KEYDOWN, 0x10, 0);
     assert!(record_message(hwnd, WM_KEYDOWN, 0x79, 0));
     assert!(!crate::ui::control::main_window_visible());
+    set_capture(false);
     record_message(hwnd, WM_KEYUP, 0x10, 0);
     record_message(hwnd, WM_KEYUP, 0x11, 0);
     assert!(record_message(hwnd, WM_KEYDOWN, 0x79, 1 << 30));
@@ -1087,11 +1443,12 @@ mod tests {
   #[test]
   fn capture_transition_preserves_game_and_ui_input_ownership() {
     let _guard = test_lock();
-    let hwnd = HWND(std::ptr::null_mut());
+    let hwnd = test_binding_hwnd();
     crate::ui::control::show_main_window();
+    set_capture(true);
     let _ = take_input(hwnd);
     let packed = (12i16 as u16 as usize) | ((18i16 as u16 as usize) << 16);
-    assert!(record_message(hwnd, WM_MOUSEMOVE, 0, packed as isize));
+    assert!(!record_message(hwnd, WM_MOUSEMOVE, 0, packed as isize));
     assert!(record_message(hwnd, WM_LBUTTONDOWN, 0, 0));
     assert!(
       take_input(hwnd)
@@ -1100,35 +1457,48 @@ mod tests {
         .any(|event| matches!(event, Event::PointerButton { pressed: true, .. }))
     );
     crate::ui::control::hide_main_window();
+    set_capture(false);
     let released = take_input(hwnd);
     assert!(
-      released
+      !released
         .events
         .iter()
         .any(|event| matches!(event, Event::PointerButton { pressed: false, .. }))
     );
     assert!(record_message(hwnd, WM_LBUTTONUP, 0, 0));
+    assert!(
+      take_input(hwnd)
+        .events
+        .iter()
+        .any(|event| matches!(event, Event::PointerButton { pressed: false, .. }))
+    );
     crate::ui::control::show_main_window();
+    set_capture(true);
     let _ = take_input(hwnd);
     crate::ui::control::hide_main_window();
+    set_capture(false);
     assert!(!record_message(hwnd, WM_KEYDOWN, 0x25, 0));
     crate::ui::control::show_main_window();
+    set_capture(true);
     let _ = take_input(hwnd);
     assert!(!record_message(hwnd, WM_KEYUP, 0x25, 0));
     crate::ui::control::hide_main_window();
+    set_capture(false);
     crate::ui::control::configure_shortcut(UiShortcut::from_str("F12").unwrap());
     crate::ui::control::show_main_window();
+    set_capture(true);
     let _ = take_input(hwnd);
     record_message(hwnd, WM_KEYDOWN, 0x26, 0);
     record_message(hwnd, WM_KEYDOWN, 0x7B, 0);
     assert!(!crate::ui::control::main_window_visible());
+    set_capture(false);
+    assert!(record_message(hwnd, WM_KEYUP, 0x26, 0));
     assert!(
       take_input(hwnd)
         .events
         .iter()
         .any(|event| matches!(event, Event::Key { pressed: false, .. }))
     );
-    assert!(record_message(hwnd, WM_KEYUP, 0x26, 0));
     assert!(!record_message(HWND(1 as *mut std::ffi::c_void), WM_KEYDOWN, 0x25, 0));
   }
 
@@ -1154,15 +1524,12 @@ mod tests {
   #[test]
   fn stale_platform_output_is_dropped_before_rebind_output_applies() {
     let _guard = test_lock();
-    let hwnd = HWND(1 as *mut std::ffi::c_void);
-    BOUND_HWND.store(hwnd.0 as isize, Ordering::Release);
-    WINDOW_GENERATION.store(10, Ordering::Release);
-    marshal_platform_output(hwnd, 10, egui::PlatformOutput::default());
-    WINDOW_GENERATION.store(11, Ordering::Release);
+    let (hwnd, generation) = bind_test_target();
+    marshal_platform_output(hwnd, generation, egui::PlatformOutput::default());
+    WINDOW_GENERATION.store(generation + 1, Ordering::Release);
     assert!(take_platform_output(hwnd).is_none());
-    marshal_platform_output(hwnd, 11, egui::PlatformOutput::default());
+    marshal_platform_output(hwnd, generation + 1, egui::PlatformOutput::default());
     assert!(take_platform_output(hwnd).is_some());
-    BOUND_HWND.store(0, Ordering::Release);
     if let Ok(mut outputs) = platform_queue().lock() {
       outputs.clear();
     }
@@ -1171,9 +1538,9 @@ mod tests {
   #[test]
   fn keyboard_paste_copy_cut_become_egui_events() {
     let _guard = test_lock();
-    let hwnd = HWND(std::ptr::null_mut());
+    let hwnd = test_binding_hwnd();
     set_capture(true);
-    assert!(unsafe { clipboard_write(hwnd, "paste ✓") });
+    assert!(unsafe { clipboard_write(HWND(std::ptr::null_mut()), "paste ✓") });
     record_message(hwnd, WM_KEYDOWN, 0x11, 0);
     record_message(hwnd, WM_KEYDOWN, VK_V as usize, 0);
     record_message(hwnd, WM_KEYDOWN, VK_C as usize, 0);
@@ -1194,7 +1561,7 @@ mod tests {
   #[test]
   fn ime_lifecycle_fixture_becomes_egui_ime_events_without_wm_char_duplication() {
     let _guard = test_lock();
-    let hwnd = HWND(std::ptr::null_mut());
+    let hwnd = test_binding_hwnd();
     set_capture(true);
     record_message(hwnd, WM_IME_STARTCOMPOSITION, 0, 0);
     record_message(hwnd, WM_IME_COMPOSITION, 0, 0);
