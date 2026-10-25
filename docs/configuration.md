@@ -8,9 +8,9 @@ dirs::config_dir()/Andromeda/andromeda_config.json
 
 On Windows this is normally the user's application-data directory, followed by
 `Andromeda/andromeda_config.json`. Edit that file while Andromeda is stopped;
-configuration is read during payload startup and is not live-reloaded. The
-payload configures the UI shortcut before hook installation; this does not
-change the startup ABI.
+configuration is read during explicit entry initialization/payload startup and
+is not live-reloaded. The payload configures the UI shortcut before hook
+installation; this does not change the startup ABI.
 
 ## UI shortcut
 

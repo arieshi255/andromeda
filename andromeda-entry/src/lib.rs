@@ -1,6 +1,7 @@
 mod composition;
 mod early_bootstrap;
 mod entrypoint;
+mod initialization;
 mod utils;
 
 use andromeda_common::config::startup_config::StartupStr;
@@ -12,25 +13,21 @@ use andromeda_common::errors::AndromedaError;
 use andromeda_common::logging::{andromeda_file_logging_format, andromeda_stdout_logging_format};
 use andromeda_common::utils::win32;
 use log::{error, info};
-use once_cell::sync::OnceCell;
-use std::error::Error;
+use std::ffi::CString;
 use std::ffi::c_void;
 use std::fs::OpenOptions;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
-use std::{ffi::CString, ffi::c_int, io};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE, D3D_FEATURE_LEVEL};
 use windows::Win32::Graphics::Direct3D11::{D3D11_CREATE_DEVICE_FLAG, ID3D11Device, ID3D11DeviceContext};
 use windows::Win32::Graphics::Dxgi::IDXGIAdapter;
-use windows::Win32::System::SystemServices::{
-  DLL_PROCESS_ATTACH, DLL_PROCESS_DETACH, DLL_THREAD_ATTACH, DLL_THREAD_DETACH
-};
-use windows::Win32::System::Threading::{CreateThread, THREAD_CREATION_FLAGS};
+use windows::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows::core::{GUID, HRESULT, IUnknown, PCSTR, PCWSTR};
 use windows::{Win32::Foundation::*, Win32::System::LibraryLoader::*};
 
 use crate::entrypoint::InjectAndromedaEntrypointFn;
 use crate::utils::win32::process::Process;
+
+pub use initialization::AndromedaStatus;
 
 type DirectInput8CreateFn = unsafe extern "system" fn(
   hinst: HINSTANCE,
@@ -41,9 +38,10 @@ type DirectInput8CreateFn = unsafe extern "system" fn(
 ) -> HRESULT;
 
 static PAYLOAD_LOADED: AtomicBool = AtomicBool::new(false);
-static PAYLOAD_LOAD_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static ENTRY_MODULE: AtomicIsize = AtomicIsize::new(0);
+static COORDINATOR: initialization::Coordinator = initialization::Coordinator::new();
 
-fn ensure_payload_loaded(config: AndromedaConfig) -> Result<(), AndromedaError> {
+fn ensure_payload_loaded(config: AndromedaConfig) -> Result<(), initialization::StartupFailure> {
   ensure_payload_loaded_with(config, early_bootstrap::ensure_preload_gate, load_payload_library)
 }
 
@@ -51,29 +49,25 @@ fn ensure_payload_loaded_with<Gate, Loader>(
   config: AndromedaConfig,
   gate: Gate,
   load_payload: Loader
-) -> Result<(), AndromedaError>
+) -> Result<(), initialization::StartupFailure>
 where
   Gate: FnOnce() -> Result<(), String>,
   Loader: FnOnce(&str) -> Result<HMODULE, AndromedaError>
 {
-  let _load_guard = PAYLOAD_LOAD_LOCK
-    .get_or_init(|| Mutex::new(()))
-    .lock()
-    .map_err(|_| AndromedaError::Hooking("Payload load lock was poisoned".to_string()))?;
-
   if PAYLOAD_LOADED.load(Ordering::Acquire) {
     return Ok(());
   }
-  gate().map_err(AndromedaError::Hooking)?;
+  gate().map_err(|error| initialization::StartupFailure::new(initialization::ERROR_PRELOAD_GATE, error))?;
   const PAYLOAD_NAME: &str = "andromeda.dll";
   let loader_path = get_andromeda_loader_path(config).map_or(PAYLOAD_NAME.into(), |path| path.join(PAYLOAD_NAME));
-  let loader_path = loader_path
-    .to_str()
-    .ok_or_else(|| AndromedaError::Path("Invalid payload path was specified".to_string()))?;
+  let loader_path = loader_path.to_str().ok_or_else(|| {
+    initialization::StartupFailure::new(initialization::ERROR_PAYLOAD_LOAD, "Invalid payload path was specified")
+  })?;
   info!("Loader path: {}", loader_path);
 
   unsafe {
-    let payload = load_payload(loader_path)?;
+    let payload = load_payload(loader_path)
+      .map_err(|error| initialization::StartupFailure::new(initialization::ERROR_PAYLOAD_LOAD, error.to_string()))?;
     let proc = GetProcAddress(
       payload,
       PCSTR(
@@ -82,7 +76,12 @@ where
           .as_ptr() as *const u8
       )
     )
-    .ok_or_else(|| AndromedaError::Path("Payload export inject_andromeda_entrypoint was not found".to_string()))?;
+    .ok_or_else(|| {
+      initialization::StartupFailure::new(
+        initialization::ERROR_MISSING_PAYLOAD_EXPORT,
+        "Payload export inject_andromeda_entrypoint was not found"
+      )
+    })?;
 
     let inject_andromeda_entrypoint: InjectAndromedaEntrypointFn = std::mem::transmute(proc);
     let process = Process::current();
@@ -105,8 +104,9 @@ where
     };
 
     if !inject_andromeda_entrypoint(startup_config) {
-      return Err(AndromedaError::Hooking(
-        "Payload entrypoint failed to initialize".to_string()
+      return Err(initialization::StartupFailure::new(
+        initialization::ERROR_PAYLOAD_REJECTED,
+        "Payload entrypoint failed to initialize"
       ));
     }
 
@@ -123,22 +123,6 @@ fn load_payload_library(path: &str) -> Result<HMODULE, AndromedaError> {
     LoadLibraryW(PCWSTR::from_raw(wide.as_ptr()))
       .map_err(|err| AndromedaError::IO(format!("Error loading payload: {err}")))
   }
-}
-
-fn init_console() -> io::Result<()> {
-  unsafe {
-    // Allocate a new console
-    windows::Win32::System::Console::AllocConsole()?;
-
-    let mode = CString::new("w").unwrap();
-    let conout = CString::new("CONOUT$").unwrap();
-
-    // Attach stdout/stderr to the console
-    libc::freopen(conout.as_ptr(), mode.as_ptr(), libc::fdopen(1, mode.as_ptr()));
-    libc::freopen(conout.as_ptr(), mode.as_ptr(), libc::fdopen(2, mode.as_ptr()));
-  }
-
-  Ok(())
 }
 
 struct FileStream {
@@ -204,114 +188,19 @@ pub fn init_logger() -> Result<(), AndromedaError> {
   Ok(())
 }
 
-unsafe extern "system" fn thread_main(_: *mut c_void) -> u32 {
-  unsafe {
-    init_console();
+fn run_startup() -> Result<(), initialization::StartupFailure> {
+  if let Err(error) = init_logger() {
+    eprintln!("Failed to initialize entry logger: {error}");
   }
-  // let log_dir = get_andromeda_log_path().unwrap_or_else(|| "logs".into());
-
-  // let log_file = OpenOptions::new()
-  //   .write(true)
-  //   .create(true)
-  //   .truncate(true)
-  //   .open(log_dir.join("Andromeda.Entry.log"));
-
-  // // current log will always be Andromeda.Entry.log
-  // let file_appender =rolling::daily(&log_dir, "Andromeda.Entry.log");
-  // let (non_blocking, _guard) = tracing_appender::non_blocking(file_appender);
-
-  // let stdout_layer = layer()
-  //   .with_writer(std::io::stdout)
-  //   .with_timer(ChronoLocal::rfc_3339())
-  //   .with_target(false) // hide target if you want
-  //   .with_level(true);
-  // let file_layer = layer()
-  //   .with_writer(non_blocking)
-  //   .with_timer(ChronoLocal::new(
-  //     // similar to your "%Y-%m-%d_%H-%M-%S"
-  //     (|| Local::now().format("%Y-%m-%d_%H-%M-%S").to_string())()
-  //   ))
-  //   .with_target(true)
-  //   .with_level(true);
-
-  // let logger = tracing_subscriber::registry()
-  //   .with(
-  //     EnvFilter::builder()
-  //       .with_default_directive(LevelFilter::INFO.into())
-  //       .from_env_lossy()
-  //   )
-  //   .with(stdout_layer)
-  //   .with(file_layer)
-  //   .init();
-
-  // let logger = flexi_logger::Logger::try_with_env_or_str("info").and_then(|l| {
-  //   l.log_to_file(
-  //     FileSpec::default()
-  //       .directory(
-  //         get_andromeda_config_path()
-  //           .map(|c| c.join("logs"))
-  //           .unwrap_or("logs".into())
-  //       )
-  //       .basename("Andromeda.Entry")
-  //   )
-  //   .log_to_stdout()
-  //   .write_mode(WriteMode::Direct)
-  //   .format(andromeda_logging_format)
-  //   .rotate(
-  //     Criterion::Age(Age::Day),
-  //     Naming::TimestampsCustomFormat { current_infix: None, format: "%Y-%m-%d_%H-%M-%S" },
-  //     Cleanup::KeepLogFiles(20)
-  //   )
-  //   .start()
-  // });
-
-  match init_logger() {
-    Ok(_) => info!("Logger initialized!"),
-    Err(ref e) => error!("Failed to initialize logger! {e}")
-  }
-
-  // panic::set_hook(Box::new(|panic_info| {
-  //   if let Some(location) = panic_info.location() {
-  //     if let Some(s) = panic_info.payload_as_str() {
-  //       error!(
-  //         "Panic occurred in file '{}' at line {}: {}",
-  //         location.file(),
-  //         location.line(),
-  //         s
-  //       );
-  //     } else {
-  //       error!(
-  //         "Panic occurred in file '{}' at line {}",
-  //         location.file(),
-  //         location.line()
-  //       );
-  //     }
-  //   } else {
-  //     error!("Panic occurred!")
-  //   }
-  // }));
 
   let config = match get_andromeda_config() {
     Some(config) => config,
     None => create_andromeda_config().unwrap_or_default()
   };
-
-  info!("Successfully created or read config: {:?}", config);
-
-  // match manual_map_dll("andromeda.dll") {
-  //   Ok(addr) => {
-  //     error!("Manual-mapped at {:p}", addr);
-  //   }
-  //   Err(e) => {
-  //     eerror!("Manual map failed: {}", e);
-  //   }
-  // }
-  if let Err(error) = ensure_payload_loaded(config) {
-    error!("Failed to load payload: {error}");
-    return 1;
-  }
-
-  0
+  ensure_payload_loaded(config).map_err(|failure| {
+    error!("Failed to load payload: {}", failure.diagnostic);
+    failure
+  })
 }
 
 #[cfg(test)]
@@ -319,8 +208,8 @@ mod tests {
   use super::*;
   use andromeda_common::bootstrap::{BootstrapObservation, EarlyBootstrapAdapter, EarlyBootstrapPlan};
   use std::path::Path;
-  use std::sync::Arc;
   use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
+  use std::sync::{Arc, Mutex};
   use windows::Win32::System::Threading::{CreateEventW, SetEvent};
 
   struct TestPlan {
@@ -407,6 +296,25 @@ mod tests {
     );
     assert!(result.is_err());
     assert_eq!(load_calls.load(Ordering::SeqCst), 1);
+  }
+
+  #[test]
+  fn startup_failure_codes_are_source_typed_not_diagnostic_substrings() {
+    let load_error = ensure_payload_loaded_with(
+      AndromedaConfig::default(),
+      || Ok(()),
+      |_| Err(AndromedaError::IO("Payload export Early-bootstrap preload".to_string()))
+    )
+    .unwrap_err();
+    assert_eq!(load_error.error_code, initialization::ERROR_PAYLOAD_LOAD);
+
+    let gate_error = ensure_payload_loaded_with(
+      AndromedaConfig::default(),
+      || Err("generic native gate failure".to_string()),
+      |_| Err(AndromedaError::IO("loader must not run".to_string()))
+    )
+    .unwrap_err();
+    assert_eq!(gate_error.error_code, initialization::ERROR_PRELOAD_GATE);
   }
 
   #[test]
@@ -522,35 +430,43 @@ mod tests {
   }
 }
 
+/// Explicitly initialize the entry DLL from outside the loader lock.
+///
+/// # Safety
+/// `reserved` must be null. The caller must invoke this function only after
+/// DLL loading has completed and must keep the entry module resident while it
+/// and any returned payload-owned hooks are in use.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn AndromedaInitialize(reserved: *mut c_void) -> u32 {
+  COORDINATOR.initialize(
+    reserved,
+    || initialization::pin_entry_module(AndromedaInitialize as *const () as usize),
+    run_startup
+  )
+}
+
+/// Query the explicit entry initialization snapshot.
+///
+/// # Safety
+/// `status` must be null or point to writable, aligned caller-owned storage of
+/// exactly `AndromedaStatus` size, initialized with ABI version 1 and size 16.
+/// The pointer is never retained.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn AndromedaQueryStatus(status: *mut AndromedaStatus) -> u32 {
+  unsafe { COORDINATOR.query(status) }
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn DllMain(
-  _hinst: windows::Win32::Foundation::HINSTANCE,
+  hinst: windows::Win32::Foundation::HINSTANCE,
   reason: u32,
   _reserved: *mut std::ffi::c_void
 ) -> i32 {
   if reason == DLL_PROCESS_ATTACH {
+    ENTRY_MODULE.store(hinst.0 as isize, Ordering::Release);
     unsafe {
-      DisableThreadLibraryCalls(_hinst.into());
-      let handle = CreateThread(None, 0, Some(thread_main), None, THREAD_CREATION_FLAGS(0), None);
-
-      if handle.is_err() {
-        // fallback: try std::thread if CreateThread failed (unlikely)
-        error!("CreateThread failed; falling back to std::thread");
-        std::thread::spawn(|| match crate::thread_main(std::ptr::null_mut()) {
-          0 => 0,
-          err => {
-            error!("Error occurred when injecting: {}", err);
-            1
-          }
-        });
-      } else {
-        info!("Background thread spawned");
-      }
+      let _ = DisableThreadLibraryCalls(hinst.into());
     }
-
-    // let result = unsafe { patch_entry_point_for_injection(GetCurrentProcess()) };
-
-    // unsafe { (*result).LoadInstalledXivAlexDllOnly = true };
   }
   1
 }

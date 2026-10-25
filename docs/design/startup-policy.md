@@ -69,7 +69,8 @@ every payload loading path, not only the normal startup route.
 
 ## Payload boundary and separate runtime adapter
 
-After the early plan succeeds, the entry DLL loads `andromeda.dll` and passes
+After explicit `AndromedaInitialize` succeeds through its preflight pin, the
+entry DLL loads `andromeda.dll` and passes
 the unchanged borrowed `StartupConfig` spans, including the empty diagnostic
 version hint. The payload's optional `ffxiv` feature and
 `andromeda-adapter-ffxiv` are a separate, post-load runtime composition. The

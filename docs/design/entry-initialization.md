@@ -1,0 +1,121 @@
+# Explicit entry initialization
+
+## Review sequence
+
+Baseline: `b237316`. The user approved loader work with a review pause after each
+step. All Rust implementation and targets must remain in `andromeda-entry`; no
+new Rust crate or Cargo project is permitted.
+
+1. **Implemented; awaiting user review:** explicit bootstrap initialization/status
+   contract and fixtures. Changes are not committed yet.
+2. Early-launch loader and truthful DX11 capture readiness, using Dalamud as a
+   design reference without copying its implementation.
+3. Wine wrapper using the launcher's exact runtime/prefix/environment.
+4. Explicit launcher integration and ReShade/Dalamud coexistence validation.
+
+Do not begin a later step before the current review pause is approved. No live
+game injection, game-file replacement, or launcher configuration changes are
+part of Step 1.
+
+## Step 1 contract
+
+This extends `docs/design/startup-policy.md`; the existing pre-payload gate,
+native-owner retention, and payload `StartupConfig` ABI remain unchanged.
+
+The Windows x64 C ABI exports are:
+
+```c
+uint32_t WINAPI AndromedaInitialize(void *reserved);
+uint32_t WINAPI AndromedaQueryStatus(AndromedaStatus *status);
+```
+
+`reserved` must be null. Status v1 is four consecutive `uint32_t` fields:
+`struct_size`, `abi_version`, `state`, `error_code` (size 16, alignment 4).
+Query requires size 16 and version 1 in writable, aligned caller-owned memory.
+Neither export retains caller pointers. Null/alignment/size/version are checked;
+valid storage remains the caller's responsibility.
+
+Function results: `0=OK`, `1=INVALID_ARGUMENT`, `2=ABI_MISMATCH`,
+`3=IN_PROGRESS`, `4=FAILED_RESIDENT`, `5=PIN_FAILED`.
+
+States: `0=Idle`, `1=Initializing`, `2=Ready`, `3=FailedResident`.
+
+Status error codes: `0=None`, `1=PreloadGate`, `2=PayloadLoad`,
+`3=MissingPayloadExport`, `4=PayloadRejected`, `5=Panic`, `6=Internal`.
+
+Query returns OK for any valid snapshot, including a failed state. Query never
+starts initialization. State/error snapshots must be coherent and promptly
+available while initialization is running.
+
+One caller claims Idle -> Initializing. Concurrent/reentrant initialization
+returns IN_PROGRESS immediately; terminal calls return OK or FAILED_RESIDENT
+without repeating work. No coordinator/payload mutex may span configuration,
+native installation, library loading, or a payload callback.
+
+Before accepting initialization, pin this DLL using
+`GetModuleHandleExW(FROM_ADDRESS | PIN)` and its own function address. The caller
+must retain its module reference throughout calls. Pin rejection returns
+PIN_FAILED without accepting initialization or changing Idle; only that
+preflight rejection permits retry. All failures after acceptance are terminal:
+retain owners/modules, do not unload, retry, or attempt rollback. Catch Rust
+unwinding panics at the initialization boundary and report Panic; this does not
+catch aborts, access violations, or foreign unwinding.
+
+Winning initialization preserves configured payload discovery, performs the
+early compatibility gate before payload LoadLibrary, and calls the existing
+payload entrypoint. Ready means only successful completion of that sequence;
+it does not certify hooks, rendering, capture, or live game execution.
+
+DllMain records the module and disables thread notifications only. It must not
+spawn workers, initialize, log, allocate, perform I/O, or clean up native owners.
+Existing forwarding exports remain forwarders but do not auto-activate startup.
+Explicit initialization is required outside loader callbacks/loader lock.
+
+The future injector can invoke Initialize through target-side execution and
+observe completion/status. Query is an in-process ABI, not cross-process pointer
+marshalling. A timeout must not be interpreted as permission to unload/reinject.
+
+## Evidence budget and ownership
+
+The implementation specialist owns Rust coordinator tests and compilation; a
+separate fixture specialist owns C ABI/export and actual DLL-load tests. Parent
+reconciles artifacts, independently runs the focused checks, and reviews the
+unchanged preload/failure boundaries before pausing.
+
+Required observations: actual DLL load remains Idle without a payload; argument
+rejections leave state unchanged; success invokes payload exactly once;
+concurrent/reentrant calls return promptly and query remains available; accepted
+failures (gate/load/export/rejection/panic) remain terminal with retained owners;
+pin rejection performs no startup. Check header/Rust layout and both feature
+modes. Synthetic failures must not require changes to game files or production
+configuration escape hatches.
+
+Gates: targeted GNU/Wine tests, existing bootstrap preload matrix, GNU workspace
+and opt-in checks, MSVC Rust checks, formatting and architecture guards. No new
+claim of native Windows or live FFXIV execution follows from Wine fixtures.
+
+## Step 1 verification
+
+Parent verification logs are under `target/entry-initialization/parent/`.
+
+- Default and `ffxiv` Rust tests: 14 passed and 2 external tests ignored per mode;
+  the four external preload cases passed separately.
+- Actual entry DLL C/Wine hosts passed Idle-on-load, rejected-input, successful
+  exactly-once startup, pin residency after releasing the host reference, and
+  terminal missing-payload/missing-export/rejected-payload cases in both modes.
+- C11/C++17 header probes passed. Both compiled skip-initialization controls
+  failed the positive Ready assertion as expected.
+- GNU workspace/entry opt-in and MSVC entry test-graph checks passed, as did
+  formatting, architecture, isolation, and diff checks.
+- Targeted read-only review found no major/medium contract defects.
+
+No new Cargo project or crate was added. DX11 behavior, launcher integration,
+and live game deployment have not been changed or tested by this step. Next
+action is user review; do not start Step 2 until approved.
+
+The Step 1 review follow-up replaced raw internal state handling with a private
+`InitializationState` enum and explicit call-result conversion. Idle remains on
+the claim path; invalid encodings fail closed. The C ABI is unchanged. Parent
+reran both feature-mode suites (15 passed, 2 ignored each), actual DLL fixtures
+and their negative controls, formatting, and diff checks successfully. Follow-up
+logs: `target/entry-initialization/enum-parent/`. Step 2 remains paused.

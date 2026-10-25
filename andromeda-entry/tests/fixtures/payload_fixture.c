@@ -47,7 +47,11 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
 __declspec(dllexport) BOOL WINAPI inject_andromeda_entrypoint(StartupConfig config) {
   (void)config;
   InterlockedIncrement(&g_entry_call_count);
+#ifdef FIXTURE_REJECT
+  return FALSE;
+#else
   return TRUE;
+#endif
 }
 
 __declspec(dllexport) LONG WINAPI load_saw_ready(void) {
