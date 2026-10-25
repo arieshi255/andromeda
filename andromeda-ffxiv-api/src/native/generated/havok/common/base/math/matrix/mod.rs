@@ -1,0 +1,12 @@
+#![allow(
+  non_camel_case_types,
+  non_snake_case,
+  non_upper_case_globals,
+  dead_code,
+  unsafe_op_in_unsafe_fn,
+  unused_attributes
+)]
+include!("hk_matrix3f.rs");
+include!("hk_matrix4f.rs");
+include!("hk_rotationf.rs");
+include!("hk_transformf.rs");

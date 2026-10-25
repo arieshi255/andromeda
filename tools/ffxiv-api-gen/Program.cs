@@ -1,0 +1,193 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.Json.Nodes;
+using System.Security.Cryptography;
+
+namespace Andromeda.FfxivApiGen;
+
+public static class Program
+{
+    public static int Main(string[] args)
+    {
+        try
+        {
+            if (args.Contains("--self-test", StringComparer.Ordinal))
+            {
+                RegressionTests.Run();
+                Console.WriteLine("ffxiv-api-gen self-tests: passed");
+                return 0;
+            }
+            string clone = Value(args, "--clone") ?? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../.slim/clonedeps/repos/aers__FFXIVClientStructs"));
+            string output = Value(args, "--output") ?? "/tmp/opencode/andromeda-full-ffxiv-api/run";
+            bool emit = args.Contains("--emit", StringComparer.Ordinal); bool strict = args.Contains("--strict", StringComparer.Ordinal);
+            string? helperMap = Value(args, "--helper-map");
+            string? semanticMapping = Value(args, "--semantic-mapping");
+            string? supportPath = Value(args, "--support");
+             bool emitCApi = args.Contains("--emit-c-api", StringComparer.Ordinal);
+             bool emitHookBindings = args.Contains("--emit-hook-bindings", StringComparer.Ordinal);
+             string? cApiRoot = Value(args, "--c-api-root");
+             string? cApiInventory = Value(args, "--c-api-inventory");
+             string? hookRoot = Value(args, "--hook-bindings-root");
+             string? hookInventory = Value(args, "--hook-bindings-inventory");
+            string? frozenRoutingPath = Value(args, "--frozen-routing");
+            string? rustSourceRoot = Value(args, "--rust-source");
+            supportPath ??= Path.Combine(Directory.GetCurrentDirectory(), "andromeda-ffxiv-api", "src", "native", "support", "mod.rs");
+            if (!File.Exists(supportPath)) supportPath = null;
+            bool skipRustCheck = args.Contains("--skip-rust-check", StringComparer.Ordinal);
+            Directory.CreateDirectory(output);
+            string? irInput = Value(args, "--ir");
+            bool emitNoIrCopy = args.Contains("--emit-no-ir-copy", StringComparer.Ordinal);
+            bool emitFrozenRouting = args.Contains("--emit-frozen-routing", StringComparer.Ordinal);
+            if (irInput is not null)
+            {
+                IrDocument? ir = JsonSerializer.Deserialize<IrDocument>(File.ReadAllText(irInput), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                if (ir is null || ir.SchemaVersion != IrDocument.CurrentSchema) throw new InvalidOperationException("--ir must contain the current schema");
+                if (!emit) throw new ArgumentException("--ir requires --emit");
+                if (emitFrozenRouting)
+                {
+                    string frozenCoverage = Value(args, "--frozen-coverage") ?? Path.Combine(Path.GetDirectoryName(irInput)!, "coverage.json");
+                    if (!File.Exists(frozenCoverage)) throw new FileNotFoundException("--frozen-coverage is required for --emit-frozen-routing", frozenCoverage);
+                    CoverageDocument? frozen = JsonSerializer.Deserialize<CoverageDocument>(File.ReadAllText(frozenCoverage), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                    if (frozen is null) throw new InvalidOperationException("--frozen-coverage is not a coverage document");
+                    BindingProfileEmitter.ValidateFrozen(ir, frozen.Members);
+                    BindingProfileEmitter.EmitFrozen(ir, frozen, Path.Combine(output, "frozen-routing.v1.json"), Sha256(irInput), semanticMapping);
+                     if (emitCApi)
+                         EmitCApi(ir, frozenRoutingPath ?? Path.Combine(output, "frozen-routing.v1.json"), cApiRoot, cApiInventory, rustSourceRoot, Sha256(irInput));
+                     if (emitHookBindings)
+                         EmitHookBindings(ir, frozenRoutingPath ?? Path.Combine(output, "frozen-routing.v1.json"), hookRoot, hookInventory, rustSourceRoot, Sha256(irInput));
+                     return 0;
+                }
+                EmissionResult replay = RustEmitter.Emit(ir, output, helperMap, supportPath);
+                string replayIr = Path.Combine(output, $"ir.v{IrDocument.CurrentSchema}.json");
+                if (!emitNoIrCopy) CopyAndBindIr(irInput, replayIr);
+                string provenanceIr = File.Exists(replayIr) ? replayIr : irInput;
+                WriteCoverageProvenance(output, provenanceIr, ir);
+                bool replayRust = skipRustCheck || VerifyRust(replay.RustRoot, output);
+                File.WriteAllText(Path.Combine(output, "emission-summary.json"), JsonSerializer.Serialize(new { emittedTypes = replay.EmittedTypes, rejectedTypes = replay.RejectedTypes, emittedMembers = replay.EmittedMembers, unsupportedMembers = replay.Coverage.UnsupportedMembers, rustCompile = skipRustCheck ? (bool?)null : replayRust }, new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase }) + "\n");
+                return skipRustCheck || replayRust ? 0 : 3;
+            }
+            if (emitCApi || emitHookBindings)
+                throw new ArgumentException("--emit-c-api/--emit-hook-bindings require --ir and --emit");
+            var inventory = Repository.Verify(clone);
+            string shadow = Path.Combine(output, "shadow");
+            var shadowBuild = new ShadowBuild(clone, shadow); shadowBuild.BuildAll();
+            ExtractionResult result = Extractor.Run(clone, shadow, inventory, shadowBuild);
+            var options = new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.Never };
+            string irPath = Path.Combine(output, $"ir.v{IrDocument.CurrentSchema}.json"); File.WriteAllText(irPath, JsonSerializer.Serialize(result.Ir, options) + "\n");
+            if (emit)
+            {
+                EmissionResult candidate = RustEmitter.Emit(result.Ir, output, helperMap, supportPath);
+                WriteCoverageProvenance(output, irPath, result.Ir);
+                bool rustPassed = skipRustCheck || VerifyRust(candidate.RustRoot, output);
+                File.WriteAllText(Path.Combine(output, "emission-summary.json"), JsonSerializer.Serialize(new { emittedTypes = candidate.EmittedTypes, rejectedTypes = candidate.RejectedTypes, emittedMembers = candidate.EmittedMembers, unsupportedMembers = candidate.Coverage.UnsupportedMembers, rustCompile = skipRustCheck ? (bool?)null : rustPassed }, options) + "\n");
+                if (!skipRustCheck && !rustPassed) return 3;
+            }
+            Console.WriteLine($"commit={result.Ir.CloneCommit} sources={result.Ir.Sources.Count} types={result.Ir.Types.Count} members={result.Ir.Members.Count} generated={result.Ir.Capture.GeneratedSourceTrees} unsupported={result.Ir.Unsupported.Count}");
+            if (result.Ir.Capture.CompilerDiagnostics.Count != 0) Console.Error.WriteLine($"compiler diagnostics: {result.Ir.Capture.CompilerDiagnostics.Count} (see {irPath})");
+            if (strict && (result.Ir.Unsupported.Count != 0 || result.Ir.Capture.CompilerDiagnostics.Count != 0)) return 2;
+            return 0;
+        }
+        catch (Exception exception)
+        {
+            Console.Error.WriteLine(exception.ToString()); return 1;
+        }
+    }
+
+    private static void EmitCApi(IrDocument ir, string routingPath, string? cApiRoot, string? inventoryPath, string? rustSourceRoot, string irSha256)
+    {
+        if (!File.Exists(routingPath)) throw new FileNotFoundException("--frozen-routing is required for --emit-c-api", routingPath);
+        FrozenRoutingDocument? frozen = JsonSerializer.Deserialize<FrozenRoutingDocument>(File.ReadAllText(routingPath), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+        if (frozen is null) throw new InvalidOperationException("--frozen-routing is not a routing document");
+        string root = cApiRoot ?? Path.Combine(Directory.GetCurrentDirectory(), "andromeda-ffxiv-api");
+        string rust = rustSourceRoot ?? Path.Combine(root, "src", "native", "generated");
+        string inventory = inventoryPath ?? Path.Combine(Directory.GetCurrentDirectory(), "scripts", "ffxiv-api-coverage", "c-api-inventory.json");
+        CApiEmissionResult result = CApiEmitter.Emit(ir, frozen, root, rust, inventory, irSha256, Sha256(routingPath));
+        Console.WriteLine($"c-api total={result.Total} supported={result.Supported} unsupported={result.Unsupported} schema={result.Schema} inventory={result.Inventory}");
+    }
+
+    private static void EmitHookBindings(IrDocument ir, string routingPath, string? apiRoot, string? inventoryPath, string? rustSourceRoot, string irSha256)
+    {
+        if (!File.Exists(routingPath)) throw new FileNotFoundException("--frozen-routing is required for --emit-hook-bindings", routingPath);
+        string root = apiRoot ?? Path.Combine(Directory.GetCurrentDirectory(), "andromeda-ffxiv-api");
+        string rust = rustSourceRoot ?? Path.Combine(root, "src", "native", "generated");
+        string inventory = inventoryPath ?? Path.Combine(Directory.GetCurrentDirectory(), "scripts", "ffxiv-api-coverage", "hook-bindings.json");
+        HookBindingEmissionResult result = HookBindingEmitter.Emit(ir, routingPath, root, rust, inventory, irSha256, Sha256(routingPath));
+        Console.WriteLine($"hook-bindings total={result.Total} typed={result.Typed} static-data={result.StaticData} inventory={result.Inventory}");
+    }
+
+    private static string? Value(string[] args, string name)
+    {
+        int index = Array.IndexOf(args, name); return index >= 0 && index + 1 < args.Length ? args[index + 1] : null;
+    }
+
+    private static bool VerifyRust(string rustRoot, string output)
+    {
+        string absoluteRoot = Path.GetFullPath(rustRoot);
+        var psi = new System.Diagnostics.ProcessStartInfo("cargo") { WorkingDirectory = absoluteRoot, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        psi.ArgumentList.Add("check"); psi.ArgumentList.Add("--tests"); psi.ArgumentList.Add("--manifest-path"); psi.ArgumentList.Add(Path.Combine(absoluteRoot, "Cargo.toml"));
+        using var process = System.Diagnostics.Process.Start(psi); if (process is null) return false;
+        Task<string> stdout = process.StandardOutput.ReadToEndAsync();
+        Task<string> stderr = process.StandardError.ReadToEndAsync();
+        process.WaitForExit();
+        Task.WaitAll(stdout, stderr);
+        File.WriteAllText(Path.Combine(output, "rust-harness.log"), stdout.Result + stderr.Result);
+        return process.ExitCode == 0;
+    }
+
+    private static void CopyAndBindIr(string input, string output)
+    {
+        if (Path.GetFullPath(input).Equals(Path.GetFullPath(output), StringComparison.OrdinalIgnoreCase)) return;
+        if (File.Exists(output) && FilesEqual(input, output)) return;
+        string temporary = output + ".tmp-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            File.Copy(input, temporary, overwrite: false);
+            File.Move(temporary, output, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temporary)) File.Delete(temporary);
+        }
+    }
+
+    private static bool FilesEqual(string left, string right)
+    {
+        FileInfo leftInfo = new(left); FileInfo rightInfo = new(right);
+        if (leftInfo.Length != rightInfo.Length) return false;
+        using FileStream leftStream = File.OpenRead(left); using FileStream rightStream = File.OpenRead(right);
+        byte[] leftBuffer = new byte[1024 * 1024]; byte[] rightBuffer = new byte[leftBuffer.Length];
+        int read;
+        while ((read = leftStream.Read(leftBuffer, 0, leftBuffer.Length)) != 0)
+        {
+            int rightRead = rightStream.Read(rightBuffer, 0, read);
+            if (rightRead != read || !leftBuffer.AsSpan(0, read).SequenceEqual(rightBuffer.AsSpan(0, rightRead))) return false;
+        }
+        return rightStream.ReadByte() == -1;
+    }
+
+    private static void WriteCoverageProvenance(string output, string irPath, IrDocument ir)
+    {
+        string coveragePath = Path.Combine(output, "coverage.json");
+        if (!File.Exists(coveragePath)) return;
+        JsonNode? node = JsonNode.Parse(File.ReadAllText(coveragePath));
+        if (node is not JsonObject document) return;
+        var sourceHashes = new JsonArray();
+        foreach (SourceInventory source in ir.Sources.OrderBy(source => source.Path, StringComparer.Ordinal))
+            sourceHashes.Add(new JsonObject { ["path"] = source.Path, ["sha256"] = source.Sha256, ["origin"] = source.Origin });
+        document["provenance"] = new JsonObject
+        {
+            ["irPath"] = Path.GetFileName(irPath),
+            ["irSha256"] = Sha256(irPath),
+            ["cloneCommit"] = ir.CloneCommit,
+            ["sourceHashes"] = sourceHashes,
+            ["frameworkRegistry"] = "finite:System.Numerics.Vector3,Vector4,Quaternion,Matrix4x4;System.Half;System.Guid;System.Drawing.Point,PointF"
+        };
+        File.WriteAllText(coveragePath, document.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
+    }
+
+    private static string Sha256(string path)
+    {
+        using FileStream stream = File.OpenRead(path);
+        return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+    }
+}

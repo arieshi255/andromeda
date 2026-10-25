@@ -1,0 +1,38 @@
+//! Hierarchical reexports for generated native hook bindings.
+
+pub use crate::native::hook_bindings::bindings_000::Binding_0a5666853147Fn as update_0a56668531Fn;
+pub use crate::native::hook_bindings::bindings_000::Binding_0a5666853147Fn;
+pub use crate::native::hook_bindings::bindings_000::Binding_6f18dc62b62aFn as get_extra_param_for_summon_action_6f18dc62b6Fn;
+pub use crate::native::hook_bindings::bindings_000::Binding_6f18dc62b62aFn;
+pub use crate::native::hook_bindings::bindings_000::Binding_18a1aebae562Fn as get_ground_position_for_cursor_18a1aebae5Fn;
+pub use crate::native::hook_bindings::bindings_000::Binding_18a1aebae562Fn;
+pub use crate::native::hook_bindings::bindings_000::Binding_21be38c63a60Fn as get_recast_group_detail_21be38c63aFn;
+pub use crate::native::hook_bindings::bindings_000::Binding_21be38c63a60Fn;
+pub use crate::native::hook_bindings::bindings_000::Binding_21fb2f3969fdFn as get_adjusted_action_id_21fb2f3969Fn;
+pub use crate::native::hook_bindings::bindings_000::Binding_21fb2f3969fdFn;
+pub use crate::native::hook_bindings::bindings_000::Binding_35af922e132cFn as get_action_in_range_or_lo_s_35af922e13Fn;
+pub use crate::native::hook_bindings::bindings_000::Binding_35af922e132cFn;
+pub use crate::native::hook_bindings::bindings_000::Binding_096e20ee48b8Fn as get_recast_time_for_group_096e20ee48Fn;
+pub use crate::native::hook_bindings::bindings_000::Binding_096e20ee48b8Fn;
+pub use crate::native::hook_bindings::bindings_000::Binding_188bb0d4265dFn as auto_face_target_position_188bb0d426Fn;
+pub use crate::native::hook_bindings::bindings_000::Binding_188bb0d4265dFn;
+pub use crate::native::hook_bindings::bindings_000::Binding_224cc8cd94b4Fn as swap_blue_mage_action_slots_224cc8cd94Fn;
+pub use crate::native::hook_bindings::bindings_000::Binding_224cc8cd94b4Fn;
+pub use crate::native::hook_bindings::bindings_000::Binding_886fbbd07561Fn as set_blue_mage_actions_886fbbd075Fn;
+pub use crate::native::hook_bindings::bindings_000::Binding_886fbbd07561Fn;
+pub use crate::native::hook_bindings::bindings_000::Binding_7102db5aa317Fn as get_recast_group_7102db5aa3Fn;
+pub use crate::native::hook_bindings::bindings_000::Binding_7102db5aa317Fn;
+pub use crate::native::hook_bindings::bindings_000::Binding_878755d64d41Fn as get_max_charges_878755d64dFn;
+pub use crate::native::hook_bindings::bindings_000::Binding_878755d64d41Fn;
+pub use crate::native::hook_bindings::bindings_000::Binding_a60f1f51f7e2Fn as get_current_charges_a60f1f51f7Fn;
+pub use crate::native::hook_bindings::bindings_000::Binding_a60f1f51f7e2Fn;
+pub use crate::native::hook_bindings::bindings_000::Binding_a63edad40360Fn as assign_blue_mage_action_to_slot_a63edad403Fn;
+pub use crate::native::hook_bindings::bindings_000::Binding_a63edad40360Fn;
+pub use crate::native::hook_bindings::bindings_000::Binding_c47af653cbeaFn as get_action_range_c47af653cbFn;
+pub use crate::native::hook_bindings::bindings_000::Binding_c47af653cbeaFn;
+pub use crate::native::hook_bindings::bindings_000::Binding_e42761e8d18eFn as get_active_blue_mage_action_in_slot_e42761e8d1Fn;
+pub use crate::native::hook_bindings::bindings_000::Binding_e42761e8d18eFn;
+pub use crate::native::hook_bindings::bindings_000::Binding_f8d74cc5fc2fFn as can_use_action_on_target_f8d74cc5fcFn;
+pub use crate::native::hook_bindings::bindings_000::Binding_f8d74cc5fc2fFn;
+pub use crate::native::hook_bindings::bindings_000::Binding_f9ab032d701cFn as on_cast_cancelled_f9ab032d70Fn;
+pub use crate::native::hook_bindings::bindings_000::Binding_f9ab032d701cFn;

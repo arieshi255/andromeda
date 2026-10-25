@@ -1,0 +1,1765 @@
+#![allow(non_upper_case_globals)]
+
+use crate::native::support::{
+  BindingEntry, BindingRoute, DirectRoute, RelativeFollow, Signature, StaticIndirection, StaticRoute, TargetDomain,
+  VirtualRoute
+};
+
+pub static ENTRY_d5f3462815a7: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_d5f3462815a7,
+  super::specs_010::ABI_d5f3462815a7,
+  super::layouts_004::Layout_ef9b34617288,
+  BindingRoute::Static(StaticRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0x48, 0x8d, 0x35, 0x00, 0x00, 0x00, 0x00, 0x81, 0xfa],
+      &[0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Explicit { offsets: &[3u16] }),
+    indirection: StaticIndirection::Address,
+    length: 19744u64
+  })
+);
+
+pub static ENTRY_53af02e9a7e3: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_53af02e9a7e3,
+  super::specs_010::ABI_53af02e9a7e3,
+  super::layouts_004::Layout_1df534e32f11,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0x48, 0x89, 0x5c, 0x24, 0x00, 0x44, 0x8b, 0x89],
+      &[0xff, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_b80e0d1ab00e: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_b80e0d1ab00e,
+  super::specs_010::ABI_b80e0d1ab00e,
+  super::layouts_004::Layout_79bf6f7fc7c2,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0xe8, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8b, 0x4f, 0x00, 0x8b, 0x57],
+      &[0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_77a4af91d28c: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_77a4af91d28c,
+  super::specs_010::ABI_77a4af91d28c,
+  super::layouts_004::Layout_ed1b981366bb,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0xe8, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x28, 0x74, 0x24, 0x00, 0x83, 0xf8, 0x00, 0x74
+      ],
+      &[
+        0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0x00, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_6c919425d89c: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_6c919425d89c,
+  super::specs_010::ABI_6c919425d89c,
+  super::layouts_004::Layout_ed1b981366bb,
+  BindingRoute::Static(StaticRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x48, 0x8d, 0x0d, 0x00, 0x00, 0x00, 0x00, 0xe8, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8d, 0x0d, 0x00, 0x00, 0x00,
+        0x00, 0xe8, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8d, 0x0d, 0x00, 0x00, 0x00, 0x00, 0xe8, 0x00, 0x00, 0x00, 0x00,
+        0x33, 0xc9
+      ],
+      &[
+        0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00,
+        0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00,
+        0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Explicit { offsets: &[3u16] }),
+    indirection: StaticIndirection::Address,
+    length: 808u64
+  })
+);
+
+pub static ENTRY_4973973d2f4c: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_4973973d2f4c,
+  super::specs_010::ABI_4973973d2f4c,
+  super::layouts_004::Layout_6814a27fa442,
+  BindingRoute::Static(StaticRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x48, 0x8d, 0x0d, 0x00, 0x00, 0x00, 0x00, 0xe8, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8b, 0xf8, 0x48, 0x85, 0xc0,
+        0x74, 0x11
+      ],
+      &[
+        0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Explicit { offsets: &[3u16] }),
+    indirection: StaticIndirection::Address,
+    length: 2112u64
+  })
+);
+
+pub static ENTRY_025fd2ba3b62: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_025fd2ba3b62,
+  super::specs_010::ABI_025fd2ba3b62,
+  super::layouts_004::Layout_14a9d2d8a4db,
+  BindingRoute::Static(StaticRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0x66, 0x89, 0x1d, 0x00, 0x00, 0x00, 0x00, 0xb9],
+      &[0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff]
+    )
+    .with_follow(RelativeFollow::Explicit { offsets: &[3u16] }),
+    indirection: StaticIndirection::Address,
+    length: 56u64
+  })
+);
+
+pub static ENTRY_8861054f285f: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_8861054f285f,
+  super::specs_010::ABI_8861054f285f,
+  super::layouts_004::Layout_14a9d2d8a4db,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x48, 0x83, 0xec, 0x00, 0x66, 0x83, 0x3d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x75
+      ],
+      &[
+        0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_cd171e4414b9: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_cd171e4414b9,
+  super::specs_010::ABI_cd171e4414b9,
+  super::layouts_004::Layout_14a9d2d8a4db,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x40, 0x53, 0x48, 0x83, 0xec, 0x00, 0x0f, 0xb7, 0xd9, 0xe8, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8b, 0xc8
+      ],
+      &[
+        0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_e35dc8970bc8: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_e35dc8970bc8,
+  super::specs_010::ABI_e35dc8970bc8,
+  super::layouts_004::Layout_14a9d2d8a4db,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x40, 0x53, 0x48, 0x83, 0xec, 0x00, 0x0f, 0xb7, 0xd9, 0xb9, 0x00, 0x00, 0x00, 0x00, 0x8d, 0x43
+      ],
+      &[
+        0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_ef2865eddb05: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_ef2865eddb05,
+  super::specs_010::ABI_ef2865eddb05,
+  super::layouts_004::Layout_14a9d2d8a4db,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x40, 0x53, 0x48, 0x83, 0xec, 0x00, 0x48, 0x8b, 0x05, 0x00, 0x00, 0x00, 0x00, 0x48, 0x85, 0xc0, 0x74, 0x00,
+        0x80, 0x78
+      ],
+      &[
+        0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00,
+        0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_1b0ed9c6236c: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_1b0ed9c6236c,
+  super::specs_010::ABI_1b0ed9c6236c,
+  super::layouts_004::Layout_14a9d2d8a4db,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x83, 0x3d, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x84, 0x00, 0x00, 0x00, 0x00, 0xc3
+      ],
+      &[
+        0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_9bdc4d846ba1: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_9bdc4d846ba1,
+  super::specs_010::ABI_9bdc4d846ba1,
+  super::layouts_004::Layout_83a1170669cc,
+  BindingRoute::Static(StaticRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x48, 0x8d, 0x15, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x74,
+        0x00, 0x48, 0x83, 0xc0, 0x00, 0x48, 0x3b, 0xc2
+      ],
+      &[
+        0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff,
+        0x00, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Explicit { offsets: &[3u16] }),
+    indirection: StaticIndirection::Address,
+    length: 24u64
+  })
+);
+
+pub static ENTRY_55e5e995f1f7: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_55e5e995f1f7,
+  super::specs_010::ABI_55e5e995f1f7,
+  super::layouts_004::Layout_3628ebcd37a4,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0xe8, 0x00, 0x00, 0x00, 0x00, 0x0f, 0xb7, 0x44, 0x24, 0x00, 0x66, 0x3b, 0x6c, 0x24
+      ],
+      &[
+        0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_19411bec0873: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_19411bec0873,
+  super::specs_010::ABI_19411bec0873,
+  super::layouts_004::Layout_3628ebcd37a4,
+  BindingRoute::Static(StaticRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x48, 0x8b, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x0f, 0xba, 0xe9, 0x00, 0xe8, 0x00, 0x00, 0x00, 0x00, 0x4c, 0x8b,
+        0xc0
+      ],
+      &[
+        0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff,
+        0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Explicit { offsets: &[3u16] }),
+    indirection: StaticIndirection::Pointer,
+    length: 104u64
+  })
+);
+
+pub static ENTRY_e458d974d198: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_e458d974d198,
+  super::specs_010::ABI_e458d974d198,
+  super::layouts_004::Layout_3628ebcd37a4,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0xe8, 0x00, 0x00, 0x00, 0x00, 0x84, 0xc0, 0x74, 0x00, 0x00, 0x00, 0x00, 0x49, 0x8b, 0xce, 0xff, 0x50, 0x00,
+        0x48, 0x8b, 0xc8, 0xba
+      ],
+      &[
+        0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00,
+        0xff, 0xff, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_f50347354aa9: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_f50347354aa9,
+  super::specs_010::ABI_f50347354aa9,
+  super::layouts_004::Layout_ca83427ea54b,
+  BindingRoute::Virtual(VirtualRoute {
+    module_id: super::PINNED_MODULE_ID,
+    slot: 0u32,
+    receiver_adjustment: 0i64,
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_6d30c21ebd14: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_6d30c21ebd14,
+  super::specs_010::ABI_6d30c21ebd14,
+  super::layouts_004::Layout_ca83427ea54b,
+  BindingRoute::Virtual(VirtualRoute {
+    module_id: super::PINNED_MODULE_ID,
+    slot: 5u32,
+    receiver_adjustment: 0i64,
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_51b6857f1617: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_51b6857f1617,
+  super::specs_010::ABI_51b6857f1617,
+  super::layouts_004::Layout_ca83427ea54b,
+  BindingRoute::Virtual(VirtualRoute {
+    module_id: super::PINNED_MODULE_ID,
+    slot: 1u32,
+    receiver_adjustment: 0i64,
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_deb055d257c7: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_deb055d257c7,
+  super::specs_010::ABI_deb055d257c7,
+  super::layouts_004::Layout_ca83427ea54b,
+  BindingRoute::Virtual(VirtualRoute {
+    module_id: super::PINNED_MODULE_ID,
+    slot: 6u32,
+    receiver_adjustment: 0i64,
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_d3862d053da0: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_d3862d053da0,
+  super::specs_010::ABI_d3862d053da0,
+  super::layouts_004::Layout_7d14f66f434a,
+  BindingRoute::Static(StaticRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0x4c, 0x8b, 0x35, 0x00, 0x00, 0x00, 0x00, 0x0f, 0xb7, 0xc8],
+      &[0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Explicit { offsets: &[3u16] }),
+    indirection: StaticIndirection::Pointer,
+    length: 424u64
+  })
+);
+
+pub static ENTRY_38a1da9582c6: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_38a1da9582c6,
+  super::specs_010::ABI_38a1da9582c6,
+  super::layouts_004::Layout_64760ed38f87,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x33, 0xc0, 0x4c, 0x8b, 0xc1, 0x66, 0x39, 0x81, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x94, 0xc0
+      ],
+      &[
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_555058c72522: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_555058c72522,
+  super::specs_010::ABI_555058c72522,
+  super::layouts_004::Layout_64760ed38f87,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0xe8, 0x00, 0x00, 0x00, 0x00, 0x8b, 0xd8, 0x41, 0x8d, 0x44, 0x24],
+      &[0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_34a68adcc577: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_34a68adcc577,
+  super::specs_010::ABI_34a68adcc577,
+  super::layouts_004::Layout_64760ed38f87,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0xe8, 0x00, 0x00, 0x00, 0x00, 0x3a, 0x43, 0x06],
+      &[0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_3c0235a001ef: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_3c0235a001ef,
+  super::specs_010::ABI_3c0235a001ef,
+  super::layouts_004::Layout_64760ed38f87,
+  BindingRoute::Static(StaticRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x48, 0x8d, 0x0d, 0x00, 0x00, 0x00, 0x00, 0xe8, 0x00, 0x00, 0x00, 0x00, 0xc6, 0x84, 0x24
+      ],
+      &[
+        0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Explicit { offsets: &[3u16] }),
+    indirection: StaticIndirection::Address,
+    length: 4242u64
+  })
+);
+
+pub static ENTRY_0a4b39cfa3d8: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_0a4b39cfa3d8,
+  super::specs_010::ABI_0a4b39cfa3d8,
+  super::layouts_004::Layout_64760ed38f87,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0xe8, 0x00, 0x00, 0x00, 0x00, 0x88, 0x85, 0x00, 0x00, 0x00, 0x00, 0x41, 0xbc, 0x00, 0x00, 0x00, 0x00, 0xb8
+      ],
+      &[
+        0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_bb8e3a9bd0ea: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_bb8e3a9bd0ea,
+  super::specs_010::ABI_bb8e3a9bd0ea,
+  super::layouts_004::Layout_64760ed38f87,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0x44, 0x0f, 0xb7, 0xc2, 0x4c, 0x8b, 0xc9, 0x49, 0xc1, 0xe8, 0x03],
+      &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_2c2bd44be899: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_2c2bd44be899,
+  super::specs_010::ABI_2c2bd44be899,
+  super::layouts_004::Layout_64760ed38f87,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0x45, 0x33, 0xc0, 0x48, 0x8d, 0x41, 0x18, 0x66, 0x39, 0x10],
+      &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_2ff3c1e7ab43: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_2ff3c1e7ab43,
+  super::specs_010::ABI_2ff3c1e7ab43,
+  super::layouts_004::Layout_64760ed38f87,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0xe8, 0x00, 0x00, 0x00, 0x00, 0x41, 0x88, 0x84, 0x2e],
+      &[0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_7bc1e4d781e6: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_7bc1e4d781e6,
+  super::specs_010::ABI_7bc1e4d781e6,
+  super::layouts_004::Layout_64760ed38f87,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0x0f, 0xb6, 0xc2, 0x4c, 0x8b, 0xc9, 0x44, 0x8b, 0xc0],
+      &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_05d9025f7968: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_05d9025f7968,
+  super::specs_010::ABI_05d9025f7968,
+  super::layouts_004::Layout_64760ed38f87,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0x40, 0x53, 0x48, 0x83, 0xec, 0x20, 0x8b, 0xd9, 0x81, 0xf9],
+      &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_7582e342e25d: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_7582e342e25d,
+  super::specs_010::ABI_7582e342e25d,
+  super::layouts_004::Layout_8fc1455d9c92,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0xe8, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8d, 0x55, 0x00, 0x48, 0x8b, 0xcf, 0xe8, 0x00, 0x00, 0x00, 0x00, 0x48,
+        0x8d, 0x77
+      ],
+      &[
+        0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff,
+        0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_547da864b578: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_547da864b578,
+  super::specs_010::ABI_547da864b578,
+  super::layouts_004::Layout_8fc1455d9c92,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0xe8, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8d, 0x77, 0x00, 0x41, 0xbf],
+      &[0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_28647b721529: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_28647b721529,
+  super::specs_010::ABI_28647b721529,
+  super::layouts_004::Layout_8fc1455d9c92,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x48, 0x83, 0xec, 0x00, 0x48, 0x8b, 0x05, 0x00, 0x00, 0x00, 0x00, 0x48, 0x33, 0xc4, 0x48, 0x89, 0x44, 0x24,
+        0x00, 0x4c, 0x8b, 0xd2, 0x4c, 0x8b, 0xc9
+      ],
+      &[
+        0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_8dd5edb9bbb7: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_8dd5edb9bbb7,
+  super::specs_010::ABI_8dd5edb9bbb7,
+  super::layouts_004::Layout_8fc1455d9c92,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0x80, 0x79, 0x00, 0x00, 0x77, 0x00, 0x33, 0xc0],
+      &[0xff, 0xff, 0x00, 0xff, 0xff, 0x00, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_227129b652c7: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_227129b652c7,
+  super::specs_010::ABI_227129b652c7,
+  super::layouts_004::Layout_8fc1455d9c92,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0xe8, 0x00, 0x00, 0x00, 0x00, 0x8b, 0xce, 0x48, 0x6b, 0xd1],
+      &[0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_cb70fe121662: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_cb70fe121662,
+  super::specs_010::ABI_cb70fe121662,
+  super::layouts_004::Layout_8fc1455d9c92,
+  BindingRoute::Static(StaticRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x48, 0x8d, 0x0d, 0x00, 0x00, 0x00, 0x00, 0xe8, 0x00, 0x00, 0x00, 0x00, 0x83, 0xf8, 0x02, 0x75, 0x08
+      ],
+      &[
+        0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Explicit { offsets: &[3u16] }),
+    indirection: StaticIndirection::Address,
+    length: 38u64
+  })
+);
+
+pub static ENTRY_e1b0f7c739e7: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_e1b0f7c739e7,
+  super::specs_010::ABI_e1b0f7c739e7,
+  super::layouts_004::Layout_4e90c75401ff,
+  BindingRoute::Static(StaticRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x48, 0x8d, 0x0d, 0x00, 0x00, 0x00, 0x00, 0xba, 0x00, 0x00, 0x00, 0x00, 0x41, 0x0f, 0x94, 0xc0, 0x45, 0x33,
+        0xc9
+      ],
+      &[
+        0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Explicit { offsets: &[3u16] }),
+    indirection: StaticIndirection::Address,
+    length: 120u64
+  })
+);
+
+pub static ENTRY_9a79f5b54c1b: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_9a79f5b54c1b,
+  super::specs_010::ABI_9a79f5b54c1b,
+  super::layouts_004::Layout_4e90c75401ff,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0xe8, 0x00, 0x00, 0x00, 0x00, 0x84, 0xc0, 0x74, 0x92],
+      &[0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_ca5567d35e40: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_ca5567d35e40,
+  super::specs_010::ABI_ca5567d35e40,
+  super::layouts_004::Layout_4e90c75401ff,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0xe8, 0x00, 0x00, 0x00, 0x00, 0xeb, 0x2f, 0x83, 0xf8, 0x07],
+      &[0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_696b58970f5a: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_696b58970f5a,
+  super::specs_010::ABI_696b58970f5a,
+  super::layouts_004::Layout_7333e0af9712,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0xe8, 0x00, 0x00, 0x00, 0x00, 0x45, 0x33, 0xdb, 0x45, 0x8d, 0x73, 0x01],
+      &[0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_ca408698751b: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_ca408698751b,
+  super::specs_010::ABI_ca408698751b,
+  super::layouts_004::Layout_7333e0af9712,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0xe8, 0x00, 0x00, 0x00, 0x00, 0x48, 0x85, 0xc0, 0x74, 0x00, 0x48, 0x8b, 0x4c, 0xf4
+      ],
+      &[
+        0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_9407107aba27: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_9407107aba27,
+  super::specs_010::ABI_9407107aba27,
+  super::layouts_004::Layout_7333e0af9712,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0x48, 0x83, 0x39, 0x00, 0x4c, 0x8b, 0xc9],
+      &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_ad4355029b71: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_ad4355029b71,
+  super::specs_010::ABI_ad4355029b71,
+  super::layouts_004::Layout_7333e0af9712,
+  BindingRoute::Static(StaticRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0x48, 0x8d, 0x0d, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8b, 0x18],
+      &[0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Explicit { offsets: &[3u16] }),
+    indirection: StaticIndirection::Address,
+    length: 784u64
+  })
+);
+
+pub static ENTRY_bf0381190a12: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_bf0381190a12,
+  super::specs_010::ABI_bf0381190a12,
+  super::layouts_004::Layout_7333e0af9712,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0xe8, 0x00, 0x00, 0x00, 0x00, 0x32, 0xc0, 0xc6, 0x47, 0x34, 0x01],
+      &[0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_9aa4d4ed02b5: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_9aa4d4ed02b5,
+  super::specs_010::ABI_9aa4d4ed02b5,
+  super::layouts_004::Layout_0931aa2304c6,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0xe8, 0x00, 0x00, 0x00, 0x00, 0x44, 0x8b, 0xcb, 0x44, 0x8b, 0xc0, 0xba, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8b,
+        0xcd
+      ],
+      &[
+        0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff,
+        0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_753ea74b28e2: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_753ea74b28e2,
+  super::specs_010::ABI_753ea74b28e2,
+  super::layouts_004::Layout_0931aa2304c6,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0xe8, 0x00, 0x00, 0x00, 0x00, 0x2b, 0xf0, 0xe8, 0x00, 0x00, 0x00, 0x00, 0x8b, 0xcb
+      ],
+      &[
+        0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_b4257413e5b5: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_b4257413e5b5,
+  super::specs_010::ABI_b4257413e5b5,
+  super::layouts_004::Layout_0931aa2304c6,
+  BindingRoute::Static(StaticRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x8b, 0xd0, 0x48, 0x8d, 0x0d, 0x00, 0x00, 0x00, 0x00, 0xe8, 0x00, 0x00, 0x00, 0x00, 0x84, 0xc0, 0x74, 0x1e
+      ],
+      &[
+        0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Explicit { offsets: &[5u16] }),
+    indirection: StaticIndirection::Address,
+    length: 807u64
+  })
+);
+
+pub static ENTRY_f158b13b5e2b: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_f158b13b5e2b,
+  super::specs_010::ABI_f158b13b5e2b,
+  super::layouts_004::Layout_5a396a35a279,
+  BindingRoute::Virtual(VirtualRoute {
+    module_id: super::PINNED_MODULE_ID,
+    slot: 2u32,
+    receiver_adjustment: 0i64,
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_bb2216899a83: BindingEntry = BindingEntry::new(
+  super::specs_010::ID_bb2216899a83,
+  super::specs_010::ABI_bb2216899a83,
+  super::layouts_004::Layout_5a396a35a279,
+  BindingRoute::Virtual(VirtualRoute {
+    module_id: super::PINNED_MODULE_ID,
+    slot: 6u32,
+    receiver_adjustment: 0i64,
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_664899c954a6: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_664899c954a6,
+  super::specs_011::ABI_664899c954a6,
+  super::layouts_004::Layout_5a396a35a279,
+  BindingRoute::Virtual(VirtualRoute {
+    module_id: super::PINNED_MODULE_ID,
+    slot: 1u32,
+    receiver_adjustment: 0i64,
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_8a32f77f9e88: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_8a32f77f9e88,
+  super::specs_011::ABI_8a32f77f9e88,
+  super::layouts_004::Layout_1fa595fb9c59,
+  BindingRoute::Virtual(VirtualRoute {
+    module_id: super::PINNED_MODULE_ID,
+    slot: 0u32,
+    receiver_adjustment: 0i64,
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_803278b7c004: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_803278b7c004,
+  super::specs_011::ABI_803278b7c004,
+  super::layouts_004::Layout_1fa595fb9c59,
+  BindingRoute::Virtual(VirtualRoute {
+    module_id: super::PINNED_MODULE_ID,
+    slot: 1u32,
+    receiver_adjustment: 0i64,
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_943cacb9f0b8: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_943cacb9f0b8,
+  super::specs_011::ABI_943cacb9f0b8,
+  super::layouts_004::Layout_052241c7de3c,
+  BindingRoute::Static(StaticRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0x48, 0x8b, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x33, 0xff, 0x48, 0x85, 0xdb],
+      &[0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Explicit { offsets: &[3u16] }),
+    indirection: StaticIndirection::Pointer,
+    length: 24u64
+  })
+);
+
+pub static ENTRY_b3855e0c511d: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_b3855e0c511d,
+  super::specs_011::ABI_b3855e0c511d,
+  super::layouts_004::Layout_052241c7de3c,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0x48, 0x8b, 0x01, 0x4d, 0x8b, 0xd1, 0x8b, 0xd2],
+      &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_ef82bdf399ba: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_ef82bdf399ba,
+  super::specs_011::ABI_ef82bdf399ba,
+  super::layouts_004::Layout_052241c7de3c,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0xe8, 0x00, 0x00, 0x00, 0x00, 0xeb, 0x00, 0xe8, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8d, 0x88, 0x00, 0x00, 0x00,
+        0x00, 0xe8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x49, 0x8b, 0xcf
+      ],
+      &[
+        0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00,
+        0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_4e5950536459: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_4e5950536459,
+  super::specs_011::ABI_4e5950536459,
+  super::layouts_004::Layout_052241c7de3c,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0xe8, 0x00, 0x00, 0x00, 0x00, 0xeb, 0x00, 0x48, 0x8b, 0xce, 0xe8, 0x00, 0x00, 0x00, 0x00, 0x83, 0xf8
+      ],
+      &[
+        0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_f63a31345179: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_f63a31345179,
+  super::specs_011::ABI_f63a31345179,
+  super::layouts_004::Layout_f0d62100ddda,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x48, 0x89, 0x5c, 0x24, 0x00, 0x55, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83, 0xec, 0x00,
+        0x44, 0x8b, 0xe1
+      ],
+      &[
+        0xff, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00,
+        0xff, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_3a4f5d5e1520: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_3a4f5d5e1520,
+  super::specs_011::ABI_3a4f5d5e1520,
+  super::layouts_004::Layout_f0d62100ddda,
+  BindingRoute::Static(StaticRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0x4c, 0x89, 0x2d, 0x00, 0x00, 0x00, 0x00, 0x45, 0x33, 0xc0],
+      &[0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Explicit { offsets: &[3u16] }),
+    indirection: StaticIndirection::Pointer,
+    length: 1248u64
+  })
+);
+
+pub static ENTRY_19bfbe7f0e9b: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_19bfbe7f0e9b,
+  super::specs_011::ABI_19bfbe7f0e9b,
+  super::layouts_004::Layout_f0d62100ddda,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x48, 0x89, 0x5c, 0x24, 0x00, 0x48, 0x89, 0x6c, 0x24, 0x00, 0x48, 0x89, 0x74, 0x24, 0x00, 0x57, 0x48, 0x83,
+        0xec, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8b, 0xf1, 0x48, 0x8d, 0x0d
+      ],
+      &[
+        0xff, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff,
+        0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_0f97a75a152d: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_0f97a75a152d,
+  super::specs_011::ABI_0f97a75a152d,
+  super::layouts_004::Layout_f0d62100ddda,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0xe8, 0x00, 0x00, 0x00, 0x00, 0x84, 0xc0, 0x0f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8b, 0x83, 0x00, 0x00,
+        0x00, 0x00, 0x41, 0xb0
+      ],
+      &[
+        0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x00, 0x00,
+        0x00, 0x00, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_65236a4b93c1: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_65236a4b93c1,
+  super::specs_011::ABI_65236a4b93c1,
+  super::layouts_004::Layout_f0d62100ddda,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x40, 0x53, 0x48, 0x83, 0xec, 0x00, 0x80, 0xa1, 0x00, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8b, 0xd9, 0xe8, 0x00,
+        0x00, 0x00, 0x00, 0x80, 0x8b
+      ],
+      &[
+        0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00,
+        0x00, 0x00, 0x00, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_08c64cfd31be: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_08c64cfd31be,
+  super::specs_011::ABI_08c64cfd31be,
+  super::layouts_004::Layout_f0d62100ddda,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x48, 0x89, 0x5c, 0x24, 0x00, 0x56, 0x48, 0x83, 0xec, 0x00, 0xf3, 0x0f, 0x10, 0x89
+      ],
+      &[
+        0xff, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_376185080c66: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_376185080c66,
+  super::specs_011::ABI_376185080c66,
+  super::layouts_004::Layout_1627532a99b8,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x66, 0x85, 0xd2, 0x0f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x48, 0x89, 0x5c, 0x24, 0x00, 0x48, 0x89, 0x6c, 0x24,
+        0x00
+      ],
+      &[
+        0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0xff,
+        0x00
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_a4b79b7c214a: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_a4b79b7c214a,
+  super::specs_011::ABI_a4b79b7c214a,
+  super::layouts_004::Layout_1627532a99b8,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0xe8, 0x00, 0x00, 0x00, 0x00, 0x84, 0xc0, 0x75, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8b, 0xcb, 0xff, 0x50, 0x00,
+        0x48, 0x8b, 0x56
+      ],
+      &[
+        0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00,
+        0xff, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_9de1e2110df5: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_9de1e2110df5,
+  super::specs_011::ABI_9de1e2110df5,
+  super::layouts_004::Layout_1627532a99b8,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0x83, 0xfa, 0x3c, 0x72, 0x04, 0x0f, 0x57, 0xc0],
+      &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_cbca8545ede6: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_cbca8545ede6,
+  super::specs_011::ABI_cbca8545ede6,
+  super::layouts_004::Layout_1627532a99b8,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0xe8, 0x00, 0x00, 0x00, 0x00, 0x3b, 0x44, 0x24, 0x28],
+      &[0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_df7e4fbcf07f: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_df7e4fbcf07f,
+  super::specs_011::ABI_df7e4fbcf07f,
+  super::layouts_004::Layout_1627532a99b8,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0xe8, 0x00, 0x00, 0x00, 0x00, 0x85, 0xc0, 0x75, 0x00, 0xfe, 0xc3, 0xeb],
+      &[0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_e4e85c59361f: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_e4e85c59361f,
+  super::specs_011::ABI_e4e85c59361f,
+  super::layouts_004::Layout_1627532a99b8,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0xe8, 0x00, 0x00, 0x00, 0x00, 0x85, 0xc0, 0x79, 0x00, 0x4c, 0x8b, 0x15],
+      &[0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_ea5dd17704f7: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_ea5dd17704f7,
+  super::specs_011::ABI_ea5dd17704f7,
+  super::layouts_004::Layout_1627532a99b8,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0xe8, 0x00, 0x00, 0x00, 0x00, 0xc6, 0x43, 0x2d, 0x00],
+      &[0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_95d9071a4e9f: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_95d9071a4e9f,
+  super::specs_011::ABI_95d9071a4e9f,
+  super::layouts_004::Layout_1627532a99b8,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 0x00, 0x48, 0x89, 0x68, 0x00, 0x48, 0x89, 0x70, 0x00, 0x57, 0x41, 0x54,
+        0x41, 0x56, 0x48, 0x83, 0xec, 0x00, 0x4c, 0x89, 0x78
+      ],
+      &[
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_6c89e70fe760: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_6c89e70fe760,
+  super::specs_011::ABI_6c89e70fe760,
+  super::layouts_004::Layout_1627532a99b8,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x83, 0xfa, 0x3c, 0x73, 0x00, 0x53, 0x48, 0x83, 0xec, 0x30, 0x48, 0x8b, 0xd9
+      ],
+      &[
+        0xff, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_b156e2421785: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_b156e2421785,
+  super::specs_011::ABI_b156e2421785,
+  super::layouts_005::Layout_771e78f51c50,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0x48, 0x83, 0xec, 0x38, 0xb8, 0x00, 0x00, 0x00, 0x00, 0x66, 0x3b, 0xd0],
+      &[0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_3bb145a54a4f: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_3bb145a54a4f,
+  super::specs_011::ABI_3bb145a54a4f,
+  super::layouts_005::Layout_49fddba4bd59,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0xe8, 0x00, 0x00, 0x00, 0x00, 0x84, 0xc0, 0x74, 0x1a, 0x8b, 0xcb],
+      &[0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_9b306cb92e5d: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_9b306cb92e5d,
+  super::specs_011::ABI_9b306cb92e5d,
+  super::layouts_005::Layout_49fddba4bd59,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0xe8, 0x00, 0x00, 0x00, 0x00, 0x89, 0x6e, 0x58],
+      &[0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_6689c7e03678: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_6689c7e03678,
+  super::specs_011::ABI_6689c7e03678,
+  super::layouts_005::Layout_49fddba4bd59,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0xe8, 0x00, 0x00, 0x00, 0x00, 0xe9, 0x00, 0x00, 0x00, 0x00, 0x8b, 0x44, 0x24, 0x00, 0xb9
+      ],
+      &[
+        0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x00, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_24b6b1b5c2a0: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_24b6b1b5c2a0,
+  super::specs_011::ABI_24b6b1b5c2a0,
+  super::layouts_005::Layout_6c5b49521b87,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x83, 0xfa, 0x00, 0x77, 0x00, 0x48, 0x63, 0xc2, 0x0f, 0xb7, 0x84, 0x41, 0x00, 0x00, 0x00, 0x00, 0xc3, 0x33,
+        0xc0, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xc7, 0x81
+      ],
+      &[
+        0xff, 0xff, 0x00, 0xff, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_b2f1ce003d20: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_b2f1ce003d20,
+  super::specs_011::ABI_b2f1ce003d20,
+  super::layouts_005::Layout_6c5b49521b87,
+  BindingRoute::Static(StaticRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x48, 0x8d, 0x0d, 0x00, 0x00, 0x00, 0x00, 0xe8, 0x00, 0x00, 0x00, 0x00, 0x04, 0x30, 0xff, 0xc3
+      ],
+      &[
+        0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Explicit { offsets: &[3u16] }),
+    indirection: StaticIndirection::Address,
+    length: 2120u64
+  })
+);
+
+pub static ENTRY_0a973e068223: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_0a973e068223,
+  super::specs_011::ABI_0a973e068223,
+  super::layouts_005::Layout_6c5b49521b87,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0xe8, 0x00, 0x00, 0x00, 0x00, 0x04, 0x30, 0xff, 0xc3],
+      &[0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_a20a4af2fd13: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_a20a4af2fd13,
+  super::specs_011::ABI_a20a4af2fd13,
+  super::layouts_005::Layout_6c5b49521b87,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x44, 0x8b, 0xc2, 0x4c, 0x8b, 0xc9, 0x81, 0xfa, 0x00, 0x00, 0x00, 0x00, 0x72
+      ],
+      &[
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_cd747ccdf5b8: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_cd747ccdf5b8,
+  super::specs_011::ABI_cd747ccdf5b8,
+  super::layouts_005::Layout_6c5b49521b87,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x48, 0x89, 0x5c, 0x24, 0x00, 0x48, 0x89, 0x7c, 0x24, 0x00, 0x48, 0x2b, 0xd1, 0x48, 0x8d, 0x81
+      ],
+      &[
+        0xff, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_e459000d987c: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_e459000d987c,
+  super::specs_011::ABI_e459000d987c,
+  super::layouts_005::Layout_6c5b49521b87,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0xc7, 0x81, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x89, 0x91, 0x00, 0x00, 0x00, 0x00, 0x44, 0x89,
+        0x81
+      ],
+      &[
+        0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff,
+        0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_830fd5579ec2: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_830fd5579ec2,
+  super::specs_011::ABI_830fd5579ec2,
+  super::layouts_005::Layout_6c5b49521b87,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0xe8, 0x00, 0x00, 0x00, 0x00, 0x41, 0xc6, 0x44, 0x24, 0x00, 0x00, 0xe9, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8d,
+        0x4f, 0x00, 0xe8, 0x00, 0x00, 0x00, 0x00, 0x88, 0x43
+      ],
+      &[
+        0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff,
+        0xff, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_b418ecee226c: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_b418ecee226c,
+  super::specs_011::ABI_b418ecee226c,
+  super::layouts_005::Layout_6c5b49521b87,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0x48, 0x83, 0xec, 0x00, 0x33, 0xd2, 0x38, 0x91],
+      &[0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_07fbea2329af: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_07fbea2329af,
+  super::specs_011::ABI_07fbea2329af,
+  super::layouts_005::Layout_6c5b49521b87,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0xe8, 0x00, 0x00, 0x00, 0x00, 0x8b, 0xc3, 0x48, 0x8b, 0x5c, 0x24, 0x00, 0x48, 0x8b, 0x74, 0x24, 0x00, 0x48,
+        0x83, 0xc4, 0x20, 0x5f, 0xc3, 0x83, 0xf8, 0x02
+      ],
+      &[
+        0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_c1e8482476a3: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_c1e8482476a3,
+  super::specs_011::ABI_c1e8482476a3,
+  super::layouts_005::Layout_6c5b49521b87,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0xe8, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8d, 0x54, 0x24, 0x00, 0xc6, 0x86],
+      &[0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_d8e394791346: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_d8e394791346,
+  super::specs_011::ABI_d8e394791346,
+  super::layouts_005::Layout_6c5b49521b87,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0xe8, 0x00, 0x00, 0x00, 0x00, 0xc6, 0x45, 0x00, 0x00, 0x45, 0x33, 0xf6],
+      &[0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_a337d1dcd96d: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_a337d1dcd96d,
+  super::specs_011::ABI_a337d1dcd96d,
+  super::layouts_005::Layout_6c5b49521b87,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0xe8, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8b, 0x0d, 0x00, 0x00, 0x00, 0x00, 0xe8, 0x00, 0x00, 0x00, 0x00, 0x48,
+        0x8b, 0xc8, 0x00, 0x00, 0x00, 0xff, 0x52, 0x00, 0x8b, 0x54, 0x24, 0x00, 0x48, 0x8b, 0xc8
+      ],
+      &[
+        0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff,
+        0xff, 0xff, 0x00, 0x00, 0x00, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_3fc8e315bc3a: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_3fc8e315bc3a,
+  super::specs_011::ABI_3fc8e315bc3a,
+  super::layouts_005::Layout_2d41158d2f6e,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0xe8, 0x00, 0x00, 0x00, 0x00, 0x84, 0xc0, 0x74, 0x00, 0x38, 0x1d],
+      &[0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_052c8614ce59: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_052c8614ce59,
+  super::specs_011::ABI_052c8614ce59,
+  super::layouts_005::Layout_2d41158d2f6e,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x88, 0x11, 0x80, 0xfa, 0x01, 0x75, 0x00, 0x48, 0x8b, 0x0d, 0x00, 0x00, 0x00, 0x00, 0x48, 0x85, 0xc9, 0x74,
+        0x00, 0x38, 0x15, 0x00, 0x00, 0x00, 0x00, 0x74, 0x00, 0x48, 0x81, 0xc1, 0x00, 0x00, 0x00, 0x00
+      ],
+      &[
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff,
+        0x00, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_1f173884be01: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_1f173884be01,
+  super::specs_011::ABI_1f173884be01,
+  super::layouts_005::Layout_2d41158d2f6e,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0xe8, 0x00, 0x00, 0x00, 0x00, 0xb0, 0x00, 0xeb, 0x00, 0x48, 0x8d, 0x0d],
+      &[0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_947eb50889a7: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_947eb50889a7,
+  super::specs_011::ABI_947eb50889a7,
+  super::layouts_005::Layout_2d41158d2f6e,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0xe8, 0x00, 0x00, 0x00, 0x00, 0xeb, 0x00, 0xf6, 0x87, 0x00, 0x00, 0x00, 0x00, 0x00, 0x75
+      ],
+      &[
+        0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_65a7749a23b2: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_65a7749a23b2,
+  super::specs_011::ABI_65a7749a23b2,
+  super::layouts_005::Layout_7f5400e60613,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0xe8, 0x00, 0x00, 0x00, 0x00, 0x84, 0xc0, 0x75, 0x0f, 0x85, 0xdb],
+      &[0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_063d61453d7a: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_063d61453d7a,
+  super::specs_011::ABI_063d61453d7a,
+  super::layouts_005::Layout_7f5400e60613,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0xe8, 0x00, 0x00, 0x00, 0x00, 0x45, 0x33, 0xe4, 0x41, 0xc6, 0x46, 0x00, 0x00, 0x4d, 0x89, 0x66
+      ],
+      &[
+        0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0xff, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_fcb6f72b88db: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_fcb6f72b88db,
+  super::specs_011::ABI_fcb6f72b88db,
+  super::layouts_005::Layout_7f5400e60613,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0xe8, 0x00, 0x00, 0x00, 0x00, 0x33, 0xf6, 0x40, 0xb5, 0x00, 0x89, 0xb3],
+      &[0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_b97596623155: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_b97596623155,
+  super::specs_011::ABI_b97596623155,
+  super::layouts_005::Layout_ae0b351d4074,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[0x40, 0x53, 0x48, 0x83, 0xec, 0x00, 0x48, 0x8b, 0xda, 0x0f, 0xb6, 0x52],
+      &[0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_84ac59b975b5: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_84ac59b975b5,
+  super::specs_011::ABI_84ac59b975b5,
+  super::layouts_005::Layout_ae0b351d4074,
+  BindingRoute::Static(StaticRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x48, 0x8d, 0x0d, 0x00, 0x00, 0x00, 0x00, 0xc6, 0x40, 0x00, 0x00, 0xe8, 0x00, 0x00, 0x00, 0x00, 0xc6, 0x43
+      ],
+      &[
+        0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Explicit { offsets: &[3u16] }),
+    indirection: StaticIndirection::Address,
+    length: 496u64
+  })
+);
+
+pub static ENTRY_db5fa7995300: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_db5fa7995300,
+  super::specs_011::ABI_db5fa7995300,
+  super::layouts_005::Layout_ae0b351d4074,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x40, 0x53, 0x48, 0x81, 0xec, 0x80, 0x0f, 0x00, 0x00, 0x48, 0x8b, 0x05, 0x00, 0x00, 0x00, 0x00, 0x48, 0x33,
+        0xc4, 0x48, 0x89, 0x84, 0x24, 0x70, 0x0f, 0x00, 0x00, 0x48, 0x8b, 0x0d, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8b,
+        0xda, 0xe8, 0x00, 0x00, 0x00, 0x00, 0x45, 0x33, 0xc9, 0xc7, 0x44, 0x24, 0x20, 0x00, 0x00, 0x00, 0x00, 0x45,
+        0x33, 0xc0, 0x48, 0xc7, 0x44, 0x24, 0x28, 0x20, 0x00, 0x00, 0x00, 0x48, 0x8d, 0x54, 0x24, 0x20, 0x48, 0x89,
+        0x5c, 0x24, 0x40, 0x48, 0x8b, 0xc8, 0xc7, 0x44, 0x24, 0x48, 0x01, 0x00, 0x00, 0x00
+      ],
+      &[
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff,
+        0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_a9d4540bea59: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_a9d4540bea59,
+  super::specs_011::ABI_a9d4540bea59,
+  super::layouts_005::Layout_ae0b351d4074,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x40, 0x53, 0x48, 0x81, 0xec, 0x80, 0x0f, 0x00, 0x00, 0x48, 0x8b, 0x05, 0x00, 0x00, 0x00, 0x00, 0x48, 0x33,
+        0xc4, 0x48, 0x89, 0x84, 0x24, 0x70, 0x0f, 0x00, 0x00, 0x48, 0x8b, 0x0d, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8b,
+        0xda, 0xe8, 0x00, 0x00, 0x00, 0x00, 0x8b, 0x4b, 0x78, 0x48, 0x8d, 0x54, 0x24, 0x20, 0x48, 0x89, 0x4c, 0x24,
+        0x40, 0x45, 0x33, 0xc9, 0x48, 0x8b, 0xc8, 0xc7, 0x44, 0x24, 0x20, 0x00, 0x00, 0x00, 0x00, 0x45, 0x33, 0xc0,
+        0x48, 0xc7, 0x44, 0x24, 0x28, 0x20, 0x00, 0x00, 0x00, 0xc7, 0x44, 0x24, 0x48, 0x01, 0x00, 0x00, 0x00
+      ],
+      &[
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff,
+        0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);
+
+pub static ENTRY_05620931f636: BindingEntry = BindingEntry::new(
+  super::specs_011::ID_05620931f636,
+  super::specs_011::ABI_05620931f636,
+  super::layouts_005::Layout_ae0b351d4074,
+  BindingRoute::Direct(DirectRoute {
+    module_id: super::PINNED_MODULE_ID,
+    signature: Signature::new(
+      &[
+        0x48, 0x81, 0xec, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8b, 0x05, 0x00, 0x00, 0x00, 0x00, 0x48, 0x33, 0xc4, 0x48,
+        0x89, 0x84, 0x24, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8b, 0x0d, 0x00, 0x00, 0x00, 0x00, 0xe8, 0x00, 0x00, 0x00,
+        0x00, 0x8b, 0x0d
+      ],
+      &[
+        0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00,
+        0x00, 0xff, 0xff
+      ]
+    )
+    .with_follow(RelativeFollow::Auto),
+    domain: TargetDomain::MainExecutable
+  })
+);

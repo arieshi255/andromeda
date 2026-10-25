@@ -6,6 +6,7 @@ members = [
   "andromeda-entry",
   "andromeda-common",
   "andromeda-abi",
+  "andromeda-native",
   "andromeda-sdk",
   "andromeda-ffxiv-api",
   "andromeda-ffxiv-sdk",

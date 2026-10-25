@@ -1,0 +1,36 @@
+//! Hierarchical reexports for generated native hook bindings.
+
+pub use crate::native::hook_bindings::bindings_083::Binding_1c31f12a8692Fn as enforce_skeleton_constraints_local_space_1c31f12a86Fn;
+pub use crate::native::hook_bindings::bindings_083::Binding_1c31f12a8692Fn;
+pub use crate::native::hook_bindings::bindings_083::Binding_4a45e31726ffFn as get_synced_pose_model_space_4a45e31726Fn;
+pub use crate::native::hook_bindings::bindings_083::Binding_4a45e31726ffFn;
+pub use crate::native::hook_bindings::bindings_083::Binding_4cdad164396fFn as sync_local_space_4cdad16439Fn;
+pub use crate::native::hook_bindings::bindings_083::Binding_4cdad164396fFn;
+pub use crate::native::hook_bindings::bindings_083::Binding_30e4d66d1caaFn as set_pose_model_space_30e4d66d1cFn;
+pub use crate::native::hook_bindings::bindings_083::Binding_30e4d66d1caaFn;
+pub use crate::native::hook_bindings::bindings_083::Binding_52b802163c63Fn as get_synced_pose_local_space_52b802163cFn;
+pub use crate::native::hook_bindings::bindings_083::Binding_52b802163c63Fn;
+pub use crate::native::hook_bindings::bindings_083::Binding_00669fc7a39bFn as set_to_reference_pose_00669fc7a3Fn;
+pub use crate::native::hook_bindings::bindings_083::Binding_00669fc7a39bFn;
+pub use crate::native::hook_bindings::bindings_083::Binding_824feb5e15b7Fn as access_synced_pose_local_space_824feb5e15Fn;
+pub use crate::native::hook_bindings::bindings_083::Binding_824feb5e15b7Fn;
+pub use crate::native::hook_bindings::bindings_083::Binding_886e65c4e779Fn as enforce_skeleton_constraints_model_space_886e65c4e7Fn;
+pub use crate::native::hook_bindings::bindings_083::Binding_886e65c4e779Fn;
+pub use crate::native::hook_bindings::bindings_083::Binding_73450403ecd8Fn as set_pose_local_space_73450403ecFn;
+pub use crate::native::hook_bindings::bindings_083::Binding_73450403ecd8Fn;
+pub use crate::native::hook_bindings::bindings_083::Binding_b13c3fd10f64Fn as access_bone_local_space_b13c3fd10fFn;
+pub use crate::native::hook_bindings::bindings_083::Binding_b13c3fd10f64Fn;
+pub use crate::native::hook_bindings::bindings_083::Binding_bb990af4bfb2Fn as access_synced_pose_model_space_bb990af4bfFn;
+pub use crate::native::hook_bindings::bindings_083::Binding_bb990af4bfb2Fn;
+pub use crate::native::hook_bindings::bindings_083::Binding_dcffd844cfdeFn as calculate_bone_model_space_dcffd844cfFn;
+pub use crate::native::hook_bindings::bindings_083::Binding_dcffd844cfdeFn;
+pub use crate::native::hook_bindings::bindings_083::Binding_df2b6060f01bFn as check_pose_validity_df2b6060f0Fn;
+pub use crate::native::hook_bindings::bindings_083::Binding_df2b6060f01bFn;
+pub use crate::native::hook_bindings::bindings_083::Binding_f7b98b7d9306Fn as sync_model_space_f7b98b7d93Fn;
+pub use crate::native::hook_bindings::bindings_083::Binding_f7b98b7d9306Fn;
+pub use crate::native::hook_bindings::bindings_083::Binding_f8c2e4ca8290Fn as get_model_space_aabb_f8c2e4ca82Fn;
+pub use crate::native::hook_bindings::bindings_083::Binding_f8c2e4ca8290Fn;
+pub use crate::native::hook_bindings::bindings_083::Binding_f39914ec5891Fn as check_pose_transforms_validity_f39914ec58Fn;
+pub use crate::native::hook_bindings::bindings_083::Binding_f39914ec5891Fn;
+pub use crate::native::hook_bindings::bindings_083::Binding_fd3da27759e4Fn as access_unsynced_pose_local_space_fd3da27759Fn;
+pub use crate::native::hook_bindings::bindings_083::Binding_fd3da27759e4Fn;

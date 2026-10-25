@@ -1,9 +1,11 @@
 # Third-Party Notices
 
 This project uses the following third-party works as **sources of reference data** for the
-FFXIV adapter. No dependency source code is vendored or redistributed; the adapter reads game
-memory via a discrete read-only copy using the pinned layouts, offsets, and signature masks
-recorded in `docs/references/ffxiv-client-structs.md`.
+FFXIV API. A read-only clone of FFXIVClientStructs is retained at
+`.slim/clonedeps/repos/aers__FFXIVClientStructs` and recorded in `.slim/clonedeps.json`.
+`andromeda-ffxiv-api` owns the native Rust declarations and derived layout data, with the MIT
+notice below; it does not wholesale-vendor the upstream C# source. The gated adapter consumes
+that API surface and does not own its declarations.
 
 ## FFXIVClientStructs
 

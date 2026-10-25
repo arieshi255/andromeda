@@ -1,0 +1,30 @@
+//! Hierarchical reexports for generated native hook bindings.
+
+pub use crate::native::hook_bindings::bindings_037::Binding_2cc1b2bb26daFn as get_data_2cc1b2bb26Fn;
+pub use crate::native::hook_bindings::bindings_037::Binding_2cc1b2bb26daFn;
+pub use crate::native::hook_bindings::bindings_037::Binding_36ddfb6c1311Fn as finish_load_36ddfb6c13Fn;
+pub use crate::native::hook_bindings::bindings_037::Binding_36ddfb6c1311Fn;
+pub use crate::native::hook_bindings::bindings_037::Binding_65ba7cb50741Fn as inc_ref_65ba7cb507Fn;
+pub use crate::native::hook_bindings::bindings_037::Binding_65ba7cb50741Fn;
+pub use crate::native::hook_bindings::bindings_037::Binding_091e36c86eddFn as dec_ref_091e36c86eFn;
+pub use crate::native::hook_bindings::bindings_037::Binding_091e36c86eddFn;
+pub use crate::native::hook_bindings::bindings_037::Binding_726e1691fcbaFn as close_726e1691fcFn;
+pub use crate::native::hook_bindings::bindings_037::Binding_726e1691fcbaFn;
+pub use crate::native::hook_bindings::bindings_037::Binding_a0a1d1752781Fn as get_handle_size_a0a1d17527Fn;
+pub use crate::native::hook_bindings::bindings_037::Binding_a0a1d1752781Fn;
+pub use crate::native::hook_bindings::bindings_037::Binding_b21f9ab4b286Fn as get_blob_alignment_b21f9ab4b2Fn;
+pub use crate::native::hook_bindings::bindings_037::Binding_b21f9ab4b286Fn;
+pub use crate::native::hook_bindings::bindings_037::Binding_c1abad251bceFn as get_user_data_c1abad251bFn;
+pub use crate::native::hook_bindings::bindings_037::Binding_c1abad251bceFn;
+pub use crate::native::hook_bindings::bindings_037::Binding_f9f287aa9548Fn as get_length_f9f287aa95Fn;
+pub use crate::native::hook_bindings::bindings_037::Binding_f9f287aa9548Fn;
+pub use crate::native::hook_bindings::bindings_038::Binding_8c4911c38d42Fn as read_8c4911c38dFn;
+pub use crate::native::hook_bindings::bindings_038::Binding_8c4911c38d42Fn;
+pub use crate::native::hook_bindings::bindings_038::Binding_624670d70bd8Fn as reread_624670d70bFn;
+pub use crate::native::hook_bindings::bindings_038::Binding_624670d70bd8Fn;
+pub use crate::native::hook_bindings::bindings_038::Binding_090510351431Fn as load_into_kernel_0905103514Fn;
+pub use crate::native::hook_bindings::bindings_038::Binding_090510351431Fn;
+pub use crate::native::hook_bindings::bindings_038::Binding_bf7ef1037698Fn as load_bf7ef10376Fn;
+pub use crate::native::hook_bindings::bindings_038::Binding_bf7ef1037698Fn;
+pub use crate::native::hook_bindings::bindings_038::Binding_dc16f46df2c1Fn as load_dependent_resources_dc16f46df2Fn;
+pub use crate::native::hook_bindings::bindings_038::Binding_dc16f46df2c1Fn;

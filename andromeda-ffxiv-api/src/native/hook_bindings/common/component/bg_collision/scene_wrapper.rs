@@ -1,0 +1,36 @@
+//! Hierarchical reexports for generated native hook bindings.
+
+pub use crate::native::hook_bindings::bindings_063::Binding_0bb8fdc30777Fn as add_collider_mesh_cylinder_0bb8fdc307Fn;
+pub use crate::native::hook_bindings::bindings_063::Binding_0bb8fdc30777Fn;
+pub use crate::native::hook_bindings::bindings_063::Binding_1c0e58edddbdFn as set_streaming_sphere_1c0e58edddFn;
+pub use crate::native::hook_bindings::bindings_063::Binding_1c0e58edddbdFn;
+pub use crate::native::hook_bindings::bindings_063::Binding_6cc923504f38Fn as update_colliders_6cc923504fFn;
+pub use crate::native::hook_bindings::bindings_063::Binding_6cc923504f38Fn;
+pub use crate::native::hook_bindings::bindings_063::Binding_09b28b62acd2Fn as add_collider_cylinder_09b28b62acFn;
+pub use crate::native::hook_bindings::bindings_063::Binding_09b28b62acd2Fn;
+pub use crate::native::hook_bindings::bindings_063::Binding_076bd7066994Fn as add_collider_plane_two_sided_076bd70669Fn;
+pub use crate::native::hook_bindings::bindings_063::Binding_076bd7066994Fn;
+pub use crate::native::hook_bindings::bindings_063::Binding_82da705de974Fn as execute_for_each_intersecting_82da705de9Fn;
+pub use crate::native::hook_bindings::bindings_063::Binding_82da705de974Fn;
+pub use crate::native::hook_bindings::bindings_063::Binding_84dd94b08e4cFn as find_containing_colliders_84dd94b08eFn;
+pub use crate::native::hook_bindings::bindings_063::Binding_84dd94b08e4cFn;
+pub use crate::native::hook_bindings::bindings_063::Binding_94c1a0bf203eFn as add_collider_plane_94c1a0bf20Fn;
+pub use crate::native::hook_bindings::bindings_063::Binding_94c1a0bf203eFn;
+pub use crate::native::hook_bindings::bindings_063::Binding_277bd88c1699Fn as add_collider_box_277bd88c16Fn;
+pub use crate::native::hook_bindings::bindings_063::Binding_277bd88c1699Fn;
+pub use crate::native::hook_bindings::bindings_063::Binding_2752bd989857Fn as clear_2752bd9898Fn;
+pub use crate::native::hook_bindings::bindings_063::Binding_2752bd989857Fn;
+pub use crate::native::hook_bindings::bindings_063::Binding_a9dce6c5aba3Fn as has_loading_colliders_a9dce6c5abFn;
+pub use crate::native::hook_bindings::bindings_063::Binding_a9dce6c5aba3Fn;
+pub use crate::native::hook_bindings::bindings_063::Binding_acc51c13db85Fn as remove_collider_acc51c13dbFn;
+pub use crate::native::hook_bindings::bindings_063::Binding_acc51c13db85Fn;
+pub use crate::native::hook_bindings::bindings_063::Binding_b52efc285635Fn as add_collider_sphere_b52efc2856Fn;
+pub use crate::native::hook_bindings::bindings_063::Binding_b52efc285635Fn;
+pub use crate::native::hook_bindings::bindings_063::Binding_cc5f7d43b01dFn as raycast_cc5f7d43b0Fn;
+pub use crate::native::hook_bindings::bindings_063::Binding_cc5f7d43b01dFn;
+pub use crate::native::hook_bindings::bindings_063::Binding_cd897169789eFn as add_collider_streamed_cd89716978Fn;
+pub use crate::native::hook_bindings::bindings_063::Binding_cd897169789eFn;
+pub use crate::native::hook_bindings::bindings_063::Binding_cea4d491a890Fn as add_collider_mesh_cea4d491a8Fn;
+pub use crate::native::hook_bindings::bindings_063::Binding_cea4d491a890Fn;
+pub use crate::native::hook_bindings::bindings_063::Binding_f7b7225f4441Fn as find_containing_colliders_check_layer_f7b7225f44Fn;
+pub use crate::native::hook_bindings::bindings_063::Binding_f7b7225f4441Fn;

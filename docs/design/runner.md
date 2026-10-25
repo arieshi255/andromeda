@@ -81,6 +81,36 @@ host's confirmed display is `WAYLAND_DISPLAY=wayland-1` with
 window, never an unrelated active window or the full user desktop. Historical
 Xvfb probes are not current visual acceptance evidence.
 
+## MinHook relative-displacement regression
+
+The framework-mode runner panic was traced to `min_hook_rs` 2.1.0's
+overflow-checked addition after casting a negative RIP-relative `i32`
+displacement to `u64` while creating the Present hook trampoline. All five
+workspace consumers now require 2.2.1. The regression test
+`andromeda-common/tests/minhook_relative.rs` places its data word before an
+owned executable `mov eax, [rip + disp32]; ret` fixture and asserts the real
+trampoline, enabled detour result/counter, and disabled original result. It
+does not claim that every MinHook relocation path is proven; in particular,
+the 2.2.1 `new_disp` cast is not a range check.
+
+The old-version failure is separately established by the reproduced
+`target/runner-panic-parent/` framework-mode log (the 2.1.0 trampoline panic),
+and by `scripts/check-minhook-relative.sh`, whose isolated 2.1.0 harness fails
+with that overflow while the 2.2.1 workspace fixture passes. After rebuilding
+both payload and runner, standalone and framework-mode debug runs each rendered
+five D3D11 frames and exited zero with `cleanup=true returned=true`; framework
+mode also reported `framework_loaded=true`. Logs are under
+`target/runner-panic-parent/`. No runner backend, graphics hook policy, or
+failed-resident behavior is changed by this dependency-only fix.
+
+Shared verification also passed 35 common, 16 bootstrap, and 9 runner Wine tests,
+the two-profile native hook fixture and its expected-failing skip-enable mutant,
+workspace/opt-in checks, formatting, and architecture guards. All five MinHook
+consumers passed MSVC Rust test-graph checks. An additional MSVC runner cross-check
+was blocked by the vendored Sokol C build's Linux-target selection and missing
+D3D11 headers on this host; that toolchain limitation is separate from the
+reproduced and fixed Windows GNU/Wine panic.
+
 Wine/software-driver evidence is not native Windows/game validation. The
 feasibility spike's forced exit from cleanup proved only context/frame activity;
 normal application teardown is a required implementation gate.

@@ -1,0 +1,12 @@
+[package]
+name = "andromeda-native"
+version = "0.1.0"
+edition = "2024"
+description = "Game-independent native binding and lifecycle contracts"
+license = "MIT"
+
+[dependencies]
+
+[lib]
+name = "andromeda_native"
+path = "src/lib.rs"

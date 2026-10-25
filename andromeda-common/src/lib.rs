@@ -7,6 +7,7 @@ pub mod bootstrap;
 pub mod config;
 pub mod errors;
 pub mod exports;
+pub mod native_api;
 pub mod services;
 pub mod utils;
 

@@ -4,10 +4,11 @@
 The guard intentionally has no third-party dependencies.  It discovers Rust
 workspace members from the root Cargo.toml rather than maintaining a crate
 allowlist, and scans these maintained roots (de-duplicated): every discovered
-workspace member directory, ``examples/``, and ``scripts/``.  Physical-line
+workspace member directory, ``examples/``, ``scripts/``, and ``tools/``.
+Physical-line
 checking covers exactly these extensions: ``.rs``, ``.c``, ``.h``, ``.cc``,
-``.cpp``, ``.cxx``, ``.hpp``, ``.py``, ``.sh``, ``.bash``, ``.ps1``, ``.bat``,
-and ``.cmd``.  The only excluded directory names inside those maintained
+``.cpp``, ``.cxx``, ``.hpp``, ``.cs``, ``.py``, ``.sh``, ``.bash``, ``.ps1``, ``.bat``,
+and ``.cmd``.  Maintained first-party tooling under ``tools/`` is included. The only excluded directory names inside those maintained
 roots are the verified generated/package sets ``.git``, ``target``, and
 ``node_modules``.  There is no blanket ``vendor``, ``third_party``,
 ``external``, ``extern``, or ``libmem`` exclusion: those names can contain
@@ -50,7 +51,7 @@ except ModuleNotFoundError:  # pragma: no cover - Python 3.11 is required by CI.
 
 MAX_PHYSICAL_LINES = 2_000
 SOURCE_EXTENSIONS = frozenset({
-  ".rs", ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".py", ".sh", ".bash", ".ps1", ".bat", ".cmd"
+  ".rs", ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".cs", ".py", ".sh", ".bash", ".ps1", ".bat", ".cmd"
 })
 EXCLUDED_DIR_NAMES = frozenset({
   ".git", "target", "node_modules"
@@ -169,7 +170,10 @@ def _walk_files(directory: Path) -> Iterator[Path]:
 
 def discover_source_files(root: Path, packages: Iterable[WorkspacePackage]) -> tuple[Path, ...]:
   roots = [package.directory for package in packages]
-  roots.extend((root / "examples", root / "scripts"))
+  # First-party tooling is maintained source.  The pinned external clone is
+  # deliberately not a root and has no guard exemption; it is only an input
+  # to the extractor.
+  roots.extend((root / "examples", root / "scripts", root / "tools"))
   files: set[Path] = set()
   for directory in roots:
     files.update(path.resolve() for path in _walk_files(directory))
@@ -435,8 +439,9 @@ def _is_concrete_game(name: str) -> bool:
 
 GENERIC_ALLOWED_INTERNAL_EDGES = {
   "andromeda-abi": frozenset(),
+  "andromeda-native": frozenset(),
   "andromeda-sdk": frozenset({"andromeda-abi"}),
-  "andromeda-common": frozenset({"andromeda-abi"}),
+  "andromeda-common": frozenset({"andromeda-abi", "andromeda-native"}),
   "andromeda-entry": frozenset({"andromeda-common", "andromeda-abi"}),
   "andromeda-lib": frozenset({"andromeda-abi", "andromeda-common"}),
   "andromeda-runner": frozenset({"andromeda-common"}),
@@ -445,11 +450,11 @@ GENERIC_ALLOWED_INTERNAL_EDGES = {
 
 def _allowed_concrete_internal_edges(source: str) -> frozenset[str] | None:
   if source.startswith("andromeda-adapter-"):
-    return frozenset({"andromeda-common", "andromeda-abi", "andromeda-ffxiv-api"})
+    return frozenset({"andromeda-common", "andromeda-abi", "andromeda-native", "andromeda-ffxiv-api"})
   if source.startswith("andromeda-bootstrap-"):
     return frozenset({"andromeda-common", "andromeda-abi"})
   if source.startswith("andromeda-ffxiv-api"):
-    return frozenset({"andromeda-abi"})
+    return frozenset({"andromeda-abi", "andromeda-native"})
   if source.startswith("andromeda-ffxiv-sdk"):
     return frozenset({"andromeda-sdk", "andromeda-abi", "andromeda-ffxiv-api"})
   return None
@@ -604,6 +609,22 @@ class GuardSelfTests(unittest.TestCase):
       "crate/src/lib.rs": "// comments and tests are included in the physical-line count\npub fn fixture() {}\n",
     })
     self.assertEqual(run(root), 0)
+
+  def test_tools_csharp_and_script_native_fixtures_are_maintained(self) -> None:
+    root = self._fixture({
+      "crate/Cargo.toml": "[package]\nname = 'fixture'\nversion = '0.1.0'\n",
+      "crate/src/lib.rs": "pub fn fixture() {}\n",
+      "tools/example/Model.cs": "public sealed class Model {}\n",
+      "scripts/ffxiv-api-coverage/example.rs": "fn fixture() {}\n",
+      "scripts/ffxiv-api-coverage/example.c": "int fixture(void) { return 0; }\n",
+      ".slim/clonedeps/pinned/External.cs": "// external input, not maintained tooling\n",
+    })
+    packages = discover_workspace_packages(root)
+    files = {relative_path(root, path) for path in discover_source_files(root, packages)}
+    self.assertIn("tools/example/Model.cs", files)
+    self.assertIn("scripts/ffxiv-api-coverage/example.rs", files)
+    self.assertIn("scripts/ffxiv-api-coverage/example.c", files)
+    self.assertNotIn(".slim/clonedeps/pinned/External.cs", files)
 
   def test_new_workspace_glob_member_is_discovered(self) -> None:
     root = self._fixture({
@@ -768,8 +789,8 @@ class GuardSelfTests(unittest.TestCase):
 def main(argv: list[str] | None = None) -> int:
   parser = argparse.ArgumentParser(
     description="Check maintained first-party source files (exact extensions/roots are documented in this script's module help).",
-    epilog="Roots: discovered Cargo workspace member directories, examples/, scripts/. "
-           "Extensions: .rs .c .h .cc .cpp .cxx .hpp .py .sh .bash .ps1 .bat .cmd. "
+    epilog="Roots: discovered Cargo workspace member directories, examples/, scripts/, tools/. "
+           "Extensions: .rs .c .h .cc .cpp .cxx .hpp .cs .py .sh .bash .ps1 .bat .cmd. "
            "Excluded directory names: .git target node_modules. Vendor/libmem/external-like names are scanned when under maintained roots.",
   )
   parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent, help="repository root")

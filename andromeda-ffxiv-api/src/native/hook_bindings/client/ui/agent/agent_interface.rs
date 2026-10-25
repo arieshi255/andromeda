@@ -1,0 +1,34 @@
+//! Hierarchical reexports for generated native hook bindings.
+
+pub use crate::native::hook_bindings::bindings_044::Binding_0c9a9c1605f0Fn as hide_0c9a9c1605Fn;
+pub use crate::native::hook_bindings::bindings_044::Binding_0c9a9c1605f0Fn;
+pub use crate::native::hook_bindings::bindings_044::Binding_2eaaee723136Fn as is_addon_shown_2eaaee7231Fn;
+pub use crate::native::hook_bindings::bindings_044::Binding_2eaaee723136Fn;
+pub use crate::native::hook_bindings::bindings_044::Binding_4e19b6b517bdFn as hide_addon_4e19b6b517Fn;
+pub use crate::native::hook_bindings::bindings_044::Binding_4e19b6b517bdFn;
+pub use crate::native::hook_bindings::bindings_044::Binding_4eb0e7719b6eFn as is_addon_hidden_4eb0e7719bFn;
+pub use crate::native::hook_bindings::bindings_044::Binding_4eb0e7719b6eFn;
+pub use crate::native::hook_bindings::bindings_044::Binding_6a39d826cfcfFn as show_addon_6a39d826cfFn;
+pub use crate::native::hook_bindings::bindings_044::Binding_6a39d826cfcfFn;
+pub use crate::native::hook_bindings::bindings_044::Binding_7a66f52f84fcFn as focus_addon_7a66f52f84Fn;
+pub use crate::native::hook_bindings::bindings_044::Binding_7a66f52f84fcFn;
+pub use crate::native::hook_bindings::bindings_044::Binding_7f5e845110e3Fn as is_agent_active_7f5e845110Fn;
+pub use crate::native::hook_bindings::bindings_044::Binding_7f5e845110e3Fn;
+pub use crate::native::hook_bindings::bindings_044::Binding_8efd28160c46Fn as update_8efd28160cFn;
+pub use crate::native::hook_bindings::bindings_044::Binding_8efd28160c46Fn;
+pub use crate::native::hook_bindings::bindings_044::Binding_10d32a5e951aFn as get_addon_id_10d32a5e95Fn;
+pub use crate::native::hook_bindings::bindings_044::Binding_10d32a5e951aFn;
+pub use crate::native::hook_bindings::bindings_044::Binding_374cf77926baFn as on_level_change_374cf77926Fn;
+pub use crate::native::hook_bindings::bindings_044::Binding_374cf77926baFn;
+pub use crate::native::hook_bindings::bindings_044::Binding_483bc17aed59Fn as show_483bc17aedFn;
+pub use crate::native::hook_bindings::bindings_044::Binding_483bc17aed59Fn;
+pub use crate::native::hook_bindings::bindings_044::Binding_59213380c500Fn as show_from_lua_59213380c5Fn;
+pub use crate::native::hook_bindings::bindings_044::Binding_59213380c500Fn;
+pub use crate::native::hook_bindings::bindings_044::Binding_78999910e2b9Fn as is_addon_ready_78999910e2Fn;
+pub use crate::native::hook_bindings::bindings_044::Binding_78999910e2b9Fn;
+pub use crate::native::hook_bindings::bindings_044::Binding_47971156325dFn as on_class_job_change_4797115632Fn;
+pub use crate::native::hook_bindings::bindings_044::Binding_47971156325dFn;
+pub use crate::native::hook_bindings::bindings_044::Binding_db94b2578245Fn as dtor_db94b25782Fn;
+pub use crate::native::hook_bindings::bindings_044::Binding_db94b2578245Fn;
+pub use crate::native::hook_bindings::bindings_044::Binding_f87a55631ddaFn as is_activatable_f87a55631dFn;
+pub use crate::native::hook_bindings::bindings_044::Binding_f87a55631ddaFn;

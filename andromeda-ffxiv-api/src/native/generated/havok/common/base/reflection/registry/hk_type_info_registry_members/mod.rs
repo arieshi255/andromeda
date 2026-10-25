@@ -1,0 +1,11 @@
+#![allow(
+  non_camel_case_types,
+  non_snake_case,
+  non_upper_case_globals,
+  dead_code,
+  unsafe_op_in_unsafe_fn,
+  unused_attributes
+)]
+include!(
+  "ffxiv_client_structs_havok_common_base_reflection_registry_hk_type_info_registry_inheritance_interop_generator.rs"
+);

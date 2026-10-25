@@ -5,112 +5,15 @@
 //! compiled module boundary.
 
 use std::ffi::c_void;
-use std::fmt;
 use std::mem::size_of;
 use std::ptr;
-use std::str::FromStr;
 use std::sync::Arc;
 
 use andromeda_abi::{AN_STATUS_INVALID_ARGUMENT, AnHeader, AnStatus};
 
 use crate::services::CommonServices;
 
-/// A validated lowercase ASCII namespace identifier.
-///
-/// Identifiers use dot-separated segments. Each segment starts with a lowercase
-/// ASCII letter and may continue with lowercase ASCII letters, digits, `_`, or
-/// `-`. This keeps IDs stable for registry and diagnostic use without adding an
-/// expanding Rust enum.
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct GameId(String);
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum GameIdError {
-  Empty,
-  InvalidSegment,
-  InvalidCharacter
-}
-
-impl fmt::Display for GameIdError {
-  fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-    let message = match self {
-      Self::Empty => "identifier must not be empty",
-      Self::InvalidSegment => "identifier contains an empty or invalid segment",
-      Self::InvalidCharacter => "identifier contains a non-lowercase-ASCII character"
-    };
-    output.write_str(message)
-  }
-}
-
-impl std::error::Error for GameIdError {}
-
-impl GameId {
-  pub fn new(value: impl AsRef<str>) -> Result<Self, GameIdError> {
-    let value = value.as_ref();
-    if value.is_empty() {
-      return Err(GameIdError::Empty);
-    }
-
-    for segment in value.split('.') {
-      let mut characters = segment.chars();
-      let first = characters.next().ok_or(GameIdError::InvalidSegment)?;
-      if !first.is_ascii_lowercase() {
-        return Err(if first.is_ascii() {
-          GameIdError::InvalidSegment
-        } else {
-          GameIdError::InvalidCharacter
-        });
-      }
-      if characters.any(|character| {
-        !(character.is_ascii_lowercase() || character.is_ascii_digit() || character == '_' || character == '-')
-      }) {
-        return Err(GameIdError::InvalidCharacter);
-      }
-    }
-
-    Ok(Self(value.to_owned()))
-  }
-
-  pub fn as_str(&self) -> &str {
-    &self.0
-  }
-}
-
-impl AsRef<str> for GameId {
-  fn as_ref(&self) -> &str {
-    self.as_str()
-  }
-}
-
-impl fmt::Display for GameId {
-  fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-    output.write_str(self.as_str())
-  }
-}
-
-impl FromStr for GameId {
-  type Err = GameIdError;
-
-  fn from_str(value: &str) -> Result<Self, Self::Err> {
-    Self::new(value)
-  }
-}
-
-impl TryFrom<&str> for GameId {
-  type Error = GameIdError;
-
-  fn try_from(value: &str) -> Result<Self, Self::Error> {
-    Self::new(value)
-  }
-}
-
-impl TryFrom<String> for GameId {
-  type Error = GameIdError;
-
-  fn try_from(value: String) -> Result<Self, Self::Error> {
-    Self::new(value)
-  }
-}
+pub use andromeda_native::{GameId, GameIdError};
 
 /// Generic observations collected before an adapter decides whether a build is
 /// recognized. `fingerprint` is diagnostic input only; an adapter owns the

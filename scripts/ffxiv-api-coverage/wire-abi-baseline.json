@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "wireAbiSha256": "4c3a1f1c178e7e40a3b2f49f074a211d36f6a359661a089270514ec0c66c3bd8",
+  "artifacts": [
+    {
+      "path": "andromeda-abi/include/andromeda.h",
+      "sha256": "223dccadbdcc4c95b6393b1a9e26e8cef9d8d0fb9f80600cc034b3b08906b63c"
+    }
+  ],
+  "retirement": {
+    "removedArtifacts": [
+      "andromeda-ffxiv-api/include/andromeda_ffxiv.h"
+    ],
+    "removedDeclarations": ["andromeda-ffxiv-api/src/lib.rs"],
+    "reason": "Retired the obsolete game-player placeholder wire surface; generic ABI validation remains enabled."
+  }
+}

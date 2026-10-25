@@ -964,3 +964,6 @@ fn staged_example_dlls_negotiate_through_real_egui_frames() {
 
 #[path = "adapter_tests.rs"]
 mod adapter_tests;
+
+#[path = "tests/native_api.rs"]
+mod native_api;

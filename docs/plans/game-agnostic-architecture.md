@@ -1,18 +1,30 @@
 ---
 status: in-progress
 phase: 6
-updated: 2026-10-24
+updated: 2026-10-25
 ---
 
 # Game-agnostic architecture and source separation plan
 
+> **Phase 4 native-transport note (2026-10-25):** The former FFXIV player C
+> header/table and typed snapshot path described in older planning text are
+> retired and must not be restored. The accepted bounded implementation
+> publishes `game.ffxiv.native` major 1, minor 0 through the generic transport,
+> with adapter-owned opaque contexts and generated C/C++ typed shims over the
+> existing Rust API. Gate 4 attempt 2 accepted this bounded Phase 4
+> implementation on 2026-10-25. It remains profile-gated with an empty
+> production runtime catalog: this is not live-game injection, production
+> catalog activation, safe unload, full parity, or MSVC execution.
+
 ## Goal
 Make Andromeda's framework independent of any game, isolate game implementations and public game APIs behind explicit adapter boundaries, and keep every first-party code file at or below 2,000 physical lines.
 
-This began as a refactoring proposal. The Phase 4 runtime extraction and
-required early-bootstrap correction are accepted; Phase 5 may resume at its
-planned boundary. Phase 5 subsystem splits are complete; Phase 6 architecture
-proof and documentation remains pending.
+This began as a refactoring proposal. The earlier Phase 4 runtime extraction
+and required early-bootstrap correction are accepted; Gate 4 attempt 2 accepted
+the bounded native transport implementation on 2026-10-25. Phase 5 references
+below remain historical planning/evidence context; this closure does not claim
+a new Phase 5 start. Phase 5 subsystem splits are complete; Phase 6
+architecture proof and documentation remains pending.
 
 ## Context & Decisions
 
@@ -20,8 +32,8 @@ proof and documentation remains pending.
 |---|---|---|
 | Keep generic bootstrap contracts neutral while allowing an explicitly optional, game-owned early-bootstrap composition for required pre-payload compatibility | Required FFXIV injection behavior cannot be moved after payload loading; the early crate is selected only by feature, basename, and architecture and is not generic game knowledge | [Startup policy](../design/startup-policy.md); `.slim/deepwork/bootstrap-patch-restoration/native-patches.md` |
 | Use explicit, optional builtin adapters registered at one composition root | Adding a game must not require new framework enums, namespace branches, or game-specific startup calls | `ref:ses_e988e5692ffetJwffCMaJmQF2W` |
-| Separate a game's wire API, Rust SDK extension, and host implementation | Foreign-language plugins need only a game header; Rust plugins need typed wrappers; neither should depend on a native adapter | `ref:ses_e988e5692ffetJwffCMaJmQF2W` |
-| Preserve plugin wire compatibility, document game-specific source API migration | Moving declarations does not require changing layouts or entrypoints; keeping FFXIV in the base SDK would preserve the coupling | `ref:ses_e988e5692ffetJwffCMaJmQF2W` |
+| Separate a game's generated Rust API and host implementation | The generated Rust namespace is the canonical FFXIV native surface; the adapter owns profile admission and the validated native context | `ref:ses_e988e5692ffetJwffCMaJmQF2W` |
+| Preserve generic plugin ABI while documenting game API retirement | The generic C header and ABI remain active; the former FFXIV player wire is retired rather than preserved as a second contract | `ref:ses_e988e5692ffetJwffCMaJmQF2W` |
 | Make the FFXIV runtime feature off by default | The framework-only build must demonstrably work without linking or registering FFXIV | `ref:ses_e988e5692ffetJwffCMaJmQF2W` |
 | Enforce 2,000 physical lines, including comments, blank lines, and tests | This is a conservative, reproducible interpretation of the requested code limit, not a way to discount oversized tests | User requirement; measured by `ref:ses_e98844fcaffeETXWBVvzHNb3jK` |
 | Classify historical startup patches before moving them | The pre-extraction game-associated patches ran unconditionally in bootstrap; their timing and activation could not safely be treated as a file move | `andromeda-entry/src/patches.rs:163-174`; `ref:ses_e988e5692ffetJwffCMaJmQF2W` |
@@ -55,10 +67,9 @@ Concrete coupling to remove:
 
 - Bootstrap reads FFXIV's version file through a `Game::Ffxiv` branch: `andromeda-entry/src/lib.rs:88-90`.
 - Bootstrap applies game-associated process/symbol patches unconditionally: `andromeda-entry/src/patches.rs:36-168`.
-- `andromeda-common/src/api.rs` contains closed game/version enums and FFXIV executable/version matching; `api/plugin_api.rs` contains a second, placeholder FFXIV API path.
-- `andromeda-common/src/games/mod.rs` owns FFXIV fingerprints, layouts, signatures, snapshots, and command-target resolution.
-- `andromeda-lib/src/plugins/game_api.rs` retains the concrete FFXIV provider state behind the registered factory; the generic registry now dispatches `game.ffxiv.player` through the namespace/major query path.
-- `andromeda-abi` contains `AnFfxiv*` declarations, while the generic SDK exposes `Host::ffxiv_player()`.
+- The historical common-game/API paths contained closed game/version enums, FFXIV fingerprints, layouts, signatures, snapshots, and a placeholder player API; those ownership notes are superseded by the extracted adapter and generated Rust API.
+- The active adapter owns exact-build profiles and the generated native surface; the generic registry does not dispatch a retired player C interface.
+- The generic ABI and SDK remain game-agnostic. The former game declarations and host player helper are retired. The generated FFXIV C header and C++ typed shims now exist as an accepted bounded surface over the generic `AnNativeApiV1` transport; they do not restore the player wire or authorize live-game access.
 - The runtime statically depends on the bootstrap (`andromeda-lib/Cargo.toml:12`); the runner also declares a dependency on the payload despite being a DLL-loading probe.
 
 Existing non-game executable/fixture probes are useful common-service evidence, but do not prove architectural independence: the same binaries still include FFXIV code and do not exercise an independently registered second adapter. Native Windows/game validation remains a separate evidence gap.
@@ -97,12 +108,11 @@ andromeda-entry/                  Generic proxy/bootstrap DLL
 andromeda-bootstrap-ffxiv/        Optional FFXIV pre-payload compatibility plan
   src/{lib,plan,native,pe}.rs     Three required policies; resident owners
 
-andromeda-ffxiv-api/              Game-owned C/Rust wire declarations
-  include/andromeda_ffxiv.h
-  src/player.rs
+andromeda-ffxiv-api/              Generated Rust FFXIV native namespace
+  src/native/generated/{application,client,common,component,havok,interop,shader,sqex,std}/
 
-andromeda-ffxiv-sdk/              Typed extension over generic SDK + game API
-  src/player.rs
+andromeda-ffxiv-sdk/              Compatibility facade for generated Rust API
+  src/lib.rs
 
 andromeda-adapter-ffxiv/          Native builtin game implementation
   src/{identity,profiles,resolver,player,chat,startup_patches}.rs
@@ -151,7 +161,7 @@ These are **internal Rust contracts within the payload build**, not a Rust ABI a
 
 The common interface registry can register framework-owned `common.*` and `ui.immediate` tables using the same lookup mechanism. It must reject conflicting namespace/major publications rather than allow a game adapter to replace a common service.
 
-No universal player/character/HP model belongs in the core. `game.ffxiv.player` remains a game-owned semantic interface; other games may define completely different APIs.
+No universal player/character/HP model belongs in the core. The former FFXIV player C interface is retired; generated Rust native access remains game-owned and adapter-profile-gated.
 
 ## 4. File responsibility splits
 
@@ -171,17 +181,25 @@ Prefer roughly 200–600 lines for cohesive implementation modules; smaller wiri
 
 ### Plugin wire compatibility
 
-Preserve `andromeda_plugin_entry`, all existing generic table prefixes, status values, calling conventions, and callback ownership/thread rules. Keep the `game.ffxiv.player` namespace, version, and wire layout unchanged when moving its declarations.
+Preserve `andromeda_plugin_entry`, all existing generic table prefixes, status
+values, calling conventions, and callback ownership/thread rules. The former
+FFXIV player namespace/table/header and snapshot projection are retired; they
+are not an active compatibility contract.
 
-New C sources include the separately packaged `andromeda_ffxiv.h` in addition
-to the generic header. New Rust sources depend on `andromeda-ffxiv-sdk` and
-import `FfxivHostExt`; the extension calls the generic `Host::query_interface`
-with the game-owned major rather than adding a game method to the base SDK.
-Interface majors remain independent of the plugin ABI major. The game SDK may
-depend downward on the generic ABI for canonical status/header/protocol values;
-that is a wire-definition dependency, not a game dependency into the core.
+The active FFXIV path is generated Rust through the adapter-owned,
+versioned opaque context and exact-build profile. Generated FFXIV C headers and
+C++ typed shims accompany the generic `AnNativeApiV1` wire declaration. The
+accepted bounded implementation remains adapter-profile gated; the generic ABI
+remains independent of native adapter-profile identity. Native addresses are
+explicitly unsafe in-process values. Context and session checks authorize an
+operation but do not establish object-pointer provenance, object lifetime,
+exclusivity, or thread affinity. Bounded native copies are performed through
+`CommonServices`.
 
-This is an explicit **source API migration**, not a plugin wire break. Do not retain game-specific declarations in default generic builds as a compatibility shortcut. If released consumers later require a transition shim, decide that separately; do not create reverse dependencies or two canonical definitions now.
+This is an explicit **source API migration**. Do not retain game-specific
+declarations in default generic builds as a compatibility shortcut. If released
+consumers later require a transition shim, decide that separately; do not create
+reverse dependencies or two canonical definitions now.
 
 ### Bootstrap and startup patches
 
@@ -265,10 +283,10 @@ exception.
 
 Acceptance: the fixture adapter can be added/selected/queried without changing the registry, plugin loader, generic ABI/SDK, graphics, or UI. Rejected/unknown adapters leave common services and ordinary plugins working.
 
-## Phase 4: Extract FFXIV contracts and implementation [CORRECTION ACCEPTED]
+## Phase 4: Extract FFXIV contracts and implementation [BOUNDED ACCEPTANCE 2026-10-25]
 
-- [x] **4.1 Move FFXIV wire declarations into `andromeda-ffxiv-api`; move typed wrappers into `andromeda-ffxiv-sdk` using the generic extension seam.** The C game header is separate from the generic header; `FfxivHostExt` reaches `Host::query_interface`, and its interface major is independent of the generic/plugin ABI major.
-- [x] 4.2 Move identification, version interpretation, reviewed fingerprints, source profiles, resolvers, snapshots, chat hook, and their fixtures/provenance into `andromeda-adapter-ffxiv`.
+- [x] **4.1 Reconcile the retired FFXIV player wire with the generated native transport.** The generated Rust namespace in `andromeda-ffxiv-api` remains canonical; the SDK is a compatibility facade, and adapter-owned opaque context/profile admission is the mediated path. The bounded implementation exposes `game.ffxiv.native` major 1, minor 0, generated C/C++ typed shims, and the existing Rust dispatch. Gate 4 attempt 2 accepted this bounded Phase 4 implementation on 2026-10-25.
+- [x] 4.2 Move identification, version interpretation, reviewed fingerprints, source profiles, resolvers, chat hook, and their fixtures/provenance into `andromeda-adapter-ffxiv`; the retired player snapshot seam is not restored.
 - [x] 4.3 Connect chat through the neutral UI-request sink and native hook/service facilities; remove direct dependencies on UI and plugin-manager internals.
 - [x] 4.4 Add the runtime's optional, off-by-default `ffxiv` composition feature. `andromeda-lib/src/composition.rs` is the only concrete registration site.
 - [x] 4.5 Restore the user-required pre-payload policies behind the optional game-owned `andromeda-bootstrap-ffxiv` entry composition. The exact order, feature/basename/amd64 gate, failed-resident behavior, and evidence limits are recorded in [Startup policy](../design/startup-policy.md).
@@ -276,11 +294,23 @@ Acceptance: the fixture adapter can be added/selected/queried without changing t
 - [x] **4.7 Remove stale source references in maintained documentation/examples and complete integration review.** The second Oracle gate is accepted; the maintained source guard has zero allowances.
 
 The extraction implementation and runtime review evidence are retained, and
-the early-bootstrap correction is accepted by the Gate 1 review. The default
-core runtime graph remains game-free; the entry's optional early crate and the
-payload's optional runtime adapter are distinct feature selections. No native
-FFXIV injection or live-game claim is made, and the production verified-build
-allowlist remains empty.
+the early-bootstrap correction is accepted by the Gate 1 review. Gate 4 attempt
+2 accepted the bounded native transport implementation on 2026-10-25. The
+default core runtime graph remains game-free; the entry's optional early crate
+and the payload's optional runtime adapter are distinct feature selections. The
+native implementation covers 2,831 generated descriptors: 2,824 lowerable rows and 7
+explicitly unsupported callback registrations. The frozen coverage is
+unchanged. Hook generation covers 2,714 on-demand typed bindings plus 117
+static-data classifications; this is not C callback support. The production
+runtime catalog remains empty and profiles remain gated, so no native FFXIV
+injection, production catalog activation, safe unload, live-game claim,
+full-parity claim, or MSVC execution claim is made.
+
+The initial parent matrix covered 227 Wine tests and 4/4 C11/C++17 client/profile
+cases. Remediation reran 90 affected Wine tests and the 4 client/profile cases;
+137 unchanged runtime/common/native/bootstrap tests were reused and were not
+claimed as rerun. MSVC evidence is Rust test-graph compilation only, and the
+MSVC C/C++ client-validation follow-up remains unchecked.
 
 Current parent evidence reports 21 common-service tests and 0 entry tests in the
 core run, 56 runtime tests in both default and opt-in runs, 17 native-adapter

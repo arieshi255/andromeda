@@ -1,0 +1,10 @@
+#![allow(
+  non_camel_case_types,
+  non_snake_case,
+  non_upper_case_globals,
+  dead_code,
+  unsafe_op_in_unsafe_fn,
+  unused_attributes
+)]
+include!("addon_chara_select_world_server.rs");
+include!("ffxiv_client_structs_ffxiv_client_ui_addon_chara_select_world_server_interop_generator.rs");

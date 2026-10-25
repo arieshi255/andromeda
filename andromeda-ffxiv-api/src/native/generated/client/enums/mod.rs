@@ -1,0 +1,11 @@
+#![allow(
+  non_camel_case_types,
+  non_snake_case,
+  non_upper_case_globals,
+  dead_code,
+  unsafe_op_in_unsafe_fn,
+  unused_attributes
+)]
+include!("contents_finder_queue_state.rs");
+include!("detail_kind.rs");
+include!("territory_intended_use.rs");

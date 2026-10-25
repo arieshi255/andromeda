@@ -1,0 +1,14 @@
+{
+  "version": "1.0.0",
+  "updatedAt": "2026-10-24",
+  "dependencies": [
+    {
+      "name": "FFXIVClientStructs",
+      "repoUrl": "https://github.com/aers/FFXIVClientStructs.git",
+      "ref": "cbc865fb8a24b434db4437daa565e024e4285f7b",
+      "path": ".slim/clonedeps/repos/aers__FFXIVClientStructs",
+      "packagePath": "FFXIVClientStructs",
+      "reason": "Read-only pinned source reference for the native FFXIV API layout declarations; no wholesale C# source vendoring."
+    }
+  ]
+}

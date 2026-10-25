@@ -1,0 +1,34 @@
+//! Hierarchical reexports for generated native hook bindings.
+
+pub use crate::native::hook_bindings::bindings_070::Binding_5f413313c301Fn as set_font_size_5f413313c3Fn;
+pub use crate::native::hook_bindings::bindings_070::Binding_5f413313c301Fn;
+pub use crate::native::hook_bindings::bindings_070::Binding_9e82c779b1ebFn as set_max_byte_9e82c779b1Fn;
+pub use crate::native::hook_bindings::bindings_070::Binding_9e82c779b1ebFn;
+pub use crate::native::hook_bindings::bindings_070::Binding_395a1509f16bFn as toggle_dictionary_395a1509f1Fn;
+pub use crate::native::hook_bindings::bindings_070::Binding_395a1509f16bFn;
+pub use crate::native::hook_bindings::bindings_070::Binding_0580da3ceb37Fn as toggle_escape_clears_0580da3cebFn;
+pub use crate::native::hook_bindings::bindings_070::Binding_0580da3ceb37Fn;
+pub use crate::native::hook_bindings::bindings_070::Binding_03260bef0636Fn as set_max_char_03260bef06Fn;
+pub use crate::native::hook_bindings::bindings_070::Binding_03260bef0636Fn;
+pub use crate::native::hook_bindings::bindings_070::Binding_4944e936c58cFn as ctor_4944e936c5Fn;
+pub use crate::native::hook_bindings::bindings_070::Binding_4944e936c58cFn;
+pub use crate::native::hook_bindings::bindings_070::Binding_7122f999844aFn as toggle_number_input_7122f99984Fn;
+pub use crate::native::hook_bindings::bindings_070::Binding_7122f999844aFn;
+pub use crate::native::hook_bindings::bindings_070::Binding_64450f76f723Fn as toggle_lower_case_64450f76f7Fn;
+pub use crate::native::hook_bindings::bindings_070::Binding_64450f76f723Fn;
+pub use crate::native::hook_bindings::bindings_070::Binding_9849192b7459Fn as toggle_symbol_input_9849192b74Fn;
+pub use crate::native::hook_bindings::bindings_070::Binding_9849192b7459Fn;
+pub use crate::native::hook_bindings::bindings_070::Binding_adcda586d9c8Fn as set_atk_history_index_adcda586d9Fn;
+pub use crate::native::hook_bindings::bindings_070::Binding_adcda586d9c8Fn;
+pub use crate::native::hook_bindings::bindings_070::Binding_b3f4b88d528eFn as toggle_capitalize_b3f4b88d52Fn;
+pub use crate::native::hook_bindings::bindings_070::Binding_b3f4b88d528eFn;
+pub use crate::native::hook_bindings::bindings_070::Binding_b14d141aab2cFn as toggle_ime_b14d141aabFn;
+pub use crate::native::hook_bindings::bindings_070::Binding_b14d141aab2cFn;
+pub use crate::native::hook_bindings::bindings_070::Binding_b863bbf2ce35Fn as toggle_upper_case_b863bbf2ceFn;
+pub use crate::native::hook_bindings::bindings_070::Binding_b863bbf2ce35Fn;
+pub use crate::native::hook_bindings::bindings_070::Binding_e3eb4da9cae4Fn as set_max_line_e3eb4da9caFn;
+pub use crate::native::hook_bindings::bindings_070::Binding_e3eb4da9cae4Fn;
+pub use crate::native::hook_bindings::bindings_070::Binding_e3eeeb09807eFn as update_character_count_e3eeeb0980Fn;
+pub use crate::native::hook_bindings::bindings_070::Binding_e3eeeb09807eFn;
+pub use crate::native::hook_bindings::bindings_070::Binding_fa9e29a6670cFn as has_evaluated_text_fa9e29a667Fn;
+pub use crate::native::hook_bindings::bindings_070::Binding_fa9e29a6670cFn;

@@ -1,7 +1,6 @@
 #include <stddef.h>
 
 #include "andromeda.h"
-#include "andromeda_ffxiv.h"
 
 _Static_assert(sizeof(AnHeader) == 12, "AnHeader size");
 _Static_assert(_Alignof(AnHeader) == 4, "AnHeader alignment");
@@ -22,19 +21,6 @@ _Static_assert(sizeof(AnMemoryV1) == 40, "AnMemoryV1 size");
 _Static_assert(offsetof(AnMemoryV1, query) == 16, "AnMemoryV1 query offset");
 _Static_assert(sizeof(AnScanV1) == 40, "AnScanV1 size");
 _Static_assert(offsetof(AnScanV1, scan) == 32, "AnScanV1 scan offset");
-_Static_assert(sizeof(AnFfxivPlayerSnapshotV1) == 144, "AnFfxivPlayerSnapshotV1 size");
-_Static_assert(offsetof(AnFfxivPlayerSnapshotV1, sampled_at_ns) == 16, "AnFfxivPlayerSnapshotV1 timestamp offset");
-_Static_assert(offsetof(AnFfxivPlayerSnapshotV1, sequence) == 24, "AnFfxivPlayerSnapshotV1 sequence offset");
-_Static_assert(offsetof(AnFfxivPlayerSnapshotV1, module_generation) == 32, "AnFfxivPlayerSnapshotV1 module offset");
-_Static_assert(offsetof(AnFfxivPlayerSnapshotV1, entity_id) == 40, "AnFfxivPlayerSnapshotV1 entity offset");
-_Static_assert(offsetof(AnFfxivPlayerSnapshotV1, current_world) == 60, "AnFfxivPlayerSnapshotV1 current world offset");
-_Static_assert(offsetof(AnFfxivPlayerSnapshotV1, reserved) == 66, "AnFfxivPlayerSnapshotV1 reserved offset");
-_Static_assert(offsetof(AnFfxivPlayerSnapshotV1, flags) == 68, "AnFfxivPlayerSnapshotV1 flags offset");
-_Static_assert(offsetof(AnFfxivPlayerSnapshotV1, name_len) == 72, "AnFfxivPlayerSnapshotV1 name length offset");
-_Static_assert(offsetof(AnFfxivPlayerSnapshotV1, name_utf8) == 76, "AnFfxivPlayerSnapshotV1 name offset");
-_Static_assert(sizeof(AnFfxivPlayerV1) == 24, "AnFfxivPlayerV1 size");
-_Static_assert(offsetof(AnFfxivPlayerV1, snapshot) == 16, "AnFfxivPlayerV1 snapshot offset");
-_Static_assert(AN_GAME_FFXIV_PLAYER_MAJOR == UINT32_C(1), "FFXIV interface major");
 
 int main(void)
 {

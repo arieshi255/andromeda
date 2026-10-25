@@ -3,14 +3,25 @@
 //! The facade preserves the public CommonServices API while responsibility
 //! modules own state, memory, modules/PE identity, scanner, and scan budget.
 
-use andromeda_abi::{AnMemoryRegionV1, AnModuleV1, AnStatus};
+use andromeda_abi::{AN_STATUS_NOT_READY, AnMemoryRegionV1, AnModuleV1, AnStatus};
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
+pub use hooks::{
+  HookAccess, HookGroup, HookGroupError, HookLease, InstallError, InstalledHook, PublishError, install, install_binding
+};
+pub use native::{
+  CreateError, HookBackend, HookCreationBackend, HookFn, HookInvocation, MinHookBackend, NativeServicesError,
+  NativeServicesProvider, RetainedHook, VerifiedNativeIdentity
+};
+pub use state::RetainedModuleHandle;
+
 mod budget;
 mod hash;
+mod hooks;
 mod memory;
 mod modules;
+mod native;
 mod pe;
 mod scanner;
 mod state;
@@ -39,7 +50,9 @@ impl CommonServices {
       inner: Arc::new(state::Inner {
         state: Mutex::new(state::State {
           sessions: Default::default(),
-          revoked: Default::default()
+          revoked: Default::default(),
+          admissions: Default::default(),
+          session_gates: Default::default()
         }),
         next_generation: AtomicU64::new(1),
         active_scan_bytes: AtomicU64::new(0)
@@ -55,6 +68,13 @@ impl CommonServices {
     unsafe { memory::transfer(address, buffer, len, false) }
   }
 
+  /// Bounded native-to-plugin copy used by the generic native transport.
+  /// Pointer validity remains the caller's ABI obligation; the transfer is
+  /// bounded and protection-checked by the existing memory service.
+  pub unsafe fn copy_from_native(&self, address: u64, output: *mut u8, len: u64) -> (AnStatus, u64) {
+    unsafe { self.read(address, output, len) }
+  }
+
   pub unsafe fn write(&self, address: u64, buffer: *const u8, len: u64) -> (AnStatus, u64) {
     unsafe { memory::transfer(address, buffer as *mut u8, len, true) }
   }
@@ -65,6 +85,20 @@ impl CommonServices {
 
   pub fn close_module(&self, session_id: u64, handle: u64, generation: u64) -> AnStatus {
     modules::close_module(&self.inner, session_id, handle, generation)
+  }
+
+  pub fn retain_module(&self, session_id: u64, handle: u64, generation: u64) -> Result<RetainedModuleHandle, AnStatus> {
+    modules::retain_module(&self.inner, session_id, handle, generation)
+  }
+
+  pub fn open_module_retained(
+    &self,
+    session_id: u64,
+    name: &str
+  ) -> Result<(AnModuleV1, RetainedModuleHandle), AnStatus> {
+    let metadata = self.open_module(session_id, name)?;
+    let retained = self.retain_module(session_id, metadata.handle, metadata.generation)?;
+    Ok((metadata, retained))
   }
 
   pub fn scan(
@@ -94,6 +128,31 @@ impl CommonServices {
   pub fn revoke_session(&self, session_id: u64) {
     modules::revoke_session(&self.inner, session_id);
   }
+
+  /// Atomically joins a validated host session to the revocation gate used by
+  /// native callbacks.  The lock is released before the atomic admission, so
+  /// revocation and callbacks never wait on one another and an already
+  /// admitted callback retains its owner until return.
+  pub(crate) fn admit_session(&self, session_id: u64) -> Result<andromeda_native::support::AdmissionGuard, AnStatus> {
+    let gate = {
+      let mut state = self.inner.state.lock().map_err(|_| AN_STATUS_NOT_READY)?;
+      if state.revoked.contains(&session_id) {
+        return Err(andromeda_abi::AN_STATUS_REVOKED);
+      }
+      state.session_gates.entry(session_id).or_default().clone()
+    };
+    gate.admit().map_err(|_| andromeda_abi::AN_STATUS_REVOKED)
+  }
+
+  pub fn native_provider<'profile>(
+    &self,
+    session_id: u64,
+    module: RetainedModuleHandle,
+    identity: VerifiedNativeIdentity,
+    profile: &'profile andromeda_native::support::BindingProfile
+  ) -> Result<NativeServicesProvider<'profile>, NativeServicesError> {
+    NativeServicesProvider::new(self.clone(), session_id, module, identity, profile)
+  }
 }
 
 impl Default for CommonServices {
@@ -101,3 +160,7 @@ impl Default for CommonServices {
     Self::new()
   }
 }
+
+#[cfg(test)]
+#[path = "native_tests.rs"]
+mod native_tests;

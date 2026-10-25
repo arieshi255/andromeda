@@ -1,0 +1,25 @@
+// __ANDROMEDA_GENERATED_ITEM_BOUNDARY__
+#[repr(C, align(8))]
+pub struct EventObjectManager {
+  #[doc = "source-name: EventObjectMemory"]
+  pub event_object_memory: *mut crate::native::client::game::object::GameObject,
+  #[doc = "source-name: EventObjectSize"]
+  pub event_object_size: u32,
+  pub __pad_0: [u8; 4],
+  #[doc = "source-name: _EventObjects"]
+  pub _event_objects: [crate::native::interop::Pointer__ffxivclientstructs_ffxiv_client_game_object_gameobject; 40]
+}
+
+// __ANDROMEDA_GENERATED_ITEM_BOUNDARY__
+impl crate::native::client::game::object::EventObjectManager {
+  /// source-name: Instance
+  /// Generated static data accessor for Instance.
+  /// # Safety
+  /// The caller must keep the returned foreign data address and its backing module alive.
+  pub unsafe fn instance_51c4bd0b75<P: crate::native::support::NativeProvider>(
+    context: &crate::native::support::NativeExecutionContext<'_, P>
+  ) -> Result<Option<crate::native::support::ValidatedDataAddress>, crate::native::support::ContextError> {
+    let __andromeda_prepared = context.prepare_data::<crate::native::binding_metadata::Binding_51c4bd0b75c2>()?;
+    __andromeda_prepared.revalidate(context)
+  }
+}

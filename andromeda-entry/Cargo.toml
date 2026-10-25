@@ -17,7 +17,7 @@ log = { workspace = true }
 fern = { workspace = true }
 humantime = { workspace = true }
 chrono = { workspace = true }
-min_hook_rs = "2.1.0"
+min_hook_rs = "2.2.1"
 once_cell = "1.21.3"
 windows-sys = "0.60.2"
 andromeda-common = { path = "../andromeda-common" }

@@ -1,0 +1,5 @@
+// __ANDROMEDA_GENERATED_ITEM_BOUNDARY__
+#[repr(C)]
+pub struct QuestUI {
+  pub __tail: [u8; 4096]
+}

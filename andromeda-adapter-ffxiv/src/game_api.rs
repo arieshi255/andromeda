@@ -1,114 +1,72 @@
-use andromeda_abi::{
-  AN_OK, AN_STATUS_BUFFER_TOO_SMALL, AN_STATUS_FAULT, AN_STATUS_INVALID_ARGUMENT, AN_STATUS_NOT_READY,
-  AN_STATUS_REVOKED, AnHeader, AnStatus
-};
+//! FFXIV adapter composition.
+//!
+//! The adapter owns the exact-build native runtime. Generated FFXIV API types
+//! remain the native surface; this module only composes identity and the
+//! selective chat hook.
+
+use andromeda_abi::AN_STATUS_NOT_READY;
 use andromeda_common::adapters::{
-  ActiveAdapter, AdapterFactory, AdapterServices, BuildIdentity, GameId, GameRequirement, InterfaceProvider,
-  InterfacePublication, InterfaceTable, ProbeResult, ProcessObservation, UiRequestSink
+  ActiveAdapter, AdapterFactory, AdapterServices, BuildIdentity, GameId, GameRequirement, InterfacePublication,
+  ProbeResult, ProcessObservation, UiRequestSink
 };
-use andromeda_ffxiv_api::{AnFfxivPlayerSnapshotV1, AnFfxivPlayerV1, FFXIV_PLAYER_MAJOR};
-use std::{
-  ffi::c_void,
-  panic::{AssertUnwindSafe, catch_unwind},
-  ptr,
-  sync::{
-    Arc, Mutex, OnceLock,
-    atomic::{AtomicBool, Ordering}
-  }
+use andromeda_common::services::HookGroup;
+#[cfg(test)]
+use andromeda_common::services::{CommonServices, RetainedModuleHandle};
+use std::sync::{
+  Arc, Mutex,
+  atomic::{AtomicBool, Ordering}
 };
+#[cfg(test)]
+use std::sync::{OnceLock, Weak};
 
 use crate::{
-  chat,
-  registry::{
-    Availability, FFXIV_EXE, FFXIV_SOURCE_COMMIT, FFXIV_SOURCE_PROFILE, GameRegistry, VERIFIED_FFXIV_BUILDS,
-    VerifiedChatTarget, read_game_version
-  }
+  chat, native_interface_owner,
+  native_runtime::FfxivNativeRuntime,
+  registry::{FFXIV_EXE, GameRegistry, read_game_version}
 };
+use andromeda_common::native_api::NativeInterfaceOwner;
 
 pub(crate) const GAME_API_SESSION_ID: u64 = u64::MAX;
 
-trait SnapshotSource: Send {
-  fn ready(&self) -> bool;
-  fn snapshot(&mut self) -> Result<AnFfxivPlayerSnapshotV1, AnStatus>;
-  fn verified_chat_target(&self) -> Result<VerifiedChatTarget, AnStatus>;
-}
-
-struct RegistrySource {
-  registry: GameRegistry
-}
-
-impl SnapshotSource for RegistrySource {
-  fn ready(&self) -> bool {
-    matches!(self.registry.availability(), Availability::Ready)
-  }
-
-  fn snapshot(&mut self) -> Result<AnFfxivPlayerSnapshotV1, AnStatus> {
-    self.registry.snapshot()
-  }
-
-  fn verified_chat_target(&self) -> Result<VerifiedChatTarget, AnStatus> {
-    self.registry.verified_chat_target()
-  }
-}
-
-struct GameApiState {
-  source: Box<dyn SnapshotSource>,
-  sessions: Arc<dyn andromeda_common::adapters::SessionAccess>,
-  active: bool
-}
-
-struct GameApiSlot {
-  current: Arc<Mutex<GameApiState>>,
-  retired: Vec<Arc<Mutex<GameApiState>>>
-}
-
-static GAME_API: OnceLock<Mutex<GameApiSlot>> = OnceLock::new();
-
 struct FfxivAdapter {
   identity: BuildIdentity,
-  state: Arc<Mutex<GameApiState>>,
+  registry: Mutex<GameRegistry>,
+  runtime: Arc<FfxivNativeRuntime<'static>>,
+  native_owner: Arc<NativeInterfaceOwner>,
+  chat_group: HookGroup,
   active: Arc<AtomicBool>,
-  sessions: Arc<dyn andromeda_common::adapters::SessionAccess>,
   ui: Arc<dyn UiRequestSink>
 }
 
 impl FfxivAdapter {
-  fn new(registry: GameRegistry, services: &AdapterServices) -> Result<Arc<Self>, AnStatus> {
+  fn new(
+    registry: GameRegistry,
+    runtime: Arc<FfxivNativeRuntime<'static>>,
+    services: &AdapterServices
+  ) -> Result<Arc<Self>, andromeda_abi::AnStatus> {
     let observed = registry.observed_identity().cloned().ok_or(AN_STATUS_NOT_READY)?;
-    let game_id = GameId::new("game.ffxiv").map_err(|_| AN_STATUS_FAULT)?;
-    let fingerprint = observed
-      .sha256
-      .iter()
-      .map(|byte| format!("{byte:02x}"))
-      .collect::<String>();
     let identity = BuildIdentity {
-      game_id,
+      game_id: GameId::new("game.ffxiv").map_err(|_| andromeda_abi::AN_STATUS_FAULT)?,
       version: observed.version,
-      fingerprint
+      fingerprint: observed.sha256.iter().map(|byte| format!("{byte:02x}")).collect()
     };
-    let state = Arc::new(Mutex::new(GameApiState {
-      source: Box::new(RegistrySource { registry }),
-      sessions: services.sessions.clone(),
-      active: true
-    }));
-    let state = install_game_state(state);
-    let active = Arc::new(AtomicBool::new(true));
+    let chat_group = HookGroup::new().map_err(|_| andromeda_abi::AN_STATUS_FAULT)?;
+    let native_owner = native_interface_owner(Arc::clone(&runtime), services.memory.clone(), services.sessions.clone())
+      .map_err(|_| andromeda_abi::AN_STATUS_FAULT)?;
     let adapter = Arc::new(Self {
       identity,
-      state: state.clone(),
-      active,
-      sessions: services.sessions.clone(),
+      registry: Mutex::new(registry),
+      runtime,
+      native_owner,
+      chat_group,
+      active: Arc::new(AtomicBool::new(true)),
       ui: services.ui.clone()
     });
+    #[cfg(test)]
+    record_test_runtime(&adapter.runtime);
+    #[cfg(test)]
+    record_test_chat_group(&adapter.chat_group);
     Ok(adapter)
-  }
-
-  fn verified_chat_target(&self) -> Result<VerifiedChatTarget, AnStatus> {
-    let state = self.state.lock().map_err(|_| AN_STATUS_NOT_READY)?;
-    if !state.active {
-      return Err(AN_STATUS_NOT_READY);
-    }
-    state.source.verified_chat_target()
   }
 }
 
@@ -133,53 +91,56 @@ impl ActiveAdapter for FfxivAdapter {
   }
 
   fn interfaces(&self) -> Vec<InterfacePublication> {
-    vec![InterfacePublication {
-      namespace: "game.ffxiv.player".to_string(),
-      major: FFXIV_PLAYER_MAJOR,
-      provider: Arc::new(FfxivInterfaceProvider {
-        state: self.state.clone(),
-        active: self.active.clone(),
-        sessions: self.sessions.clone()
-      })
-    }]
+    vec![self.native_owner.publication("game.ffxiv.native", 1)]
   }
 
   fn deactivate(&self) {
+    self.chat_group.cancel();
     self.active.store(false, Ordering::Release);
-    if let Ok(mut state) = self.state.lock() {
-      state.active = false;
-    }
+    // Retire the published C owner before closing the factory runtime. Both
+    // gates are non-blocking; admitted calls retain their endpoint/runtime
+    // arcs until they return.
+    self.native_owner.deactivate();
+    let _ = self.runtime.deactivate();
+    chat::deactivate_chat_hooks();
   }
 
-  fn install_hooks(&self) -> Result<(), AnStatus> {
-    chat::try_install_verified_chat_hook(self.verified_chat_target(), self.ui.clone(), self.active.clone())
+  fn install_hooks(&self) -> Result<(), andromeda_abi::AnStatus> {
+    if !self.active.load(Ordering::Acquire) || !self.runtime.is_active() {
+      return Err(AN_STATUS_NOT_READY);
+    }
+    // Snapshot the target while holding the registry mutex, then perform all
+    // native work after the guard is dropped. The runtime owns the same
+    // retained generation and is checked again at this hook boundary.
+    let target = self
+      .registry
+      .lock()
+      .map_err(|_| andromeda_abi::AN_STATUS_NOT_READY)?
+      .verified_chat_target(Arc::clone(&self.runtime))
+      .map_err(|_| andromeda_abi::AN_STATUS_NOT_READY)?;
+    if target.generation() != self.runtime.module().generation() ||
+      target.base() != self.runtime.module().metadata().base
+    {
+      return Err(AN_STATUS_NOT_READY);
+    }
+    target.revalidate()?;
+    chat::try_install_verified_chat_hook(Ok(target), self.ui.clone(), self.chat_group.clone())
       .map(|_| ())
       .map_err(|_| andromeda_abi::AN_STATUS_FAULT)
   }
 }
 
-struct FfxivInterfaceProvider {
-  state: Arc<Mutex<GameApiState>>,
-  active: Arc<AtomicBool>,
-  sessions: Arc<dyn andromeda_common::adapters::SessionAccess>
-}
-
-impl InterfaceProvider for FfxivInterfaceProvider {
-  fn resolve(&self, context: *mut c_void) -> Result<InterfaceTable, AnStatus> {
-    self.sessions.validate(context)?;
-    if !self.active.load(Ordering::Acquire) {
-      return Err(AN_STATUS_NOT_READY);
-    }
-    let state = self.state.lock().map_err(|_| AN_STATUS_NOT_READY)?;
-    if !state.active || !state.source.ready() {
-      return Err(AN_STATUS_NOT_READY);
-    }
-    unsafe { InterfaceTable::from_raw((&FFXIV_PLAYER_TABLE as *const AnFfxivPlayerV1).cast()) }
-  }
-}
-
-struct FfxivFactory {
-  id: GameId
+pub(crate) struct FfxivFactory {
+  id: GameId,
+  catalog: &'static [crate::profiles::BuildProfile],
+  #[cfg(test)]
+  module_locator: Option<
+    Arc<
+      dyn Fn(&CommonServices, u64) -> Result<(andromeda_abi::AnModuleV1, RetainedModuleHandle), andromeda_abi::AnStatus>
+        + Send
+        + Sync
+    >
+  >
 }
 
 impl AdapterFactory for FfxivFactory {
@@ -193,7 +154,7 @@ impl AdapterFactory for FfxivFactory {
 }
 
 impl FfxivFactory {
-  fn prepare_with_version_reader<F>(
+  pub(crate) fn prepare_with_version_reader<F>(
     &self,
     observation: &ProcessObservation,
     services: &AdapterServices,
@@ -215,276 +176,193 @@ impl FfxivFactory {
         diagnostic: String::from("FFXIV adapter version file was unavailable")
       };
     };
-    match GameRegistry::from_services(
+    let registry = match self.prepare_registry(services, &version) {
+      Ok(registry) => registry,
+      Err(status) => {
+        return ProbeResult::Candidate {
+          diagnostic: format!("FFXIV adapter unavailable during reviewed catalog selection: status {status}")
+        };
+      }
+    };
+    let Some(profile) = registry.selected_profile() else {
+      return ProbeResult::Candidate {
+        diagnostic: String::from("FFXIV adapter selected no reviewed profile")
+      };
+    };
+    let Some(module) = registry.module().cloned() else {
+      return ProbeResult::Candidate {
+        diagnostic: String::from("FFXIV adapter selected no retained module lease")
+      };
+    };
+    let Some(fingerprint) = registry.fingerprint() else {
+      return ProbeResult::Candidate {
+        diagnostic: String::from("FFXIV adapter selected no module fingerprint")
+      };
+    };
+    #[cfg(test)]
+    let authorization = match FfxivNativeRuntime::select_test_catalog(self.catalog, &fingerprint) {
+      Ok(capability) => capability,
+      Err(error) => {
+        return ProbeResult::Candidate {
+          diagnostic: format!("FFXIV adapter rejected test catalog profile: {error:?}")
+        };
+      }
+    };
+    #[cfg(not(test))]
+    let authorization = match FfxivNativeRuntime::select_reviewed(&fingerprint) {
+      Ok(capability) => capability,
+      Err(error) => {
+        return ProbeResult::Candidate {
+          diagnostic: format!("FFXIV adapter rejected reviewed profile: {error:?}")
+        };
+      }
+    };
+    let runtime = match FfxivNativeRuntime::new(
       services.memory.clone(),
       GAME_API_SESSION_ID,
-      &version,
-      VERIFIED_FFXIV_BUILDS
+      module,
+      &fingerprint,
+      authorization
     ) {
-      Ok(registry) => match FfxivAdapter::new(registry, services) {
-        Ok(adapter) => ProbeResult::Verified(adapter),
-        Err(status) => ProbeResult::Failed {
-          diagnostic: format!("FFXIV adapter identity construction failed with status {status}")
-        }
-      },
-      Err(status) => ProbeResult::Candidate {
-        diagnostic: format!(
-          "FFXIV adapter unavailable: status {status}; no verified build allowlist entry for source {} profile {}",
-          FFXIV_SOURCE_COMMIT, FFXIV_SOURCE_PROFILE.version
-        )
+      Ok(runtime) => Arc::new(runtime),
+      Err(error) => {
+        return ProbeResult::Candidate {
+          diagnostic: format!(
+            "FFXIV native runtime construction failed for {}: {error:?}",
+            profile.fingerprint.target.module
+          )
+        };
       }
+    };
+    match FfxivAdapter::new(registry, runtime, services) {
+      Ok(adapter) => ProbeResult::Verified(adapter),
+      Err(status) => ProbeResult::Failed {
+        diagnostic: format!("FFXIV adapter identity construction failed with status {status}")
+      }
+    }
+  }
+
+  fn prepare_registry(
+    &self,
+    services: &AdapterServices,
+    version: &str
+  ) -> Result<GameRegistry, andromeda_abi::AnStatus> {
+    #[cfg(test)]
+    {
+      return GameRegistry::from_services_with_locator(
+        services.memory.clone(),
+        GAME_API_SESSION_ID,
+        version,
+        self.catalog,
+        self.module_locator.as_deref()
+      );
+    }
+    #[cfg(not(test))]
+    {
+      GameRegistry::from_services_with_catalog(services.memory.clone(), GAME_API_SESSION_ID, version, self.catalog)
     }
   }
 }
 
 pub fn factory() -> Arc<dyn AdapterFactory> {
   Arc::new(FfxivFactory {
-    id: GameId::new("game.ffxiv").expect("static FFXIV adapter ID")
+    id: GameId::new("game.ffxiv").expect("static FFXIV adapter ID"),
+    catalog: crate::profiles::reviewed_production_profiles(),
+    #[cfg(test)]
+    module_locator: None
   })
 }
 
-fn install_game_state(state: Arc<Mutex<GameApiState>>) -> Arc<Mutex<GameApiState>> {
-  let slot = GAME_API.get_or_init(|| {
-    Mutex::new(GameApiSlot {
-      current: state.clone(),
-      retired: Vec::new()
-    })
-  });
-  let mut slot = slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-  if !Arc::ptr_eq(&slot.current, &state) {
-    let previous = std::mem::replace(&mut slot.current, state);
-    slot.retired.push(previous);
-  }
-  slot.current.clone()
+#[cfg(test)]
+pub(crate) fn factory_with_test_catalog(
+  catalog: &'static [crate::profiles::BuildProfile],
+  module_locator: Option<
+    Arc<
+      dyn Fn(&CommonServices, u64) -> Result<(andromeda_abi::AnModuleV1, RetainedModuleHandle), andromeda_abi::AnStatus>
+        + Send
+        + Sync
+    >
+  >
+) -> Arc<FfxivFactory> {
+  Arc::new(FfxivFactory {
+    id: GameId::new("game.ffxiv").expect("static FFXIV adapter ID"),
+    catalog,
+    module_locator
+  })
 }
 
-fn current_game_state() -> Option<Arc<Mutex<GameApiState>>> {
-  GAME_API
+#[cfg(test)]
+static TEST_RUNTIME: OnceLock<Mutex<Weak<FfxivNativeRuntime<'static>>>> = OnceLock::new();
+#[cfg(test)]
+static TEST_CHAT_GROUP: OnceLock<Mutex<Option<HookGroup>>> = OnceLock::new();
+
+#[cfg(test)]
+fn record_test_runtime(runtime: &Arc<FfxivNativeRuntime<'static>>) {
+  let slot = TEST_RUNTIME.get_or_init(|| Mutex::new(Weak::new()));
+  *slot.lock().expect("test runtime slot") = Arc::downgrade(runtime);
+}
+
+#[cfg(test)]
+fn record_test_chat_group(group: &HookGroup) {
+  let slot = TEST_CHAT_GROUP.get_or_init(|| Mutex::new(None));
+  *slot.lock().expect("test chat group slot") = Some(group.clone());
+}
+
+/// Return the runtime owned by the adapter most recently constructed by the
+/// real factory. This test-only witness deliberately upgrades the weak link;
+/// it never constructs or downcasts a replacement runtime.
+#[cfg(test)]
+pub(crate) fn test_runtime() -> Option<Arc<FfxivNativeRuntime<'static>>> {
+  TEST_RUNTIME
     .get()
-    .and_then(|slot| slot.lock().ok().map(|slot| slot.current.clone()))
+    .and_then(|slot| slot.lock().ok().and_then(|runtime| runtime.upgrade()))
 }
 
-pub(crate) static FFXIV_PLAYER_TABLE: AnFfxivPlayerV1 = AnFfxivPlayerV1 {
-  header: AnHeader {
-    struct_size: std::mem::size_of::<AnFfxivPlayerV1>() as u32,
-    major: FFXIV_PLAYER_MAJOR,
-    minor: andromeda_abi::ABI_MINOR
-  },
-  snapshot: Some(snapshot)
-};
-
-unsafe extern "C" fn snapshot(
-  context: *mut c_void,
-  output: *mut AnFfxivPlayerSnapshotV1,
-  out_capacity: u32
-) -> AnStatus {
-  catch_unwind(AssertUnwindSafe(|| unsafe {
-    snapshot_inner(context, output, out_capacity)
-  }))
-  .unwrap_or(AN_STATUS_FAULT)
-}
-
-unsafe fn snapshot_inner(context: *mut c_void, output: *mut AnFfxivPlayerSnapshotV1, out_capacity: u32) -> AnStatus {
-  let Some(state) = current_game_state() else {
-    return AN_STATUS_NOT_READY;
-  };
-  let sessions = match state.lock() {
-    Ok(state) => state.sessions.clone(),
-    Err(_) => return AN_STATUS_NOT_READY
-  };
-  if sessions.validate(context).is_err() {
-    return AN_STATUS_REVOKED;
-  }
-  let Ok(mut state) = state.lock() else {
-    return AN_STATUS_NOT_READY;
-  };
-  if !state.active {
-    return AN_STATUS_NOT_READY;
-  }
-  if output.is_null() {
-    return AN_STATUS_INVALID_ARGUMENT;
-  }
-  if out_capacity < std::mem::size_of::<AnFfxivPlayerSnapshotV1>() as u32 {
-    return AN_STATUS_BUFFER_TOO_SMALL;
-  }
-  match state.source.snapshot() {
-    Ok(value) => {
-      if value.header.struct_size != std::mem::size_of::<AnFfxivPlayerSnapshotV1>() as u32 ||
-        value.header.major != FFXIV_PLAYER_MAJOR ||
-        value.header.minor < andromeda_abi::ABI_MINOR
-      {
-        return andromeda_abi::AN_STATUS_VERSION;
-      }
-      if value.reserved != [0; 2] ||
-        value.name_len > value.name_utf8.len() as u32 ||
-        core::str::from_utf8(&value.name_utf8[..value.name_len as usize]).is_err()
-      {
-        return AN_STATUS_INVALID_ARGUMENT;
-      }
-      unsafe {
-        ptr::write(output, value);
-      }
-      AN_OK
-    }
-    Err(status) => status
-  }
+#[cfg(test)]
+pub(crate) fn test_chat_group() -> Option<HookGroup> {
+  TEST_CHAT_GROUP
+    .get()
+    .and_then(|slot| slot.lock().ok().and_then(|group| group.clone()))
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
-  use std::mem::{MaybeUninit, size_of};
-  use std::sync::Mutex;
+  use std::ffi::c_void;
 
   struct NoopSession;
-
   impl andromeda_common::adapters::SessionAccess for NoopSession {
-    fn validate(&self, _context: *mut c_void) -> Result<u64, AnStatus> {
+    fn validate(&self, _: *mut c_void) -> Result<u64, andromeda_abi::AnStatus> {
       Ok(1)
     }
   }
-
   struct NoopUi;
-
   impl UiRequestSink for NoopUi {
-    fn request(&self, _request: andromeda_common::adapters::UiRequest) {}
-  }
-
-  struct FixtureSessions;
-
-  impl andromeda_common::adapters::SessionAccess for FixtureSessions {
-    fn validate(&self, context: *mut c_void) -> Result<u64, AnStatus> {
-      if context as usize == 0x1234 {
-        Ok(7)
-      } else {
-        Err(AN_STATUS_REVOKED)
-      }
-    }
-  }
-
-  struct FixtureSource {
-    value: AnFfxivPlayerSnapshotV1
-  }
-
-  impl SnapshotSource for FixtureSource {
-    fn ready(&self) -> bool {
-      true
-    }
-
-    fn snapshot(&mut self) -> Result<AnFfxivPlayerSnapshotV1, AnStatus> {
-      Ok(self.value)
-    }
-
-    fn verified_chat_target(&self) -> Result<VerifiedChatTarget, AnStatus> {
-      Err(AN_STATUS_NOT_READY)
-    }
+    fn request(&self, _: andromeda_common::adapters::UiRequest) {}
   }
 
   #[test]
-  fn adapter_table_preserves_wire_layout_and_validates_session_callbacks() {
-    static TEST_LOCK: Mutex<()> = Mutex::new(());
-    let _lock = TEST_LOCK.lock().unwrap();
-    let mut name = [0u8; 64];
-    name[..7].copy_from_slice(b"Warrior");
-    let value = AnFfxivPlayerSnapshotV1 {
-      header: AnHeader {
-        struct_size: size_of::<AnFfxivPlayerSnapshotV1>() as u32,
-        major: FFXIV_PLAYER_MAJOR,
-        minor: andromeda_abi::ABI_MINOR
-      },
-      sampled_at_ns: 11,
-      sequence: 2,
-      module_generation: 3,
-      entity_id: 4,
-      health: 80,
-      max_health: 100,
-      mana: 40,
-      max_mana: 60,
-      current_world: 42,
-      home_world: 7,
-      class_job: 19,
-      level: 90,
-      reserved: [0; 2],
-      flags: andromeda_ffxiv_api::FFXIV_PLAYER_FLAG_BEST_EFFORT,
-      name_len: 7,
-      name_utf8: name
+  fn unknown_executable_is_rejected_before_version_access() {
+    let services = AdapterServices::new(CommonServices::new(), Arc::new(NoopSession), Arc::new(NoopUi));
+    let factory = FfxivFactory {
+      id: GameId::new("game.ffxiv").unwrap(),
+      catalog: crate::profiles::reviewed_production_profiles(),
+      module_locator: None
     };
-    let sessions: Arc<dyn andromeda_common::adapters::SessionAccess> = Arc::new(FixtureSessions);
-    let state = install_game_state(Arc::new(Mutex::new(GameApiState {
-      source: Box::new(FixtureSource { value }),
-      sessions: sessions.clone(),
-      active: true
-    })));
-    let mut output = MaybeUninit::<AnFfxivPlayerSnapshotV1>::uninit();
-    assert_eq!(
-      unsafe {
-        snapshot(
-          0x1234usize as *mut c_void,
-          output.as_mut_ptr(),
-          size_of::<AnFfxivPlayerSnapshotV1>() as u32
-        )
-      },
-      AN_OK
-    );
-    assert_eq!(unsafe { output.assume_init() }.entity_id, 4);
-    assert_eq!(
-      FFXIV_PLAYER_TABLE.header.struct_size as usize,
-      size_of::<AnFfxivPlayerV1>()
-    );
-    let mut revoked = MaybeUninit::<AnFfxivPlayerSnapshotV1>::uninit();
-    assert_eq!(
-      unsafe {
-        snapshot(
-          1usize as *mut c_void,
-          revoked.as_mut_ptr(),
-          size_of::<AnFfxivPlayerSnapshotV1>() as u32
-        )
-      },
-      AN_STATUS_REVOKED
-    );
-    drop(state);
-  }
-
-  #[test]
-  fn unknown_process_is_rejected_before_adapter_version_file_access() {
-    let services = AdapterServices::new(
-      andromeda_common::services::CommonServices::new(),
-      Arc::new(NoopSession),
-      Arc::new(NoopUi)
-    );
+    let reads = std::sync::atomic::AtomicUsize::new(0);
     let observation = ProcessObservation {
       executable_name: String::from("unknown.exe"),
       architecture: String::from("amd64"),
       fingerprint: None,
       version_hint: None
     };
-    let adapter_factory = FfxivFactory {
-      id: GameId::new("game.ffxiv").unwrap()
-    };
-    let reads = std::sync::atomic::AtomicUsize::new(0);
     assert!(matches!(
-      adapter_factory.prepare_with_version_reader(&observation, &services, || {
+      factory.prepare_with_version_reader(&observation, &services, || {
         reads.fetch_add(1, Ordering::AcqRel);
-        Some(String::from("must-not-read"))
+        Some(String::from("unused"))
       }),
       ProbeResult::Unsupported
     ));
     assert_eq!(reads.load(Ordering::Acquire), 0);
-
-    let observed = ProcessObservation {
-      executable_name: String::from(FFXIV_EXE),
-      architecture: String::from("amd64"),
-      fingerprint: None,
-      version_hint: Some(String::from("diagnostic-only"))
-    };
-    let reads = std::sync::atomic::AtomicUsize::new(0);
-    assert!(matches!(
-      adapter_factory.prepare_with_version_reader(&observed, &services, || {
-        reads.fetch_add(1, Ordering::AcqRel);
-        Some(String::from("fixture"))
-      }),
-      ProbeResult::Candidate { .. }
-    ));
-    assert_eq!(reads.load(Ordering::Acquire), 1);
   }
 }

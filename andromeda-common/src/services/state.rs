@@ -1,6 +1,7 @@
 //! Shared CommonServices ownership and session/module lease state.
 
 use andromeda_abi::AnModuleV1;
+use andromeda_native::support::Admission;
 use std::{
   collections::{HashMap, HashSet},
   sync::atomic::AtomicU64,
@@ -16,7 +17,12 @@ pub(super) struct Inner {
 
 pub(super) struct State {
   pub(super) sessions: HashMap<u64, Session>,
-  pub(super) revoked: HashSet<u64>
+  pub(super) revoked: HashSet<u64>,
+  pub(super) admissions: HashMap<u64, Vec<Admission>>,
+  /// The gate used by every generic native context for this host session.
+  /// It is deliberately separate from adapter-local gates: revocation must
+  /// close the exact gate used by native admission.
+  pub(super) session_gates: HashMap<u64, Admission>
 }
 
 pub(super) struct Session {
@@ -26,6 +32,27 @@ pub(super) struct Session {
 pub(super) struct ModuleLease {
   pub(super) module: HMODULE,
   pub(super) info: AnModuleV1
+}
+
+/// Rust-only loader ownership. Metadata is a copied wire record; this token
+/// retains the underlying loader reference across close and session revoke.
+#[derive(Clone)]
+pub struct RetainedModuleHandle {
+  pub(super) lease: Arc<ModuleLease>
+}
+
+impl RetainedModuleHandle {
+  pub fn metadata(&self) -> AnModuleV1 {
+    self.lease.info
+  }
+
+  pub fn handle(&self) -> u64 {
+    self.lease.info.handle
+  }
+
+  pub fn generation(&self) -> u64 {
+    self.lease.info.generation
+  }
 }
 
 pub(super) struct ModuleHandleGuard(pub(super) Option<HMODULE>);

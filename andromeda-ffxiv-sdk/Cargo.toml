@@ -6,9 +6,7 @@ description = "Typed Andromeda FFXIV SDK extension"
 license = "MIT"
 
 [dependencies]
-andromeda-abi = { path = "../andromeda-abi" }
 andromeda-ffxiv-api = { path = "../andromeda-ffxiv-api" }
-andromeda-sdk = { path = "../andromeda-sdk" }
 
 [lib]
 name = "andromeda_ffxiv_sdk"

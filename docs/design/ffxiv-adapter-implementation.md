@@ -1,4 +1,16 @@
-# FFXIV adapter implementation
+# Historical FFXIV player-placeholder implementation
+
+> **Superseded on 2026-10-24.** This document preserves extraction-era evidence,
+> not the current adapter contract. The player snapshot/table/header and root-slot
+> provider below are retired. `VERIFIED_FFXIV_BUILDS` is no longer the activation
+> authority; the reviewed production profile catalog remains empty.
+>
+> Current contracts: [generated API and frozen coverage](ffxiv-native-api.md),
+> [adapter composition](ffxiv-adapter.md), and the generic `andromeda-native`
+> runtime with adapter-owned reviewed profiles. Generated C access is the planned
+> next phase, not implemented by this historical placeholder.
+
+## Archived implementation and evidence
 
 Status: Phase 4 adapter extraction complete; still build-gated (2026-10-23).
 No supplied game binary is available and

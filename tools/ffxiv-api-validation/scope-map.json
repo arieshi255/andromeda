@@ -1,0 +1,581 @@
+{
+  "schemaVersion": 1,
+  "purpose": "Reviewed native-vs-CLR delivery classifications. Legacy AddonCastBarEnemy identities remain explicit required descriptors unless an individually reviewed nested non-layout redirect has an identical extent, no added fields, and a delivered canonical operation.",
+  "scopes": {
+    "native-required": "Native storage, signatures, generated inherited/vtable/fixed-array/getter behavior, and native-facing helpers remain required.",
+    "native-helper": "Native allocation, release, mutation, container, string, bitfield, callback, and helper behavior remains required.",
+    "clr-equivalent": "A duplicate CLR adapter may map to a canonical native Rust operation only with canonicalId, reason, and evidence.",
+    "clr-infrastructure": "Compiler/build/CLR-only infrastructure may be excluded only with an explicit reviewed reason and evidence. generated origin is not sufficient."
+  },
+  "mappings": [
+    {
+      "symbolId": "T:AddonCastBarEnemy",
+      "scope": "native-required",
+      "canonicalId": "T:FFXIVClientStructs.FFXIV.Client.UI.AddonCastBarEnemy",
+      "redirectKind": "non-layout",
+      "capabilityStatus": "required-legacy-descriptor",
+      "status": "pending",
+      "reason": "Obsolete legacy identity remains a required native descriptor; it is not a Rust layout alias. Preserve every known legacy field and implement the legacy operation/accessor boundary independently.",
+      "evidence": [
+        "AddonCastBarEnemy-NoNamespace.cs legacy declaration",
+        "AddonCastBarEnemy.cs canonical declaration",
+        "gate2-rereview.md section 6"
+      ],
+      "decision": "oracle-attempt-2-reviewed",
+      "layoutEvidence": {
+        "legacyExtent": "0x530",
+        "canonicalExtent": "0x538",
+        "layoutEquivalent": false,
+        "addedCanonicalFields": []
+      }
+    },
+    {
+      "symbolId": "T:AddonCastBarEnemy.CastBarInfoStruct",
+      "scope": "native-required",
+      "canonicalId": "T:FFXIVClientStructs.FFXIV.Client.UI.AddonCastBarEnemy.CastBarInfoStruct",
+      "redirectKind": "non-layout",
+      "capabilityStatus": "required-legacy-descriptor",
+      "status": "pending",
+      "reason": "Obsolete legacy identity remains a required native descriptor; it is not a Rust layout alias. Preserve every known legacy field and implement the legacy operation/accessor boundary independently.",
+      "evidence": [
+        "AddonCastBarEnemy-NoNamespace.cs legacy declaration",
+        "AddonCastBarEnemy.cs canonical declaration",
+        "gate2-rereview.md section 6"
+      ],
+      "decision": "oracle-attempt-2-reviewed",
+      "layoutEvidence": {
+        "legacyExtent": "0x530",
+        "canonicalExtent": "0x538",
+        "layoutEquivalent": false,
+        "addedCanonicalFields": []
+      }
+    },
+    {
+      "symbolId": "T:AddonCastBarEnemy.CastBarNodeStruct",
+      "scope": "clr-equivalent",
+      "canonicalId": "T:FFXIVClientStructs.FFXIV.Client.UI.AddonCastBarEnemy.CastBarNodeStruct",
+      "capabilityStatus": "reviewed-nonlayout-redirect",
+      "status": "reviewed",
+      "reason": "Legacy nested node layout is identical at the individually reviewed field/containing-type boundary; this is a non-layout redirect, not a root AddonCastBarEnemy alias.",
+      "layoutEvidence": {
+        "legacyExtent": "0x20",
+        "canonicalExtent": "0x20",
+        "layoutEquivalent": true,
+        "addedCanonicalFields": []
+      },
+      "operationEvidence": "canonical CastBarNodeStruct field operation is required and checked by coverage",
+      "evidence": [
+        "AddonCastBarEnemy-NoNamespace.cs explicit 0x20 node layout",
+        "AddonCastBarEnemy.cs explicit 0x20 node layout",
+        "gate2-rereview.md section 6"
+      ],
+      "decision": "oracle-attempt-2-reviewed"
+    },
+    {
+      "symbolId": "T:AddonCastBarEnemy.CastBarPositionStruct",
+      "scope": "native-required",
+      "canonicalId": "T:FFXIVClientStructs.FFXIV.Client.UI.AddonCastBarEnemy.CastBarPositionStruct",
+      "redirectKind": "non-layout",
+      "capabilityStatus": "required-legacy-descriptor",
+      "status": "pending",
+      "reason": "Obsolete legacy identity remains a required native descriptor; it is not a Rust layout alias. Preserve every known legacy field and implement the legacy operation/accessor boundary independently.",
+      "evidence": [
+        "AddonCastBarEnemy-NoNamespace.cs legacy declaration",
+        "AddonCastBarEnemy.cs canonical declaration",
+        "gate2-rereview.md section 6"
+      ],
+      "decision": "oracle-attempt-2-reviewed",
+      "layoutEvidence": {
+        "legacyExtent": "0x530",
+        "canonicalExtent": "0x538",
+        "layoutEquivalent": false,
+        "addedCanonicalFields": []
+      }
+    },
+    {
+      "symbolId": "F:AddonCastBarEnemy._castBarInfo",
+      "scope": "native-required",
+      "canonicalId": "F:FFXIVClientStructs.FFXIV.Client.UI.AddonCastBarEnemy._castBarInfo",
+      "redirectKind": "non-layout",
+      "capabilityStatus": "required-legacy-descriptor",
+      "status": "pending",
+      "reason": "Obsolete legacy identity remains a required native descriptor; it is not a Rust layout alias. Preserve every known legacy field and implement the legacy operation/accessor boundary independently.",
+      "evidence": [
+        "AddonCastBarEnemy-NoNamespace.cs legacy declaration",
+        "AddonCastBarEnemy.cs canonical declaration",
+        "gate2-rereview.md section 6"
+      ],
+      "decision": "oracle-attempt-2-reviewed",
+      "layoutEvidence": {
+        "legacyExtent": "0x530",
+        "canonicalExtent": "0x538",
+        "layoutEquivalent": false,
+        "addedCanonicalFields": []
+      }
+    },
+    {
+      "symbolId": "F:AddonCastBarEnemy._castBarNodes",
+      "scope": "native-required",
+      "canonicalId": "F:FFXIVClientStructs.FFXIV.Client.UI.AddonCastBarEnemy._castBarNodes",
+      "redirectKind": "non-layout",
+      "capabilityStatus": "required-legacy-descriptor",
+      "status": "pending",
+      "reason": "Obsolete legacy identity remains a required native descriptor; it is not a Rust layout alias. Preserve every known legacy field and implement the legacy operation/accessor boundary independently.",
+      "evidence": [
+        "AddonCastBarEnemy-NoNamespace.cs legacy declaration",
+        "AddonCastBarEnemy.cs canonical declaration",
+        "gate2-rereview.md section 6"
+      ],
+      "decision": "oracle-attempt-2-reviewed",
+      "layoutEvidence": {
+        "legacyExtent": "0x530",
+        "canonicalExtent": "0x538",
+        "layoutEquivalent": false,
+        "addedCanonicalFields": []
+      }
+    },
+    {
+      "symbolId": "F:AddonCastBarEnemy._castBarPositions",
+      "scope": "native-required",
+      "canonicalId": "F:FFXIVClientStructs.FFXIV.Client.UI.AddonCastBarEnemy._castBarPositions",
+      "redirectKind": "non-layout",
+      "capabilityStatus": "required-legacy-descriptor",
+      "status": "pending",
+      "reason": "Obsolete legacy identity remains a required native descriptor; it is not a Rust layout alias. Preserve every known legacy field and implement the legacy operation/accessor boundary independently.",
+      "evidence": [
+        "AddonCastBarEnemy-NoNamespace.cs legacy declaration",
+        "AddonCastBarEnemy.cs canonical declaration",
+        "gate2-rereview.md section 6"
+      ],
+      "decision": "oracle-attempt-2-reviewed",
+      "layoutEvidence": {
+        "legacyExtent": "0x530",
+        "canonicalExtent": "0x538",
+        "layoutEquivalent": false,
+        "addedCanonicalFields": []
+      }
+    },
+    {
+      "symbolId": "M:AddonCastBarEnemy.#ctor",
+      "scope": "native-required",
+      "canonicalId": "M:FFXIVClientStructs.FFXIV.Client.UI.AddonCastBarEnemy.#ctor",
+      "redirectKind": "non-layout",
+      "capabilityStatus": "required-legacy-descriptor",
+      "status": "pending",
+      "reason": "Obsolete legacy identity remains a required native descriptor; it is not a Rust layout alias. Preserve every known legacy field and implement the legacy operation/accessor boundary independently.",
+      "evidence": [
+        "AddonCastBarEnemy-NoNamespace.cs legacy declaration",
+        "AddonCastBarEnemy.cs canonical declaration",
+        "gate2-rereview.md section 6"
+      ],
+      "decision": "oracle-attempt-2-reviewed",
+      "layoutEvidence": {
+        "legacyExtent": "0x530",
+        "canonicalExtent": "0x538",
+        "layoutEquivalent": false,
+        "addedCanonicalFields": []
+      }
+    },
+    {
+      "symbolId": "F:AddonCastBarEnemy.CastBarInfoStruct.CastName",
+      "scope": "native-required",
+      "canonicalId": "F:FFXIVClientStructs.FFXIV.Client.UI.AddonCastBarEnemy.CastBarInfoStruct.CastName",
+      "redirectKind": "non-layout",
+      "capabilityStatus": "required-legacy-descriptor",
+      "status": "pending",
+      "reason": "Obsolete legacy identity remains a required native descriptor; it is not a Rust layout alias. Preserve every known legacy field and implement the legacy operation/accessor boundary independently.",
+      "evidence": [
+        "AddonCastBarEnemy-NoNamespace.cs legacy declaration",
+        "AddonCastBarEnemy.cs canonical declaration",
+        "gate2-rereview.md section 6"
+      ],
+      "decision": "oracle-attempt-2-reviewed",
+      "layoutEvidence": {
+        "legacyExtent": "0x18",
+        "canonicalExtent": "0x18",
+        "layoutEquivalent": false,
+        "addedCanonicalFields": [
+          "EntityId"
+        ]
+      }
+    },
+    {
+      "symbolId": "F:AddonCastBarEnemy.CastBarInfoStruct.Interrupted",
+      "scope": "native-required",
+      "canonicalId": "F:FFXIVClientStructs.FFXIV.Client.UI.AddonCastBarEnemy.CastBarInfoStruct.Interrupted",
+      "redirectKind": "non-layout",
+      "capabilityStatus": "required-legacy-descriptor",
+      "status": "pending",
+      "reason": "Obsolete legacy identity remains a required native descriptor; it is not a Rust layout alias. Preserve every known legacy field and implement the legacy operation/accessor boundary independently.",
+      "evidence": [
+        "AddonCastBarEnemy-NoNamespace.cs legacy declaration",
+        "AddonCastBarEnemy.cs canonical declaration",
+        "gate2-rereview.md section 6"
+      ],
+      "decision": "oracle-attempt-2-reviewed",
+      "layoutEvidence": {
+        "legacyExtent": "0x18",
+        "canonicalExtent": "0x18",
+        "layoutEquivalent": false,
+        "addedCanonicalFields": [
+          "EntityId"
+        ]
+      }
+    },
+    {
+      "symbolId": "F:AddonCastBarEnemy.CastBarInfoStruct.Interruptible",
+      "scope": "native-required",
+      "canonicalId": "F:FFXIVClientStructs.FFXIV.Client.UI.AddonCastBarEnemy.CastBarInfoStruct.Interruptible",
+      "redirectKind": "non-layout",
+      "capabilityStatus": "required-legacy-descriptor",
+      "status": "pending",
+      "reason": "Obsolete legacy identity remains a required native descriptor; it is not a Rust layout alias. Preserve every known legacy field and implement the legacy operation/accessor boundary independently.",
+      "evidence": [
+        "AddonCastBarEnemy-NoNamespace.cs legacy declaration",
+        "AddonCastBarEnemy.cs canonical declaration",
+        "gate2-rereview.md section 6"
+      ],
+      "decision": "oracle-attempt-2-reviewed",
+      "layoutEvidence": {
+        "legacyExtent": "0x18",
+        "canonicalExtent": "0x18",
+        "layoutEquivalent": false,
+        "addedCanonicalFields": [
+          "EntityId"
+        ]
+      }
+    },
+    {
+      "symbolId": "F:AddonCastBarEnemy.CastBarInfoStruct.ObjectId",
+      "scope": "native-required",
+      "canonicalId": "F:FFXIVClientStructs.FFXIV.Client.UI.AddonCastBarEnemy.CastBarInfoStruct.ObjectId",
+      "redirectKind": "non-layout",
+      "capabilityStatus": "required-legacy-descriptor",
+      "status": "pending",
+      "reason": "Obsolete legacy identity remains a required native descriptor; it is not a Rust layout alias. Preserve every known legacy field and implement the legacy operation/accessor boundary independently.",
+      "evidence": [
+        "AddonCastBarEnemy-NoNamespace.cs legacy declaration",
+        "AddonCastBarEnemy.cs canonical declaration",
+        "gate2-rereview.md section 6"
+      ],
+      "decision": "oracle-attempt-2-reviewed",
+      "layoutEvidence": {
+        "legacyExtent": "0x18",
+        "canonicalExtent": "0x18",
+        "layoutEquivalent": false,
+        "addedCanonicalFields": [
+          "EntityId"
+        ]
+      }
+    },
+    {
+      "symbolId": "F:AddonCastBarEnemy.CastBarInfoStruct.Progress",
+      "scope": "native-required",
+      "canonicalId": "F:FFXIVClientStructs.FFXIV.Client.UI.AddonCastBarEnemy.CastBarInfoStruct.Progress",
+      "redirectKind": "non-layout",
+      "capabilityStatus": "required-legacy-descriptor",
+      "status": "pending",
+      "reason": "Obsolete legacy identity remains a required native descriptor; it is not a Rust layout alias. Preserve every known legacy field and implement the legacy operation/accessor boundary independently.",
+      "evidence": [
+        "AddonCastBarEnemy-NoNamespace.cs legacy declaration",
+        "AddonCastBarEnemy.cs canonical declaration",
+        "gate2-rereview.md section 6"
+      ],
+      "decision": "oracle-attempt-2-reviewed",
+      "layoutEvidence": {
+        "legacyExtent": "0x18",
+        "canonicalExtent": "0x18",
+        "layoutEquivalent": false,
+        "addedCanonicalFields": [
+          "EntityId"
+        ]
+      }
+    },
+    {
+      "symbolId": "M:AddonCastBarEnemy.CastBarInfoStruct.#ctor",
+      "scope": "native-required",
+      "canonicalId": "M:FFXIVClientStructs.FFXIV.Client.UI.AddonCastBarEnemy.CastBarInfoStruct.#ctor",
+      "redirectKind": "non-layout",
+      "capabilityStatus": "required-legacy-descriptor",
+      "status": "pending",
+      "reason": "Obsolete legacy identity remains a required native descriptor; it is not a Rust layout alias. Preserve every known legacy field and implement the legacy operation/accessor boundary independently.",
+      "evidence": [
+        "AddonCastBarEnemy-NoNamespace.cs legacy declaration",
+        "AddonCastBarEnemy.cs canonical declaration",
+        "gate2-rereview.md section 6"
+      ],
+      "decision": "oracle-attempt-2-reviewed",
+      "layoutEvidence": {
+        "legacyExtent": "0x18",
+        "canonicalExtent": "0x18",
+        "layoutEquivalent": false,
+        "addedCanonicalFields": [
+          "EntityId"
+        ]
+      }
+    },
+    {
+      "symbolId": "F:AddonCastBarEnemy.CastBarNodeStruct.CastBarNode",
+      "scope": "clr-equivalent",
+      "canonicalId": "F:FFXIVClientStructs.FFXIV.Client.UI.AddonCastBarEnemy.CastBarNodeStruct.CastBarNode",
+      "capabilityStatus": "reviewed-nonlayout-redirect",
+      "status": "reviewed",
+      "reason": "Legacy nested node layout is identical at the individually reviewed field/containing-type boundary; this is a non-layout redirect, not a root AddonCastBarEnemy alias.",
+      "layoutEvidence": {
+        "legacyExtent": "0x20",
+        "canonicalExtent": "0x20",
+        "layoutEquivalent": true,
+        "addedCanonicalFields": []
+      },
+      "operationEvidence": "canonical CastBarNodeStruct field operation is required and checked by coverage",
+      "evidence": [
+        "AddonCastBarEnemy-NoNamespace.cs explicit 0x20 node layout",
+        "AddonCastBarEnemy.cs explicit 0x20 node layout",
+        "gate2-rereview.md section 6"
+      ],
+      "decision": "oracle-attempt-2-reviewed"
+    },
+    {
+      "symbolId": "F:AddonCastBarEnemy.CastBarNodeStruct.CastNameTextNode",
+      "scope": "clr-equivalent",
+      "canonicalId": "F:FFXIVClientStructs.FFXIV.Client.UI.AddonCastBarEnemy.CastBarNodeStruct.CastNameTextNode",
+      "capabilityStatus": "reviewed-nonlayout-redirect",
+      "status": "reviewed",
+      "reason": "Legacy nested node layout is identical at the individually reviewed field/containing-type boundary; this is a non-layout redirect, not a root AddonCastBarEnemy alias.",
+      "layoutEvidence": {
+        "legacyExtent": "0x20",
+        "canonicalExtent": "0x20",
+        "layoutEquivalent": true,
+        "addedCanonicalFields": []
+      },
+      "operationEvidence": "canonical CastBarNodeStruct field operation is required and checked by coverage",
+      "evidence": [
+        "AddonCastBarEnemy-NoNamespace.cs explicit 0x20 node layout",
+        "AddonCastBarEnemy.cs explicit 0x20 node layout",
+        "gate2-rereview.md section 6"
+      ],
+      "decision": "oracle-attempt-2-reviewed"
+    },
+    {
+      "symbolId": "F:AddonCastBarEnemy.CastBarNodeStruct.ObjectId",
+      "scope": "clr-equivalent",
+      "canonicalId": "F:FFXIVClientStructs.FFXIV.Client.UI.AddonCastBarEnemy.CastBarNodeStruct.ObjectId",
+      "capabilityStatus": "reviewed-nonlayout-redirect",
+      "status": "reviewed",
+      "reason": "Legacy nested node layout is identical at the individually reviewed field/containing-type boundary; this is a non-layout redirect, not a root AddonCastBarEnemy alias.",
+      "layoutEvidence": {
+        "legacyExtent": "0x20",
+        "canonicalExtent": "0x20",
+        "layoutEquivalent": true,
+        "addedCanonicalFields": []
+      },
+      "operationEvidence": "canonical CastBarNodeStruct field operation is required and checked by coverage",
+      "evidence": [
+        "AddonCastBarEnemy-NoNamespace.cs explicit 0x20 node layout",
+        "AddonCastBarEnemy.cs explicit 0x20 node layout",
+        "gate2-rereview.md section 6"
+      ],
+      "decision": "oracle-attempt-2-reviewed"
+    },
+    {
+      "symbolId": "F:AddonCastBarEnemy.CastBarNodeStruct.ProgressBarNode",
+      "scope": "clr-equivalent",
+      "canonicalId": "F:FFXIVClientStructs.FFXIV.Client.UI.AddonCastBarEnemy.CastBarNodeStruct.ProgressBarNode",
+      "capabilityStatus": "reviewed-nonlayout-redirect",
+      "status": "reviewed",
+      "reason": "Legacy nested node layout is identical at the individually reviewed field/containing-type boundary; this is a non-layout redirect, not a root AddonCastBarEnemy alias.",
+      "layoutEvidence": {
+        "legacyExtent": "0x20",
+        "canonicalExtent": "0x20",
+        "layoutEquivalent": true,
+        "addedCanonicalFields": []
+      },
+      "operationEvidence": "canonical CastBarNodeStruct field operation is required and checked by coverage",
+      "evidence": [
+        "AddonCastBarEnemy-NoNamespace.cs explicit 0x20 node layout",
+        "AddonCastBarEnemy.cs explicit 0x20 node layout",
+        "gate2-rereview.md section 6"
+      ],
+      "decision": "oracle-attempt-2-reviewed"
+    },
+    {
+      "symbolId": "M:AddonCastBarEnemy.CastBarNodeStruct.#ctor",
+      "scope": "native-required",
+      "canonicalId": "M:FFXIVClientStructs.FFXIV.Client.UI.AddonCastBarEnemy.CastBarNodeStruct.#ctor",
+      "redirectKind": "non-layout",
+      "capabilityStatus": "required-legacy-descriptor",
+      "status": "pending",
+      "reason": "Obsolete legacy identity remains a required native descriptor; it is not a Rust layout alias. Preserve every known legacy field and implement the legacy operation/accessor boundary independently.",
+      "evidence": [
+        "AddonCastBarEnemy-NoNamespace.cs legacy declaration",
+        "AddonCastBarEnemy.cs canonical declaration",
+        "gate2-rereview.md section 6"
+      ],
+      "decision": "oracle-attempt-2-reviewed"
+    },
+    {
+      "symbolId": "F:AddonCastBarEnemy.CastBarPositionStruct.NamePlateObjectKind",
+      "scope": "native-required",
+      "canonicalId": "F:FFXIVClientStructs.FFXIV.Client.UI.AddonCastBarEnemy.CastBarPositionStruct.NamePlateObjectKind",
+      "redirectKind": "non-layout",
+      "capabilityStatus": "required-legacy-descriptor",
+      "status": "pending",
+      "reason": "Obsolete legacy identity remains a required native descriptor; it is not a Rust layout alias. Preserve every known legacy field and implement the legacy operation/accessor boundary independently.",
+      "evidence": [
+        "AddonCastBarEnemy-NoNamespace.cs legacy declaration",
+        "AddonCastBarEnemy.cs canonical declaration",
+        "gate2-rereview.md section 6"
+      ],
+      "decision": "oracle-attempt-2-reviewed",
+      "layoutEvidence": {
+        "legacyExtent": "0x14",
+        "canonicalExtent": "0x14",
+        "layoutEquivalent": false,
+        "addedCanonicalFields": [
+          "EntityId"
+        ]
+      }
+    },
+    {
+      "symbolId": "F:AddonCastBarEnemy.CastBarPositionStruct.ObjectId",
+      "scope": "native-required",
+      "canonicalId": "F:FFXIVClientStructs.FFXIV.Client.UI.AddonCastBarEnemy.CastBarPositionStruct.ObjectId",
+      "redirectKind": "non-layout",
+      "capabilityStatus": "required-legacy-descriptor",
+      "status": "pending",
+      "reason": "Obsolete legacy identity remains a required native descriptor; it is not a Rust layout alias. Preserve every known legacy field and implement the legacy operation/accessor boundary independently.",
+      "evidence": [
+        "AddonCastBarEnemy-NoNamespace.cs legacy declaration",
+        "AddonCastBarEnemy.cs canonical declaration",
+        "gate2-rereview.md section 6"
+      ],
+      "decision": "oracle-attempt-2-reviewed",
+      "layoutEvidence": {
+        "legacyExtent": "0x14",
+        "canonicalExtent": "0x14",
+        "layoutEquivalent": false,
+        "addedCanonicalFields": [
+          "EntityId"
+        ]
+      }
+    },
+    {
+      "symbolId": "F:AddonCastBarEnemy.CastBarPositionStruct.ScreenPosX",
+      "scope": "native-required",
+      "canonicalId": "F:FFXIVClientStructs.FFXIV.Client.UI.AddonCastBarEnemy.CastBarPositionStruct.ScreenPosX",
+      "redirectKind": "non-layout",
+      "capabilityStatus": "required-legacy-descriptor",
+      "status": "pending",
+      "reason": "Obsolete legacy identity remains a required native descriptor; it is not a Rust layout alias. Preserve every known legacy field and implement the legacy operation/accessor boundary independently.",
+      "evidence": [
+        "AddonCastBarEnemy-NoNamespace.cs legacy declaration",
+        "AddonCastBarEnemy.cs canonical declaration",
+        "gate2-rereview.md section 6"
+      ],
+      "decision": "oracle-attempt-2-reviewed",
+      "layoutEvidence": {
+        "legacyExtent": "0x14",
+        "canonicalExtent": "0x14",
+        "layoutEquivalent": false,
+        "addedCanonicalFields": [
+          "EntityId"
+        ]
+      }
+    },
+    {
+      "symbolId": "F:AddonCastBarEnemy.CastBarPositionStruct.ScreenPosY",
+      "scope": "native-required",
+      "canonicalId": "F:FFXIVClientStructs.FFXIV.Client.UI.AddonCastBarEnemy.CastBarPositionStruct.ScreenPosY",
+      "redirectKind": "non-layout",
+      "capabilityStatus": "required-legacy-descriptor",
+      "status": "pending",
+      "reason": "Obsolete legacy identity remains a required native descriptor; it is not a Rust layout alias. Preserve every known legacy field and implement the legacy operation/accessor boundary independently.",
+      "evidence": [
+        "AddonCastBarEnemy-NoNamespace.cs legacy declaration",
+        "AddonCastBarEnemy.cs canonical declaration",
+        "gate2-rereview.md section 6"
+      ],
+      "decision": "oracle-attempt-2-reviewed",
+      "layoutEvidence": {
+        "legacyExtent": "0x14",
+        "canonicalExtent": "0x14",
+        "layoutEquivalent": false,
+        "addedCanonicalFields": [
+          "EntityId"
+        ]
+      }
+    },
+    {
+      "symbolId": "F:AddonCastBarEnemy.CastBarPositionStruct.Size",
+      "scope": "native-required",
+      "canonicalId": "F:FFXIVClientStructs.FFXIV.Client.UI.AddonCastBarEnemy.CastBarPositionStruct.Size",
+      "redirectKind": "non-layout",
+      "capabilityStatus": "required-legacy-descriptor",
+      "status": "pending",
+      "reason": "Obsolete legacy identity remains a required native descriptor; it is not a Rust layout alias. Preserve every known legacy field and implement the legacy operation/accessor boundary independently.",
+      "evidence": [
+        "AddonCastBarEnemy-NoNamespace.cs legacy declaration",
+        "AddonCastBarEnemy.cs canonical declaration",
+        "gate2-rereview.md section 6"
+      ],
+      "decision": "oracle-attempt-2-reviewed",
+      "layoutEvidence": {
+        "legacyExtent": "0x14",
+        "canonicalExtent": "0x14",
+        "layoutEquivalent": false,
+        "addedCanonicalFields": [
+          "EntityId"
+        ]
+      }
+    },
+    {
+      "symbolId": "M:AddonCastBarEnemy.CastBarPositionStruct.#ctor",
+      "scope": "native-required",
+      "canonicalId": "M:FFXIVClientStructs.FFXIV.Client.UI.AddonCastBarEnemy.CastBarPositionStruct.#ctor",
+      "redirectKind": "non-layout",
+      "capabilityStatus": "required-legacy-descriptor",
+      "status": "pending",
+      "reason": "Obsolete legacy identity remains a required native descriptor; it is not a Rust layout alias. Preserve every known legacy field and implement the legacy operation/accessor boundary independently.",
+      "evidence": [
+        "AddonCastBarEnemy-NoNamespace.cs legacy declaration",
+        "AddonCastBarEnemy.cs canonical declaration",
+        "gate2-rereview.md section 6"
+      ],
+      "decision": "oracle-attempt-2-reviewed",
+      "layoutEvidence": {
+        "legacyExtent": "0x14",
+        "canonicalExtent": "0x14",
+        "layoutEquivalent": false,
+        "addedCanonicalFields": [
+          "EntityId"
+        ]
+      }
+    },
+    {
+      "symbolId": "T:FFXIVClientStructs.ThisAssembly",
+      "scope": "clr-infrastructure",
+      "capabilityStatus": "build-only-reviewed",
+      "buildOnly": true,
+      "metadataKind": "assembly-build-metadata",
+      "reason": "Build-only generated assembly metadata; no native storage or callable behavior.",
+      "evidence": [
+        "FFXIVClientStructs/ThisAssembly.cs",
+        "gate2-rereview.md section 6"
+      ],
+      "decision": "oracle-attempt-2-reviewed"
+    },
+    {
+      "symbolId": "M:FFXIVClientStructs.ThisAssembly.#ctor",
+      "scope": "clr-infrastructure",
+      "capabilityStatus": "build-only-reviewed",
+      "buildOnly": true,
+      "metadataKind": "assembly-build-metadata",
+      "reason": "Build-only generated assembly metadata; no native storage or callable behavior.",
+      "evidence": [
+        "FFXIVClientStructs/ThisAssembly.cs",
+        "gate2-rereview.md section 6"
+      ],
+      "decision": "oracle-attempt-2-reviewed"
+    }
+  ]
+}

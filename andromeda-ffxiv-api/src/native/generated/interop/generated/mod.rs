@@ -1,0 +1,16 @@
+#![allow(
+  non_camel_case_types,
+  non_snake_case,
+  non_upper_case_globals,
+  dead_code,
+  unsafe_op_in_unsafe_fn,
+  unused_attributes
+)]
+include!("ffxiv_client_structs_interop_generated_fixed_arrays__part_0000.rs");
+include!("ffxiv_client_structs_interop_generated_fixed_arrays__part_0001.rs");
+include!("ffxiv_client_structs_interop_generated_fixed_arrays__part_0002.rs");
+include!("ffxiv_client_structs_interop_generated_fixed_arrays__part_0003.rs");
+include!("ffxiv_client_structs_interop_generated_fixed_arrays__part_0004.rs");
+include!("ffxiv_client_structs_interop_generated_fixed_arrays__part_0005.rs");
+include!("ffxiv_client_structs_interop_generated_fixed_arrays__part_0006.rs");
+include!("ffxiv_client_structs_interop_generated_fixed_arrays__part_0007.rs");

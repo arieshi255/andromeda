@@ -1,0 +1,34 @@
+//! Hierarchical reexports for generated native hook bindings.
+
+pub use crate::native::hook_bindings::bindings_028::Binding_1c62793ffc6cFn as compute_sphere_bounds_1c62793ffcFn;
+pub use crate::native::hook_bindings::bindings_028::Binding_1c62793ffc6cFn;
+pub use crate::native::hook_bindings::bindings_028::Binding_62cf08c74c36Fn as update_transforms_62cf08c74cFn;
+pub use crate::native::hook_bindings::bindings_028::Binding_62cf08c74c36Fn;
+pub use crate::native::hook_bindings::bindings_028::Binding_0246b38739b4Fn as hit_test_bounds_no_output_0246b38739Fn;
+pub use crate::native::hook_bindings::bindings_028::Binding_0246b38739b4Fn;
+pub use crate::native::hook_bindings::bindings_028::Binding_472be4f22334Fn as compute_oriented_bounds_472be4f223Fn;
+pub use crate::native::hook_bindings::bindings_028::Binding_472be4f22334Fn;
+pub use crate::native::hook_bindings::bindings_028::Binding_492f855e11b1Fn as update_materials_492f855e11Fn;
+pub use crate::native::hook_bindings::bindings_028::Binding_492f855e11b1Fn;
+pub use crate::native::hook_bindings::bindings_028::Binding_919ec7978ff4Fn as has_attach_bone_919ec7978fFn;
+pub use crate::native::hook_bindings::bindings_028::Binding_919ec7978ff4Fn;
+pub use crate::native::hook_bindings::bindings_028::Binding_2993ef37b538Fn as get_attach_bone_world_transform_2993ef37b5Fn;
+pub use crate::native::hook_bindings::bindings_028::Binding_2993ef37b538Fn;
+pub use crate::native::hook_bindings::bindings_028::Binding_6530f4be29bfFn as set_transparency_6530f4be29Fn;
+pub use crate::native::hook_bindings::bindings_028::Binding_6530f4be29bfFn;
+pub use crate::native::hook_bindings::bindings_028::Binding_62139cec1871Fn as set_target_status_62139cec18Fn;
+pub use crate::native::hook_bindings::bindings_028::Binding_62139cec1871Fn;
+pub use crate::native::hook_bindings::bindings_028::Binding_a447845c9788Fn as get_attach_bone_world_location_a447845c97Fn;
+pub use crate::native::hook_bindings::bindings_028::Binding_a447845c9788Fn;
+pub use crate::native::hook_bindings::bindings_028::Binding_af6bf982d76cFn as hit_test_bounds_af6bf982d7Fn;
+pub use crate::native::hook_bindings::bindings_028::Binding_af6bf982d76cFn;
+pub use crate::native::hook_bindings::bindings_028::Binding_b643520fb326Fn as get_target_status_b643520fb3Fn;
+pub use crate::native::hook_bindings::bindings_028::Binding_b643520fb326Fn;
+pub use crate::native::hook_bindings::bindings_028::Binding_c2e7152dca0bFn as get_attach_bone_local_location_c2e7152dcaFn;
+pub use crate::native::hook_bindings::bindings_028::Binding_c2e7152dca0bFn;
+pub use crate::native::hook_bindings::bindings_028::Binding_c2f72439cafbFn as update_culling_c2f72439caFn;
+pub use crate::native::hook_bindings::bindings_028::Binding_c2f72439cafbFn;
+pub use crate::native::hook_bindings::bindings_028::Binding_fb7ec22f6ce0Fn as get_transparency_fb7ec22f6cFn;
+pub use crate::native::hook_bindings::bindings_028::Binding_fb7ec22f6ce0Fn;
+pub use crate::native::hook_bindings::bindings_028::Binding_fd902fa2e7bfFn as compute_axis_aligned_bounds_fd902fa2e7Fn;
+pub use crate::native::hook_bindings::bindings_028::Binding_fd902fa2e7bfFn;

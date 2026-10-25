@@ -1,12 +1,45 @@
 # Implementation Checkpoint
 
-Status: Phase 5 complete; Phase 6 architecture proof/documentation is next (2026-10-24).
+Status note (2026-10-25): the former FFXIV player C-wire/header plan and typed
+snapshot helper are superseded and must not be restored. The active game API is
+the generated Rust namespace plus an adapter-owned, versioned opaque context
+admitted by an exact-build adapter profile. Gate 4 attempt 2 accepted the
+bounded Phase 4 implementation on 2026-10-25: it exposes
+`game.ffxiv.native` major 1, minor 0 through generic transport and generated
+C/C++ typed shims over the existing Rust API. The runtime catalog is empty and
+profiles remain gated. This does not claim live-game injection, production
+catalog activation, safe unload, full parity, or MSVC execution. Any older
+paragraph below that describes the retired player wire is historical evidence,
+not an active contract or implementation instruction.
+
+Status: The pinned FFXIV API remains a frozen **partial full-surface foundation**, not
+a complete upstream port. Phase 3 runtime integration and bounded Phase 4 C exposure
+are accepted. The 191 rejected source types, 9,110 rejected source members and other
+helper/template/proof gaps are deferred by the user-approved coverage freeze, not
+unfinished Phase 3 acceptance requirements. Separate architecture Phase 6 work remains pending.
+
+Historical migration status below is not a new Phase 5 authorization:
 The earlier plan is superseded by the user-selected order: lifecycle/input,
 common services, then a build-gated FFXIV adapter. The extracted runtime remains
 separate from the newly restored, optional pre-payload FFXIV bootstrap plan.
 The correction is accepted by the parent Gate 1/preload review. Phase 5 may
 resume. Phase 5 now separates platform, graphics, and common-service responsibilities. This is not a claim of
 native FFXIV injection or live-game activation.
+
+## Historical continuation context
+
+The earlier user-prioritized FFXIV API continuation described mirroring the pinned
+upstream API in idiomatic Rust. Its promoted namespace map is
+`native/generated/{application,client,common,component,havok,interop,shader,sqex,std}/`.
+The maintained `native/std` and `native/support` roots compose the generated declarations without
+replacing their explicit allocator or callback contracts. Its native wrapper keeps unstable game
+layouts distinct from the stable plugin C wire API. This is a partial full-surface foundation, not
+a full client port or complete FFXIV API, and makes no claim of safe native dereference or game
+activation. It is historical context for the frozen foundation, not a new
+whole-upstream-coverage claim or Phase 5 start.
+The `VERIFIED_FFXIV_BUILDS` allowlist remains empty, no game binary has been validated, and
+there is no live native game proof. Dalamud remains a behavioral-only reference and is not needed
+for this slice.
 
 ## Accepted references
 
@@ -37,16 +70,31 @@ native FFXIV injection or live-game activation.
 - `andromeda-common/src/services` owns the runtime common-service
   implementation, and `andromeda-lib/src/plugins/common_api.rs` owns the C ABI
   wiring for `common.memory` and `common.scan`.
-- `andromeda-ffxiv-api` owns the separate C/Rust game wire declarations and
-  header; `andromeda-ffxiv-sdk` owns the typed `FfxivHostExt` extension over
-  `Host::query_interface`. The game SDK may depend on the generic ABI for
-  canonical status/header/protocol values, but no base SDK/common/runtime
-  package depends on a concrete game package.
+- `andromeda-ffxiv-api` owns the pinned generated Rust FFXIV namespace and its
+  native layout/call declarations; `andromeda-ffxiv-sdk` is a compatibility
+  facade/reexport for generated types and the native-context capability. The
+  adapter owns exact-build profile admission and context construction. The
+  generated FFXIV C header and C++ typed shims are now an implementation
+  accepted bounded implementation over `AnNativeApiV1` and the existing Rust dispatch. The game SDK
+  may depend on the generic ABI for canonical
+  status/header/protocol values, but no base SDK/common/runtime package depends
+  on a concrete game package.
 - `andromeda-adapter-ffxiv` owns the build-gated FFXIV provider, identity and
-  version policy, resolver/profile fixtures, player interface, and chat hook.
+  version policy, resolver/profile fixtures, adapter game behavior, and chat
+  hook; it does not restore the retired player C interface or snapshot seam.
   `andromeda-lib/src/composition.rs` is the sole builtin registration point;
   the `ffxiv` feature is optional and off by default, and
   `VERIFIED_FFXIV_BUILDS` remains empty.
+- The bounded native layout slice is owned by `andromeda-ffxiv-api/src/native/client/game/`,
+  separate from its stable plugin C wire declarations. Its fixtures independently assert sizes,
+  alignments, and offsets, and golden-byte reads use `offset_of!`; this is layout evidence only,
+  not live native game proof.
+- Parent continuation evidence passes `cargo check --workspace`, Windows GNU/Wine tests for
+  `andromeda-ffxiv-api` (4), `andromeda-ffxiv-sdk` (5), and `andromeda-adapter-ffxiv` (17),
+  `cargo fmt`, `check_architecture` over 149 files in 11 crates,
+  `check-core-isolation`, and `git diff --check`. Logs are recorded at
+  `/tmp/opencode/andromeda-ffxiv-api-continuation/{check-tests,guards}.log`. A temporary one-byte
+  layout shift made the golden fixture fail; restoring the layout returned the positive result.
 - `andromeda-bootstrap-ffxiv` is a separate optional entry composition. Its
   basename/amd64 gate selects the required early compatibility plan, which
   completes before every payload load. Unknown executables and disabled entry
@@ -116,24 +164,50 @@ game type or game-specific selection branch; only the composition root names
 the optional builtin adapter. There is no generic allowlist activation
 mechanism.
 
-### Phase 4 extraction
+### Phase 4 extraction and native transport (superseded player-wire notes)
 
-- The separate `andromeda_ffxiv.h` package preserves the historical game table
-  prefix, namespace, status values, callback convention, and layout without
-  retaining game declarations in the generic ABI header.
-- `FfxivHostExt` calls the generic `Host::query_interface` with an independent
-  game-interface major. Generic plugin ABI major and game-interface major are
-  separate compatibility dimensions.
+- The former separate game header, player table, snapshot projection, and
+  host-extension path are retired and must not be restored. The generic
+  `andromeda-abi` C header remains unchanged. The generated FFXIV header and
+  C++ typed shims now expose the accepted bounded `AnNativeApiV1` transport and
+  existing Rust dispatch; they do not expose the retired player wire.
+- The active Rust path uses the generated namespace with an adapter-owned,
+  versioned `NativeExecutionContext` tied to the exact admitted adapter profile.
+  Generic plugin ABI identity remains separate from native profile identity.
 - The entry bootstrap passes process identity plus an empty version hint only
   after the early plan succeeds. The separate payload adapter interprets its
   own version file only after executable gating; the bootstrap reads no game
   file. The three restored early policies are documented in [Startup policy](startup-policy.md).
-- The Phase 4 runtime correction is accepted. The runtime Oracle gate confirmed
-  failed adapter hook installation deactivates/unpublishes the
-  adapter while retaining native owners and continuing generic startup, and
-  that snapshot prefix validation precedes all uninitialized header/field reads.
-  One-shot installation, revocation, ordinary plugin frames, and common/UI
-  availability remain covered.
+- The Phase 4 runtime correction is accepted. Gate 4 attempt 2 accepted the
+  bounded native transport implementation on 2026-10-25. It covers 2,831
+  descriptors, with 2,824
+  lowerable rows and 7 explicit unsupported C callback registrations; frozen
+  coverage is unchanged. Hook generation provides 2,714 on-demand typed
+  bindings and classifies 117 static-data entries, without adding C callback
+  support. Native addresses are explicitly unsafe in-process values: context
+  and session checks do not prove object-pointer provenance or thread affinity.
+  Bounded native copies use `CommonServices`. The production catalog is empty,
+  profiles are gated, and no live FFXIV injection, production catalog
+  activation, safe unload, full parity, or MSVC execution is claimed.
+
+### Scoped native transport evidence
+
+The GNU/Wine C/C++ client lane exercised four cases (C11 and C++17 across two
+profiles) against the real factory provider, including direct, virtual, and
+static rows and rejection of the seven callback-registration rows. The actual
+host/session lane separately exercised negotiation, opaque context admission,
+session isolation and revocation, stale contexts, re-entrant close/revoke, and
+bounded dispatch. MSVC Rust target checks are compile-only; C/C++ MSVC header
+compilation is unavailable because the required MSVC headers/runtime are
+missing. This is therefore not evidence for all toolchains, native Windows
+execution, live FFXIV injection, production catalog activation, safe unload, full
+parity, or MSVC execution.
+
+The initial parent matrix covered 227 Wine tests and 4/4 C11/C++17 client/profile
+cases. Remediation reran 90 affected Wine tests and the 4 client/profile cases;
+137 unchanged runtime/common/native/bootstrap tests were reused and were not
+claimed as rerun. The MSVC C/C++ client-validation follow-up remains unchecked;
+MSVC evidence accepted here is Rust test-graph compilation only.
 
 ## Evidence
 
@@ -329,7 +403,8 @@ claim is made. The cold-prefix smoke attempt hit temporary-storage capacity;
 runtime proof completed using the existing owned prefix. Logs remain under
 `/tmp/opencode/andromeda-phase5/`.
 
-Next: Phase 6 architecture proof and documentation. Its full checklist remains
-pending; Phase 5 evidence is not a blanket Phase 6 completion claim.
+The previously planned Phase 6 architecture proof and documentation remains pending and is not
+implied complete. The current task is the full pinned FFXIV API port, not another isolated
+player-sized slice. Phase 5 evidence is not a blanket Phase 6 completion claim.
 ABI, resident ownership, runner input,
 early FFXIV policies, and the empty verified-build allowlist remain unchanged.

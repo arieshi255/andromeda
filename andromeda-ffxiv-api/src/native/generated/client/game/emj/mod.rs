@@ -1,0 +1,19 @@
+#![allow(
+  non_camel_case_types,
+  non_snake_case,
+  non_upper_case_globals,
+  dead_code,
+  unsafe_op_in_unsafe_fn,
+  unused_attributes
+)]
+pub mod board_members;
+include!("board.rs");
+include!("client_table.rs");
+include!("emj_engine.rs");
+include!("emj_engine_core.rs");
+include!("meld.rs");
+include!("meld_list.rs");
+include!("player.rs");
+include!("round_state.rs");
+include!("table.rs");
+include!("tile_info.rs");

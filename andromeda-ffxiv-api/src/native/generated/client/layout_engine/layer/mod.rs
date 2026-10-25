@@ -1,0 +1,94 @@
+#![allow(
+  non_camel_case_types,
+  non_snake_case,
+  non_upper_case_globals,
+  dead_code,
+  unsafe_op_in_unsafe_fn,
+  unused_attributes
+)]
+pub mod aetheryte_layout_instance_members;
+pub mod battle_npc_layout_instance_members;
+pub mod bg_parts_layout_instance_members;
+pub mod chair_marker_layout_instance_members;
+pub mod character_layout_instance_members;
+pub mod clickable_range_layout_instance_members;
+pub mod client_path_layout_instance_members;
+pub mod collision_box_layout_instance_members;
+pub mod culling_box_layout_instance_members;
+pub mod decal_layout_instance_members;
+pub mod door_range_layout_instance_members;
+pub mod env_location_layout_instance_members;
+pub mod env_space_layout_instance_members;
+pub mod event_effect_range_layout_instance_members;
+pub mod event_npc_layout_instance_members;
+pub mod event_object_layout_instance_members;
+pub mod exit_range_layout_instance_members;
+pub mod fate_range_layout_instance_members;
+pub mod game_contents_range_layout_instance_members;
+pub mod game_object_layout_instance_members;
+pub mod gathering_layout_instance_members;
+pub mod layer_manager_members;
+pub mod light_layout_instance_members;
+pub mod line_vfx_layout_instance_members;
+pub mod map_range_layout_instance_members;
+pub mod marker_layout_instance_members;
+pub mod path_layout_instance_members;
+pub mod pop_range_layout_instance_members;
+pub mod position_marker_layout_instance_members;
+pub mod prefetch_range_layout_instance_members;
+pub mod quest_marker_layout_instance_members;
+pub mod range_layout_instance_members;
+pub mod server_path_layout_instance_members;
+pub mod show_hide_range_layout_instance_members;
+pub mod sound_layout_instance_members;
+pub mod sphere_cast_range_layout_instance_members;
+pub mod target_marker_layout_instance_members;
+pub mod treasure_layout_instance_members;
+pub mod trigger_box_layout_instance_members;
+pub mod vfx_layout_instance_members;
+pub mod volumetric_cloud_layout_instance_members;
+pub mod water_range_layout_instance_members;
+pub mod weapon_layout_instance_members;
+include!("aetheryte_layout_instance.rs");
+include!("battle_npc_layout_instance.rs");
+include!("bg_parts_layout_instance.rs");
+include!("chair_marker_layout_instance.rs");
+include!("character_layout_instance.rs");
+include!("clickable_range_layout_instance.rs");
+include!("client_path_layout_instance.rs");
+include!("collision_box_layout_instance.rs");
+include!("culling_box_layout_instance.rs");
+include!("decal_layout_instance.rs");
+include!("door_range_layout_instance.rs");
+include!("env_location_layout_instance.rs");
+include!("env_space_layout_instance.rs");
+include!("event_effect_range_layout_instance.rs");
+include!("event_npc_layout_instance.rs");
+include!("event_object_layout_instance.rs");
+include!("exit_range_layout_instance.rs");
+include!("fate_range_layout_instance.rs");
+include!("game_contents_range_layout_instance.rs");
+include!("game_object_layout_instance.rs");
+include!("gathering_layout_instance.rs");
+include!("layer_manager.rs");
+include!("light_layout_instance.rs");
+include!("line_vfx_layout_instance.rs");
+include!("map_range_layout_instance.rs");
+include!("marker_layout_instance.rs");
+include!("path_layout_instance.rs");
+include!("pop_range_layout_instance.rs");
+include!("position_marker_layout_instance.rs");
+include!("prefetch_range_layout_instance.rs");
+include!("quest_marker_layout_instance.rs");
+include!("range_layout_instance.rs");
+include!("server_path_layout_instance.rs");
+include!("show_hide_range_layout_instance.rs");
+include!("sound_layout_instance.rs");
+include!("sphere_cast_range_layout_instance.rs");
+include!("target_marker_layout_instance.rs");
+include!("treasure_layout_instance.rs");
+include!("trigger_box_layout_instance.rs");
+include!("vfx_layout_instance.rs");
+include!("volumetric_cloud_layout_instance.rs");
+include!("water_range_layout_instance.rs");
+include!("weapon_layout_instance.rs");

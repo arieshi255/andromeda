@@ -1,0 +1,34 @@
+//! Hierarchical reexports for generated native hook bindings.
+
+pub use crate::native::hook_bindings::bindings_051::Binding_b533b4384b58Fn as ctor_b533b4384bFn;
+pub use crate::native::hook_bindings::bindings_051::Binding_b533b4384b58Fn;
+pub use crate::native::hook_bindings::bindings_052::Binding_0ad8902f3faeFn as get_character_0ad8902f3fFn;
+pub use crate::native::hook_bindings::bindings_052::Binding_0ad8902f3faeFn;
+pub use crate::native::hook_bindings::bindings_052::Binding_4d486bb302e4Fn as set_camera_x_and_y_4d486bb302Fn;
+pub use crate::native::hook_bindings::bindings_052::Binding_4d486bb302e4Fn;
+pub use crate::native::hook_bindings::bindings_052::Binding_29ab7c617098Fn as render_29ab7c6170Fn;
+pub use crate::native::hook_bindings::bindings_052::Binding_29ab7c617098Fn;
+pub use crate::native::hook_bindings::bindings_052::Binding_42c207e1c904Fn as dtor_42c207e1c9Fn;
+pub use crate::native::hook_bindings::bindings_052::Binding_42c207e1c904Fn;
+pub use crate::native::hook_bindings::bindings_052::Binding_53d86cd56cf0Fn as set_camera_yaw_and_pitch_53d86cd56cFn;
+pub use crate::native::hook_bindings::bindings_052::Binding_53d86cd56cf0Fn;
+pub use crate::native::hook_bindings::bindings_052::Binding_182d36831229Fn as toggle_draw_weapon_182d368312Fn;
+pub use crate::native::hook_bindings::bindings_052::Binding_182d36831229Fn;
+pub use crate::native::hook_bindings::bindings_052::Binding_827b74cc7af6Fn as initialize_827b74cc7aFn;
+pub use crate::native::hook_bindings::bindings_052::Binding_827b74cc7af6Fn;
+pub use crate::native::hook_bindings::bindings_052::Binding_9360ba92db92Fn as set_camera_distance_9360ba92dbFn;
+pub use crate::native::hook_bindings::bindings_052::Binding_9360ba92db92Fn;
+pub use crate::native::hook_bindings::bindings_052::Binding_32034b42d8ecFn as set_model_data_32034b42d8Fn;
+pub use crate::native::hook_bindings::bindings_052::Binding_32034b42d8ecFn;
+pub use crate::native::hook_bindings::bindings_052::Binding_40242c15c8b0Fn as update_40242c15c8Fn;
+pub use crate::native::hook_bindings::bindings_052::Binding_40242c15c8b0Fn;
+pub use crate::native::hook_bindings::bindings_052::Binding_079474628d9eFn as set_item_slot_data_079474628dFn;
+pub use crate::native::hook_bindings::bindings_052::Binding_079474628d9eFn;
+pub use crate::native::hook_bindings::bindings_052::Binding_418801983545Fn as release_4188019835Fn;
+pub use crate::native::hook_bindings::bindings_052::Binding_418801983545Fn;
+pub use crate::native::hook_bindings::bindings_052::Binding_cb0f9767aa97Fn as on_ready_cb0f9767aaFn;
+pub use crate::native::hook_bindings::bindings_052::Binding_cb0f9767aa97Fn;
+pub use crate::native::hook_bindings::bindings_052::Binding_d018ed6d5299Fn as unequip_gear_d018ed6d52Fn;
+pub use crate::native::hook_bindings::bindings_052::Binding_d018ed6d5299Fn;
+pub use crate::native::hook_bindings::bindings_052::Binding_f7cb867b3aa3Fn as reset_positions_f7cb867b3aFn;
+pub use crate::native::hook_bindings::bindings_052::Binding_f7cb867b3aa3Fn;

@@ -1,0 +1,30 @@
+//! Hierarchical reexports for generated native hook bindings.
+
+pub use crate::native::hook_bindings::bindings_082::Binding_7c2dbce8694cFn as sample_and_combine_individual_bones_7c2dbce869Fn;
+pub use crate::native::hook_bindings::bindings_082::Binding_7c2dbce8694cFn;
+pub use crate::native::hook_bindings::bindings_082::Binding_9b6107c5446dFn as sample_and_combine_internal_9b6107c544Fn;
+pub use crate::native::hook_bindings::bindings_082::Binding_9b6107c5446dFn;
+pub use crate::native::hook_bindings::bindings_082::Binding_89f40c81f564Fn as ctor1_89f40c81f5Fn;
+pub use crate::native::hook_bindings::bindings_082::Binding_89f40c81f564Fn;
+pub use crate::native::hook_bindings::bindings_082::Binding_294e4698baa0Fn as sample_and_combine_animations_294e4698baFn;
+pub use crate::native::hook_bindings::bindings_082::Binding_294e4698baa0Fn;
+pub use crate::native::hook_bindings::bindings_082::Binding_307e8605b6c2Fn as remove_animation_control_307e8605b6Fn;
+pub use crate::native::hook_bindings::bindings_082::Binding_307e8605b6c2Fn;
+pub use crate::native::hook_bindings::bindings_082::Binding_419d827b6073Fn as sample_and_combine_individual_slots_419d827b60Fn;
+pub use crate::native::hook_bindings::bindings_082::Binding_419d827b6073Fn;
+pub use crate::native::hook_bindings::bindings_082::Binding_580172d0400dFn as dtor_580172d040Fn;
+pub use crate::native::hook_bindings::bindings_082::Binding_580172d0400dFn;
+pub use crate::native::hook_bindings::bindings_082::Binding_b2ac69443924Fn as get_delta_reference_frame_b2ac694439Fn;
+pub use crate::native::hook_bindings::bindings_082::Binding_b2ac69443924Fn;
+pub use crate::native::hook_bindings::bindings_082::Binding_c240befbdc70Fn as add_animation_control_c240befbdcFn;
+pub use crate::native::hook_bindings::bindings_082::Binding_c240befbdc70Fn;
+pub use crate::native::hook_bindings::bindings_082::Binding_ee44aee153eeFn as sample_and_combine_individual_ee44aee153Fn;
+pub use crate::native::hook_bindings::bindings_082::Binding_ee44aee153eeFn;
+pub use crate::native::hook_bindings::bindings_083::Binding_6cb54acdc32cFn as sample_and_combine_single_bone_6cb54acdc3Fn;
+pub use crate::native::hook_bindings::bindings_083::Binding_6cb54acdc32cFn;
+pub use crate::native::hook_bindings::bindings_083::Binding_87bb0fa0939eFn as step_delta_time_87bb0fa093Fn;
+pub use crate::native::hook_bindings::bindings_083::Binding_87bb0fa0939eFn;
+pub use crate::native::hook_bindings::bindings_083::Binding_92fdfcde4e9fFn as sample_and_combine_partial_animations_92fdfcde4eFn;
+pub use crate::native::hook_bindings::bindings_083::Binding_92fdfcde4e9fFn;
+pub use crate::native::hook_bindings::bindings_083::Binding_7768e1b1508eFn as sample_and_combine_single_slot_7768e1b150Fn;
+pub use crate::native::hook_bindings::bindings_083::Binding_7768e1b1508eFn;

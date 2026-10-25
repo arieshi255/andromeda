@@ -1,0 +1,12 @@
+#![allow(
+  non_camel_case_types,
+  non_snake_case,
+  non_upper_case_globals,
+  dead_code,
+  unsafe_op_in_unsafe_fn,
+  unused_attributes
+)]
+include!("vfx_data.rs");
+include!("vfx_data_listenner.rs");
+include!("vfx_resource_instance.rs");
+include!("vfx_resource_object.rs");

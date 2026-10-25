@@ -1,0 +1,136 @@
+{
+  "buildEvidence": {
+    "gate3-gnu-check.log": {
+      "diagnosis": "#[allow] before include! is ignored; move lint policy into included module contents or a real module boundary",
+      "finishedLine": "Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.09s",
+      "ignoredModuleAllowWarnings": 1329,
+      "sha256": "a2cab530ecf06063b7447330560e2b558c20767d274032fa71fe97622fe0e3c8",
+      "terminalStatus": "passed-with-warnings",
+      "warningLines": 35282
+    },
+    "gate3-msvc-check.log": {
+      "diagnosis": "#[allow] before include! is ignored; move lint policy into included module contents or a real module boundary",
+      "finishedLine": "Finished `dev` profile [unoptimized + debuginfo] target(s) in 8.87s",
+      "ignoredModuleAllowWarnings": 1329,
+      "sha256": "c1a9f901f37aae02f329a1eb04fe1964b6b31c043652010f40815a0ab4abb509",
+      "terminalStatus": "passed-with-warnings",
+      "warningLines": 35282
+    },
+    "gate3-native-check.log": {
+      "diagnosis": "#[allow] before include! is ignored; move lint policy into included module contents or a real module boundary",
+      "finishedLine": "Finished `dev` profile [unoptimized + debuginfo] target(s) in 9.14s",
+      "ignoredModuleAllowWarnings": 1329,
+      "sha256": "e2839c240c811c98f8821bce0b83314cfc7f5fa750ba04c0239a602572863356",
+      "terminalStatus": "passed-with-warnings",
+      "warningLines": 35282
+    }
+  },
+  "classification": {
+    "memberStatuses": {
+      "callable-emitted": 1065,
+      "delegate-convenience": 101200,
+      "emitted": 29160,
+      "emitted-constant": 6342,
+      "generated-infrastructure": 8222,
+      "native-constant": 1302,
+      "native-static": 61,
+      "rejected": 107483
+    },
+    "members": {
+      "compiler-infrastructure": 8222,
+      "native-generated": 211923,
+      "native-source": 34690
+    },
+    "originalCompilerInfrastructure": {
+      "buildArtifactCandidates": 2,
+      "decision": "requires canonical alias/equivalence review; source origin alone is not an exclusion",
+      "deprecatedAliasCandidates": {
+        "members": 21,
+        "types": 4
+      },
+      "members": 22,
+      "types": 5
+    },
+    "sourceRequiredClassification": {
+      "members": {
+        "compiler-infrastructure": 22,
+        "native-source": 34690
+      },
+      "types": {
+        "compiler-infrastructure": 5,
+        "native-source": 3309,
+        "runtime-support": 20
+      }
+    },
+    "typeStatuses": {
+      "delegate-convenience": 25300,
+      "emitted": 2749,
+      "generated-infrastructure": 2503,
+      "rejected": 1958
+    },
+    "types": {
+      "compiler-infrastructure": 6,
+      "generated-runtime-helper": 27797,
+      "native-generated": 1378,
+      "native-source": 3309,
+      "runtime-support": 20
+    }
+  },
+  "compatibilityGaps": {
+    "compilerInfrastructureOriginalRowsRequiringReview": 27,
+    "coverageMissingExactIrSha256": true,
+    "coverageMissingPinnedCommit": true,
+    "coverageRowsMissingArtifactEvidence": 287345,
+    "coverageRowsMissingExplicitScope": 287345,
+    "helperBodyMapMissing": 55871,
+    "nativeGeneratedRejectedRows": 85330,
+    "nativeRowsMissingArtifactEvidence": 251320,
+    "sharedNativeRuntimeHelperRowsWithoutEvidence": 27797,
+    "sourceRequiredRejectedMembers": 22424,
+    "sourceRequiredRejectedTypes": 1687
+  },
+  "conclusion": "Partial Gate 3 candidate is auditable but not complete: native gaps and unverified scope/artifacts remain.",
+  "coverage": {
+    "emissionSummary": {
+      "emittedMembers": 36567,
+      "emittedTypes": 2749,
+      "rejectedTypes": 1958,
+      "rustCompile": true,
+      "unsupportedMembers": 115705
+    },
+    "generatedScaffolding": {
+      "constants": 1256,
+      "emittedMembers": 24404,
+      "emittedTypes": 1107,
+      "members": 220123,
+      "rejectedMembers": 85059,
+      "rejectedTypes": 271,
+      "statics": 4,
+      "types": 29176
+    },
+    "members": 254835,
+    "schemaVersion": 2,
+    "sourceRequired": {
+      "constants": 6388,
+      "emittedMembers": 12163,
+      "emittedTypes": 1642,
+      "members": 34712,
+      "rejectedMembers": 22424,
+      "rejectedTypes": 1687,
+      "statics": 57,
+      "types": 3334
+    },
+    "types": 32510
+  },
+  "inputs": {
+    "coverage": {
+      "path": "/tmp/opencode/andromeda-full-ffxiv-api/gate3-final/coverage.json",
+      "sha256": "806565b60104bf4ddffaa8eb633fa9772fecc126dee590b4c3921773b044ec69"
+    },
+    "emissionSummary": {
+      "path": "/tmp/opencode/andromeda-full-ffxiv-api/gate3-final/emission-summary.json",
+      "sha256": "7067e6aeeedd7122b6744dc24ff74c116ab189c46139f4f25ce4d6c546c5c4ab"
+    }
+  },
+  "schemaVersion": 1
+}

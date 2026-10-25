@@ -1,0 +1,34 @@
+//! Hierarchical reexports for generated native hook bindings.
+
+pub use crate::native::hook_bindings::bindings_036::Binding_ff9ad04a351bFn as aligned_free_ff9ad04a35Fn;
+pub use crate::native::hook_bindings::bindings_036::Binding_ff9ad04a351bFn;
+pub use crate::native::hook_bindings::bindings_037::Binding_0ab99268227dFn as malloc_0ab9926822Fn;
+pub use crate::native::hook_bindings::bindings_037::Binding_0ab99268227dFn;
+pub use crate::native::hook_bindings::bindings_037::Binding_1d6e58579724Fn as free_1d6e585797Fn;
+pub use crate::native::hook_bindings::bindings_037::Binding_1d6e58579724Fn;
+pub use crate::native::hook_bindings::bindings_037::Binding_8bf38f8b9eeaFn as get_memory_module_8bf38f8b9eFn;
+pub use crate::native::hook_bindings::bindings_037::Binding_8bf38f8b9eeaFn;
+pub use crate::native::hook_bindings::bindings_037::Binding_9e002d02551fFn as dtor_9e002d0255Fn;
+pub use crate::native::hook_bindings::bindings_037::Binding_9e002d02551fFn;
+pub use crate::native::hook_bindings::bindings_037::Binding_27a94206925cFn as get_default_space_27a9420692Fn;
+pub use crate::native::hook_bindings::bindings_037::Binding_27a94206925cFn;
+pub use crate::native::hook_bindings::bindings_037::Binding_89d22f02ac14Fn as aligned_malloc_89d22f02acFn;
+pub use crate::native::hook_bindings::bindings_037::Binding_89d22f02ac14Fn;
+pub use crate::native::hook_bindings::bindings_037::Binding_98cc25876c22Fn as static_aligned_free_98cc25876cFn;
+pub use crate::native::hook_bindings::bindings_037::Binding_98cc25876c22Fn;
+pub use crate::native::hook_bindings::bindings_037::Binding_99f97fb6db74Fn as aligned_realloc_99f97fb6dbFn;
+pub use crate::native::hook_bindings::bindings_037::Binding_99f97fb6db74Fn;
+pub use crate::native::hook_bindings::bindings_037::Binding_254bef74269cFn as static_aligned_malloc_254bef7426Fn;
+pub use crate::native::hook_bindings::bindings_037::Binding_254bef74269cFn;
+pub use crate::native::hook_bindings::bindings_037::Binding_593cab33c8a3Fn as get_ui_space_593cab33c8Fn;
+pub use crate::native::hook_bindings::bindings_037::Binding_593cab33c8a3Fn;
+pub use crate::native::hook_bindings::bindings_037::Binding_52727d9a57d0Fn as get_apricot_space_52727d9a57Fn;
+pub use crate::native::hook_bindings::bindings_037::Binding_52727d9a57d0Fn;
+pub use crate::native::hook_bindings::bindings_037::Binding_a7521fec2afaFn as get_sound_space_a7521fec2aFn;
+pub use crate::native::hook_bindings::bindings_037::Binding_a7521fec2afaFn;
+pub use crate::native::hook_bindings::bindings_037::Binding_db8fa736491aFn as get_animation_space_db8fa73649Fn;
+pub use crate::native::hook_bindings::bindings_037::Binding_db8fa736491aFn;
+pub use crate::native::hook_bindings::bindings_037::Binding_ef75aef6ff9fFn as create_memory_spaces_ef75aef6ffFn;
+pub use crate::native::hook_bindings::bindings_037::Binding_ef75aef6ff9fFn;
+pub use crate::native::hook_bindings::bindings_037::Binding_f7b260cba37bFn as memset_f7b260cba3Fn;
+pub use crate::native::hook_bindings::bindings_037::Binding_f7b260cba37bFn;

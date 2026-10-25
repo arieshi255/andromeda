@@ -1,0 +1,36 @@
+//! Hierarchical reexports for generated native hook bindings.
+
+pub use crate::native::hook_bindings::bindings_027::Binding_0a5aeee6d415Fn as get_dye_for_slot_0a5aeee6d4Fn;
+pub use crate::native::hook_bindings::bindings_027::Binding_0a5aeee6d415Fn;
+pub use crate::native::hook_bindings::bindings_027::Binding_4c1716b46852Fn as is_free_company_crest_visible_on_slot_4c1716b468Fn;
+pub use crate::native::hook_bindings::bindings_027::Binding_4c1716b46852Fn;
+pub use crate::native::hook_bindings::bindings_027::Binding_5ae5e126819bFn as create_deformer_5ae5e12681Fn;
+pub use crate::native::hook_bindings::bindings_027::Binding_5ae5e126819bFn;
+pub use crate::native::hook_bindings::bindings_027::Binding_6adb9b363facFn as destroy_6adb9b363fFn;
+pub use crate::native::hook_bindings::bindings_027::Binding_6adb9b363facFn;
+pub use crate::native::hook_bindings::bindings_027::Binding_411d6f98730eFn as load_slot_411d6f9873Fn;
+pub use crate::native::hook_bindings::bindings_027::Binding_411d6f98730eFn;
+pub use crate::native::hook_bindings::bindings_027::Binding_878e5a5c0faeFn as set_free_company_crest_visible_on_slot_878e5a5c0fFn;
+pub use crate::native::hook_bindings::bindings_027::Binding_878e5a5c0faeFn;
+pub use crate::native::hook_bindings::bindings_027::Binding_6130f79ab847Fn as populate_animations_from_staging_6130f79ab8Fn;
+pub use crate::native::hook_bindings::bindings_027::Binding_6130f79ab847Fn;
+pub use crate::native::hook_bindings::bindings_027::Binding_8256ed90a125Fn as on_render_material_8256ed90a1Fn;
+pub use crate::native::hook_bindings::bindings_027::Binding_8256ed90a125Fn;
+pub use crate::native::hook_bindings::bindings_027::Binding_09471c71c8aaFn as create_09471c71c8Fn;
+pub use crate::native::hook_bindings::bindings_027::Binding_09471c71c8aaFn;
+pub use crate::native::hook_bindings::bindings_027::Binding_64272c063730Fn as set_equipment_slot_model_64272c0637Fn;
+pub use crate::native::hook_bindings::bindings_027::Binding_64272c063730Fn;
+pub use crate::native::hook_bindings::bindings_027::Binding_94722321d3abFn as set_free_company_crest_94722321d3Fn;
+pub use crate::native::hook_bindings::bindings_027::Binding_94722321d3abFn;
+pub use crate::native::hook_bindings::bindings_027::Binding_a2778e577ba4Fn as get_equipment_slot_model_a2778e577bFn;
+pub use crate::native::hook_bindings::bindings_027::Binding_a2778e577ba4Fn;
+pub use crate::native::hook_bindings::bindings_027::Binding_ba05a687cc8cFn as on_render_model_ba05a687ccFn;
+pub use crate::native::hook_bindings::bindings_027::Binding_ba05a687cc8cFn;
+pub use crate::native::hook_bindings::bindings_027::Binding_c3f029bbbce1Fn as get_glasses_slot_model_c3f029bbbcFn;
+pub use crate::native::hook_bindings::bindings_027::Binding_c3f029bbbce1Fn;
+pub use crate::native::hook_bindings::bindings_027::Binding_da23291b08d3Fn as create_render_model_da23291b08Fn;
+pub use crate::native::hook_bindings::bindings_027::Binding_da23291b08d3Fn;
+pub use crate::native::hook_bindings::bindings_028::Binding_565d224e3386Fn as setup_slot_model_565d224e33Fn;
+pub use crate::native::hook_bindings::bindings_028::Binding_565d224e3386Fn;
+pub use crate::native::hook_bindings::bindings_028::Binding_68395dcb1aa0Fn as set_glasses_slot_model_68395dcb1aFn;
+pub use crate::native::hook_bindings::bindings_028::Binding_68395dcb1aa0Fn;

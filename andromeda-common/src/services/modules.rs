@@ -3,7 +3,7 @@
 use super::{
   ABI_MAJOR, ABI_MINOR, hash,
   pe::parse_image,
-  state::{Inner, ModuleHandleGuard, ModuleLease, Session}
+  state::{Inner, ModuleHandleGuard, ModuleLease, RetainedModuleHandle, Session}
 };
 use andromeda_abi::{
   AN_OK, AN_STATUS_FAULT, AN_STATUS_INVALID_ARGUMENT, AN_STATUS_NOT_FOUND, AN_STATUS_NOT_READY, AN_STATUS_REVOKED,
@@ -84,10 +84,35 @@ pub(super) fn close_module(inner: &Arc<Inner>, session_id: u64, handle: u64, gen
   AN_OK
 }
 
+pub(super) fn retain_module(
+  inner: &Arc<Inner>,
+  session_id: u64,
+  handle: u64,
+  generation: u64
+) -> Result<RetainedModuleHandle, AnStatus> {
+  let state = inner.state.lock().map_err(|_| AN_STATUS_NOT_READY)?;
+  if state.revoked.contains(&session_id) {
+    return Err(AN_STATUS_REVOKED);
+  }
+  let session = state.sessions.get(&session_id).ok_or(AN_STATUS_STALE)?;
+  let lease = session.modules.get(&(handle, generation)).ok_or(AN_STATUS_STALE)?;
+  Ok(RetainedModuleHandle {
+    lease: Arc::clone(lease)
+  })
+}
+
 pub(super) fn revoke_session(inner: &Arc<Inner>, session_id: u64) {
   let session = if let Ok(mut state) = inner.state.lock() {
     let session = state.sessions.remove(&session_id);
     state.revoked.insert(session_id);
+    if let Some(gate) = state.session_gates.get(&session_id) {
+      gate.close();
+    }
+    if let Some(admissions) = state.admissions.remove(&session_id) {
+      for admission in admissions {
+        admission.close();
+      }
+    }
     session
   } else {
     None

@@ -1,0 +1,281 @@
+#ifndef ANDROMEDA_FFXIV_NATIVE_021_H
+#define ANDROMEDA_FFXIV_NATIVE_021_H
+#include <andromeda_native.h>
+#include <string.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_contentinterface_isunrestrictedpartyallowed_system_boolean_967cfaf4f4(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, AnNativeValueV1 *out_result) {
+    const AnNativeValueV1 *arguments = NULL;
+    const AnNativeBindingId binding = { { 0x96, 0x7c, 0xfa, 0xf4, 0xf4, 0x11, 0x1f, 0xb9, 0x59, 0x43, 0xaa, 0x98, 0x21, 0xf8, 0x73, 0x8a } };
+    const AnNativeHash contract = { { 0xc3, 0x82, 0xb4, 0xa5, 0x43, 0xf6, 0xb9, 0x33, 0x02, 0x84, 0xee, 0xda, 0x99, 0xc7, 0x26, 0xb8, 0xf1, 0x1a, 0x1f, 0x35, 0xe7, 0xd9, 0xc7, 0xa2, 0x2a, 0x52, 0xa5, 0xb4, 0x5b, 0x87, 0xee, 0xa7 } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 0, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_contentinterface_unknown63_system_boolean_cbed4280e1(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, AnNativeValueV1 *out_result) {
+    const AnNativeValueV1 *arguments = NULL;
+    const AnNativeBindingId binding = { { 0xcb, 0xed, 0x42, 0x80, 0xe1, 0x77, 0xd3, 0x79, 0x0b, 0xc6, 0x4b, 0x48, 0x40, 0x94, 0x33, 0xcc } };
+    const AnNativeHash contract = { { 0x58, 0xb2, 0x1b, 0x8a, 0x96, 0x5b, 0xfb, 0xd5, 0xad, 0x5d, 0xe3, 0x7c, 0x4a, 0xed, 0x35, 0x13, 0x88, 0x23, 0xe3, 0xab, 0xfb, 0xb3, 0xf0, 0xd6, 0xd5, 0x8b, 0x7a, 0x38, 0xaa, 0x39, 0x68, 0xd2 } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 0, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_contentsfinder_getqueueinfo_ffxivclientstructs_ffxiv_client_game_ui_contentsfinderqueueinfo_c87fb6a792(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, AnNativeValueV1 *out_result) {
+    const AnNativeValueV1 *arguments = NULL;
+    const AnNativeBindingId binding = { { 0xc8, 0x7f, 0xb6, 0xa7, 0x92, 0x47, 0x93, 0x9c, 0xde, 0x14, 0x0e, 0xe1, 0xfe, 0x74, 0x4b, 0xac } };
+    const AnNativeHash contract = { { 0xf5, 0xf3, 0x9d, 0x7d, 0x50, 0xa6, 0xee, 0x83, 0x7a, 0x4d, 0x6e, 0x5e, 0x2f, 0xeb, 0x7b, 0xc0, 0x22, 0x1a, 0x86, 0x7b, 0xd7, 0xe7, 0x40, 0x89, 0xe1, 0xf2, 0xac, 0x89, 0xb3, 0x81, 0x15, 0x80 } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 0, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_contentsfinder_instance_ffxivclientstructs_ffxiv_client_game_ui_contentsfinder_e5894238ef(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, AnNativeValueV1 *out_result) {
+    const AnNativeValueV1 *arguments = NULL;
+    const AnNativeBindingId binding = { { 0xe5, 0x89, 0x42, 0x38, 0xef, 0x1b, 0x68, 0x0e, 0x1f, 0xb1, 0x17, 0xf8, 0x24, 0x6e, 0x7b, 0xbf } };
+    const AnNativeHash contract = { { 0x80, 0xe2, 0x8c, 0xac, 0x12, 0x0b, 0x85, 0xaa, 0x7d, 0x93, 0xa5, 0x8d, 0x81, 0xf8, 0x5f, 0xee, 0xec, 0x82, 0xf3, 0x8a, 0x3f, 0xc5, 0xa5, 0xc9, 0xb3, 0xf1, 0x57, 0xd4, 0xd7, 0x4f, 0x09, 0xc8 } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 0, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_contentsfinderqueueinfo_cancelqueue_853d4e6912(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, AnNativeValueV1 *out_result) {
+    const AnNativeValueV1 *arguments = NULL;
+    const AnNativeBindingId binding = { { 0x85, 0x3d, 0x4e, 0x69, 0x12, 0xc9, 0xf5, 0xe4, 0xb1, 0x3a, 0xac, 0x50, 0x21, 0x4a, 0xb7, 0x41 } };
+    const AnNativeHash contract = { { 0x05, 0xa5, 0xc9, 0x06, 0x22, 0x87, 0x59, 0xe6, 0xb4, 0x2f, 0x2d, 0xcf, 0x1c, 0x46, 0x69, 0x3c, 0x84, 0x31, 0xca, 0x83, 0x3e, 0x59, 0xf2, 0x9a, 0xb9, 0xac, 0xe2, 0xdb, 0x6d, 0x57, 0x89, 0x94 } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 0, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_contentsfinderqueueinfo_onqueuewithdrawn_system_uint32_system_uint64_9de534f920(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, uint32_t arg0, uint64_t arg1, AnNativeValueV1 *out_result) {
+    AnNativeValueV1 arguments[2];
+    arguments[0] = andromeda_ffxiv_pack_u32(arg0);
+    arguments[1] = andromeda_ffxiv_pack_u64(arg1);
+    const AnNativeBindingId binding = { { 0x9d, 0xe5, 0x34, 0xf9, 0x20, 0x0f, 0x33, 0x2c, 0xb7, 0xc1, 0xfd, 0xb8, 0xdd, 0x7f, 0xe8, 0xd1 } };
+    const AnNativeHash contract = { { 0xdd, 0x25, 0xbc, 0xc2, 0xef, 0x06, 0xe0, 0xd7, 0xaa, 0x8a, 0xe4, 0x68, 0x91, 0xcf, 0x42, 0x64, 0x84, 0x14, 0x29, 0xfa, 0xbe, 0x60, 0x7a, 0x8f, 0x75, 0xc2, 0x7b, 0x3b, 0xaa, 0x73, 0x23, 0xe4 } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 2, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_contentsfinderqueueinfo_queueduties_system_uint32__system_int32_system_byte_3a25a010cd(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, AnNativeAddress arg0, int32_t arg1, uint8_t arg2, AnNativeValueV1 *out_result) {
+    AnNativeValueV1 arguments[3];
+    arguments[0] = andromeda_ffxiv_pack_address(arg0);
+    arguments[1] = andromeda_ffxiv_pack_i32(arg1);
+    arguments[2] = andromeda_ffxiv_pack_u8(arg2);
+    const AnNativeBindingId binding = { { 0x3a, 0x25, 0xa0, 0x10, 0xcd, 0x34, 0x62, 0x90, 0x1f, 0xb7, 0x59, 0xe0, 0x22, 0xd5, 0x60, 0x84 } };
+    const AnNativeHash contract = { { 0x1e, 0x9c, 0xeb, 0x80, 0x33, 0x19, 0x49, 0x3c, 0xc5, 0x9c, 0xad, 0x50, 0x22, 0x8c, 0x7a, 0x19, 0xa3, 0xda, 0xfd, 0xa5, 0x3c, 0x5c, 0xd3, 0x63, 0x9b, 0x0c, 0x76, 0xaa, 0x05, 0x6b, 0x4a, 0xc8 } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 3, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_contentsfinderqueueinfo_queueroulette_system_byte_system_byte_d594857e68(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, uint8_t arg0, uint8_t arg1, AnNativeValueV1 *out_result) {
+    AnNativeValueV1 arguments[2];
+    arguments[0] = andromeda_ffxiv_pack_u8(arg0);
+    arguments[1] = andromeda_ffxiv_pack_u8(arg1);
+    const AnNativeBindingId binding = { { 0xd5, 0x94, 0x85, 0x7e, 0x68, 0xfc, 0xfb, 0x77, 0xc4, 0x17, 0xdc, 0xf7, 0x0b, 0x1a, 0x9e, 0x77 } };
+    const AnNativeHash contract = { { 0xa6, 0x28, 0x1b, 0x7d, 0x51, 0x50, 0x20, 0xe4, 0x20, 0x36, 0x17, 0x9d, 0xae, 0xb0, 0x9e, 0xc1, 0x13, 0x04, 0xcb, 0xa6, 0x0e, 0x01, 0x0f, 0x03, 0x32, 0x98, 0x08, 0xc8, 0xda, 0xbf, 0xb5, 0x06 } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 2, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_contentsfinderqueueinfo_setqueuedcontentfinderconditions_system_uint32_system_int32_2099cef86f(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, uint32_t arg0, AnNativeAddress arg1, AnNativeValueV1 *out_result) {
+    AnNativeValueV1 arguments[2];
+    arguments[0] = andromeda_ffxiv_pack_u32(arg0);
+    arguments[1] = andromeda_ffxiv_pack_address(arg1);
+    const AnNativeBindingId binding = { { 0x20, 0x99, 0xce, 0xf8, 0x6f, 0x5f, 0x2d, 0xea, 0xbb, 0x5b, 0x3a, 0x0c, 0x44, 0xa4, 0x28, 0xef } };
+    const AnNativeHash contract = { { 0xc0, 0x36, 0x91, 0x30, 0x3a, 0xe1, 0xdd, 0x8d, 0x4a, 0xe2, 0xcb, 0x30, 0x68, 0x7c, 0x7a, 0x26, 0x4a, 0x78, 0x83, 0x32, 0x90, 0x77, 0xb7, 0x81, 0x38, 0x68, 0x12, 0x69, 0x5d, 0x37, 0xbc, 0x75 } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 2, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_contentsfinderqueueinfo_setqueuedjobandroulette_system_uint32_system_byte_system_byte_system_byte_32412eb281(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, uint32_t arg0, uint8_t arg1, uint8_t arg2, uint8_t arg3, AnNativeValueV1 *out_result) {
+    AnNativeValueV1 arguments[4];
+    arguments[0] = andromeda_ffxiv_pack_u32(arg0);
+    arguments[1] = andromeda_ffxiv_pack_u8(arg1);
+    arguments[2] = andromeda_ffxiv_pack_u8(arg2);
+    arguments[3] = andromeda_ffxiv_pack_u8(arg3);
+    const AnNativeBindingId binding = { { 0x32, 0x41, 0x2e, 0xb2, 0x81, 0xec, 0x05, 0x2d, 0x46, 0x3b, 0x2c, 0x9e, 0x8e, 0x96, 0x85, 0xd6 } };
+    const AnNativeHash contract = { { 0xd1, 0xcb, 0xbf, 0x91, 0x8e, 0x67, 0x7a, 0x31, 0xe4, 0xe0, 0xb2, 0xd8, 0xbe, 0xf1, 0x55, 0xc8, 0x0b, 0xe3, 0xbd, 0xdb, 0x32, 0xb4, 0x8a, 0x19, 0x02, 0x8b, 0xbb, 0xe5, 0x88, 0xb5, 0xc5, 0xad } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 4, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_contentsfinderqueueinfo_setqueuedlanguages_system_byte_ff79f8a4c4(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, uint8_t arg0, AnNativeValueV1 *out_result) {
+    AnNativeValueV1 arguments[1];
+    arguments[0] = andromeda_ffxiv_pack_u8(arg0);
+    const AnNativeBindingId binding = { { 0xff, 0x79, 0xf8, 0xa4, 0xc4, 0xc1, 0x4a, 0x6a, 0x2d, 0x28, 0x45, 0x32, 0x91, 0xc6, 0xde, 0xd1 } };
+    const AnNativeHash contract = { { 0xab, 0xa5, 0xc9, 0xe7, 0xc3, 0xe9, 0xcf, 0xef, 0x92, 0xa4, 0x7b, 0x6c, 0x34, 0x19, 0xf2, 0xb5, 0xb7, 0x1b, 0x0b, 0x7f, 0xfb, 0xdf, 0xad, 0x2b, 0x40, 0x2a, 0x5d, 0xd1, 0x84, 0x1a, 0x6a, 0xcf } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 1, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_contentsnote_instance_ffxivclientstructs_ffxiv_client_game_ui_contentsnote_9b9f0c919f(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, AnNativeValueV1 *out_result) {
+    const AnNativeValueV1 *arguments = NULL;
+    const AnNativeBindingId binding = { { 0x9b, 0x9f, 0x0c, 0x91, 0x9f, 0x3b, 0x22, 0x94, 0xfc, 0x4a, 0xca, 0x53, 0x19, 0x79, 0xdb, 0x0d } };
+    const AnNativeHash contract = { { 0x42, 0x54, 0xda, 0x25, 0x17, 0x33, 0x23, 0x3d, 0xa3, 0x0d, 0x09, 0x64, 0x6e, 0x10, 0x9a, 0xff, 0x32, 0x1b, 0xcb, 0x13, 0x25, 0x4e, 0x08, 0x94, 0x78, 0x70, 0x6e, 0x3d, 0x8f, 0x1e, 0x1e, 0x09 } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 0, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_hotbar_cancelcast_d399b1d592(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, AnNativeValueV1 *out_result) {
+    const AnNativeValueV1 *arguments = NULL;
+    const AnNativeBindingId binding = { { 0xd3, 0x99, 0xb1, 0xd5, 0x92, 0x42, 0x47, 0xdc, 0x84, 0xdd, 0xe3, 0x14, 0x73, 0xb5, 0x16, 0xb2 } };
+    const AnNativeHash contract = { { 0x0c, 0xbc, 0x2d, 0xc7, 0x04, 0x1d, 0x60, 0xe0, 0xc1, 0xbc, 0xe5, 0x1b, 0x3e, 0xd7, 0x29, 0x92, 0x1b, 0x1c, 0x54, 0x9e, 0xd0, 0x25, 0xc7, 0xb3, 0xc6, 0x4a, 0x3c, 0x63, 0x64, 0x69, 0xee, 0x10 } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 0, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_hotbar_resetpvehotbarsforclassatlevel_system_uint32_system_uint32_2a1f1083b9(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, uint32_t arg0, uint32_t arg1, AnNativeValueV1 *out_result) {
+    AnNativeValueV1 arguments[2];
+    arguments[0] = andromeda_ffxiv_pack_u32(arg0);
+    arguments[1] = andromeda_ffxiv_pack_u32(arg1);
+    const AnNativeBindingId binding = { { 0x2a, 0x1f, 0x10, 0x83, 0xb9, 0x2c, 0x9f, 0x65, 0x77, 0x2f, 0xab, 0x5c, 0x04, 0xd4, 0xbd, 0x74 } };
+    const AnNativeHash contract = { { 0xae, 0xd9, 0xc1, 0x45, 0xb1, 0x25, 0x0f, 0xd6, 0x89, 0xea, 0x02, 0x88, 0xb0, 0x53, 0xb6, 0xc4, 0xe6, 0x9f, 0x49, 0x16, 0xe1, 0xfb, 0xc7, 0xe0, 0x47, 0x2e, 0xf1, 0xab, 0xf9, 0x8d, 0xb6, 0x48 } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 2, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_hotbar_resetpvphotbarsforclassinner_system_uint32_c8b4d80289(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, uint32_t arg0, AnNativeValueV1 *out_result) {
+    AnNativeValueV1 arguments[1];
+    arguments[0] = andromeda_ffxiv_pack_u32(arg0);
+    const AnNativeBindingId binding = { { 0xc8, 0xb4, 0xd8, 0x02, 0x89, 0x37, 0xb7, 0x48, 0x96, 0x96, 0x50, 0x11, 0xbc, 0x0d, 0xbd, 0x9e } };
+    const AnNativeHash contract = { { 0xab, 0x19, 0x2b, 0xdb, 0x0c, 0x93, 0x7d, 0x00, 0xe7, 0x97, 0xee, 0xce, 0x47, 0x11, 0x15, 0x18, 0x94, 0x5f, 0x2c, 0x8a, 0xe9, 0x24, 0x49, 0x4d, 0x11, 0x90, 0xae, 0xa8, 0xf0, 0xfa, 0xc1, 0x57 } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 1, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_instancecontent_contentui_ctor_ffxivclientstructs_ffxiv_client_game_ui_instancecontent_contentui_871568ae19(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, AnNativeValueV1 *out_result) {
+    const AnNativeValueV1 *arguments = NULL;
+    const AnNativeBindingId binding = { { 0x87, 0x15, 0x68, 0xae, 0x19, 0x90, 0x90, 0x8b, 0x91, 0xf4, 0xf0, 0x77, 0xf9, 0x22, 0x90, 0x47 } };
+    const AnNativeHash contract = { { 0x45, 0x51, 0xd2, 0x17, 0x0e, 0x75, 0xb7, 0xdd, 0x56, 0x15, 0x4b, 0x49, 0x46, 0x7a, 0x71, 0x08, 0x42, 0x86, 0x33, 0x97, 0x8c, 0x19, 0x0d, 0x24, 0xb0, 0x32, 0x81, 0x6b, 0x61, 0x19, 0xf8, 0x3c } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 0, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_instancecontent_contentui_dtor_system_byte__ffxivclientstructs_ffxiv_client_game_ui_instancecontent_contentui_0a78edcade(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, uint8_t arg0, AnNativeValueV1 *out_result) {
+    AnNativeValueV1 arguments[1];
+    arguments[0] = andromeda_ffxiv_pack_u8(arg0);
+    const AnNativeBindingId binding = { { 0x0a, 0x78, 0xed, 0xca, 0xde, 0x2a, 0xcc, 0x71, 0x7b, 0xcb, 0xdd, 0xcd, 0x74, 0x2e, 0xe7, 0xae } };
+    const AnNativeHash contract = { { 0x2d, 0x71, 0xeb, 0xa1, 0xbd, 0x0c, 0xfe, 0xca, 0xa5, 0xad, 0x1a, 0x26, 0xf7, 0x28, 0x5a, 0x49, 0xc2, 0x6d, 0x84, 0x49, 0x8b, 0x8f, 0x2c, 0x4d, 0x8f, 0x9d, 0xbe, 0x45, 0x8e, 0x77, 0xde, 0xed } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 1, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_instancecontent_contentui_getcontentinterface_ffxivclientstructs_ffxiv_client_game_ui_contentinterface_33e5316587(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, AnNativeValueV1 *out_result) {
+    const AnNativeValueV1 *arguments = NULL;
+    const AnNativeBindingId binding = { { 0x33, 0xe5, 0x31, 0x65, 0x87, 0xde, 0x25, 0x5d, 0xad, 0x8f, 0x93, 0xdb, 0xb8, 0x5a, 0x56, 0xd4 } };
+    const AnNativeHash contract = { { 0x53, 0x80, 0x4b, 0x55, 0x3d, 0x7f, 0xe4, 0xd1, 0x1b, 0xf6, 0xfa, 0x34, 0x78, 0xba, 0xbf, 0x2d, 0x29, 0xcd, 0x53, 0x8a, 0x2b, 0x62, 0x3c, 0xbb, 0x84, 0x14, 0x4d, 0x74, 0xe8, 0x1f, 0x61, 0x9d } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 0, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_instancecontent_contentui_loadbycontentfinderconditionid_system_uint32__system_boolean_e1a1f83026(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, uint32_t arg0, AnNativeValueV1 *out_result) {
+    AnNativeValueV1 arguments[1];
+    arguments[0] = andromeda_ffxiv_pack_u32(arg0);
+    const AnNativeBindingId binding = { { 0xe1, 0xa1, 0xf8, 0x30, 0x26, 0x96, 0x2f, 0xad, 0x06, 0x4e, 0xbc, 0xe3, 0xc9, 0x60, 0xcc, 0x60 } };
+    const AnNativeHash contract = { { 0x5b, 0x6d, 0xf6, 0x37, 0x06, 0x09, 0x64, 0xc5, 0x1f, 0x42, 0xa3, 0x9c, 0x27, 0x9e, 0x94, 0x3e, 0x23, 0x83, 0x2a, 0xa6, 0x3c, 0x4b, 0x3d, 0xd5, 0x91, 0x04, 0x9a, 0x41, 0xd5, 0x03, 0xbf, 0xe5 } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 1, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_instancecontent_contentui_loadbycontentlookupinfo_ffxivclientstructs_ffxiv_client_ui_agent_contentsid___system_boolean_99f67476db(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, AnNativeAddress arg0, AnNativeValueV1 *out_result) {
+    AnNativeValueV1 arguments[1];
+    arguments[0] = andromeda_ffxiv_pack_address(arg0);
+    const AnNativeBindingId binding = { { 0x99, 0xf6, 0x74, 0x76, 0xdb, 0xce, 0xe2, 0x8a, 0x0f, 0x88, 0xdc, 0xf8, 0xb0, 0x33, 0x3c, 0xcd } };
+    const AnNativeHash contract = { { 0x11, 0x7e, 0x14, 0x27, 0x3a, 0x51, 0x47, 0x02, 0xdf, 0xe4, 0x25, 0xcf, 0x3b, 0xd0, 0x1a, 0xbc, 0x07, 0x25, 0xed, 0x3c, 0x59, 0xcb, 0x0b, 0xde, 0xe3, 0x0b, 0x27, 0xef, 0x43, 0x78, 0x63, 0x10 } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 1, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_instancecontent_getpenaltyremaininginminutes_system_byte__system_uint32_84f77175ee(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, uint8_t arg0, AnNativeValueV1 *out_result) {
+    AnNativeValueV1 arguments[1];
+    arguments[0] = andromeda_ffxiv_pack_u8(arg0);
+    const AnNativeBindingId binding = { { 0x84, 0xf7, 0x71, 0x75, 0xee, 0x27, 0x27, 0xf9, 0x84, 0x66, 0xe7, 0x1b, 0x15, 0x25, 0x97, 0xfb } };
+    const AnNativeHash contract = { { 0xce, 0x22, 0x27, 0x06, 0x7f, 0x7c, 0xec, 0x15, 0x76, 0x29, 0x49, 0xf6, 0x0e, 0xf4, 0xec, 0x24, 0x42, 0x2b, 0x19, 0xea, 0x25, 0xe2, 0xc5, 0xd8, 0x00, 0x43, 0x1f, 0xb1, 0x8a, 0x3c, 0x74, 0x64 } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 1, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_instancecontent_instance_ffxivclientstructs_ffxiv_client_game_ui_instancecontent_044eb1d0f6(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, AnNativeValueV1 *out_result) {
+    const AnNativeValueV1 *arguments = NULL;
+    const AnNativeBindingId binding = { { 0x04, 0x4e, 0xb1, 0xd0, 0xf6, 0x81, 0xfe, 0x2c, 0xc0, 0x12, 0xea, 0x02, 0xb8, 0x26, 0xb2, 0x53 } };
+    const AnNativeHash contract = { { 0x18, 0xe7, 0xe4, 0x01, 0xbb, 0x1a, 0x34, 0x0c, 0x25, 0xfe, 0x37, 0x89, 0x9a, 0x91, 0xb5, 0x2d, 0x61, 0x39, 0x53, 0xad, 0xc1, 0xf7, 0x16, 0x95, 0xf7, 0x8e, 0x33, 0x36, 0x65, 0x74, 0x9c, 0x3f } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 0, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_instancecontent_isrouletteincomplete_system_byte__system_boolean_579491ac68(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, uint8_t arg0, AnNativeValueV1 *out_result) {
+    AnNativeValueV1 arguments[1];
+    arguments[0] = andromeda_ffxiv_pack_u8(arg0);
+    const AnNativeBindingId binding = { { 0x57, 0x94, 0x91, 0xac, 0x68, 0x1d, 0xfa, 0x75, 0xc1, 0x9d, 0xbf, 0x16, 0xa3, 0xef, 0xec, 0x51 } };
+    const AnNativeHash contract = { { 0x9c, 0x69, 0x8e, 0x64, 0x97, 0xf9, 0x59, 0x06, 0x5e, 0x13, 0xfa, 0xed, 0xdf, 0xda, 0x46, 0x9e, 0x30, 0x6c, 0x0b, 0xd9, 0x28, 0xee, 0x46, 0x33, 0xab, 0x70, 0x8d, 0xaf, 0x90, 0xe1, 0x50, 0xdc } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 1, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_instancecontent_processspectatorlistpacket_ffxivclientstructs_ffxiv_client_game_network_spectatorlistpacket_e6644003fe(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, AnNativeAddress arg0, AnNativeValueV1 *out_result) {
+    AnNativeValueV1 arguments[1];
+    arguments[0] = andromeda_ffxiv_pack_address(arg0);
+    const AnNativeBindingId binding = { { 0xe6, 0x64, 0x40, 0x03, 0xfe, 0xc5, 0xa2, 0x4a, 0xde, 0x2a, 0x95, 0x50, 0x25, 0x31, 0xee, 0x97 } };
+    const AnNativeHash contract = { { 0x23, 0xef, 0x99, 0x96, 0x56, 0xcb, 0x2e, 0xf7, 0x65, 0x27, 0xbd, 0x2d, 0x16, 0xb6, 0x85, 0xe8, 0xbf, 0xc4, 0x7a, 0x43, 0x70, 0x11, 0x26, 0x9d, 0x6f, 0x49, 0xa6, 0x53, 0xa3, 0xb1, 0x09, 0x84 } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 1, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_journal_instance_ffxivclientstructs_ffxiv_client_game_ui_journal_c9fff6f665(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, AnNativeValueV1 *out_result) {
+    const AnNativeValueV1 *arguments = NULL;
+    const AnNativeBindingId binding = { { 0xc9, 0xff, 0xf6, 0xf6, 0x65, 0xa2, 0xed, 0xf5, 0x22, 0xe2, 0xd6, 0x08, 0xa2, 0xd6, 0x50, 0x99 } };
+    const AnNativeHash contract = { { 0xda, 0x55, 0x8c, 0x60, 0x67, 0xc3, 0x1b, 0x68, 0xdb, 0x39, 0xa0, 0x43, 0xfd, 0x43, 0xac, 0xcb, 0x1b, 0x70, 0x2f, 0xcf, 0xc2, 0x66, 0xa4, 0xf5, 0x93, 0x6b, 0x7d, 0xcd, 0x2d, 0x76, 0x00, 0x04 } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 0, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_journal_isquestaccepted_system_uint16__system_boolean_ea00778886(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, uint16_t arg0, AnNativeValueV1 *out_result) {
+    AnNativeValueV1 arguments[1];
+    arguments[0] = andromeda_ffxiv_pack_u16(arg0);
+    const AnNativeBindingId binding = { { 0xea, 0x00, 0x77, 0x88, 0x86, 0x1a, 0x37, 0x33, 0x05, 0x80, 0x55, 0xf5, 0x25, 0xa3, 0x92, 0xfd } };
+    const AnNativeHash contract = { { 0x28, 0x25, 0x44, 0x97, 0x6b, 0xee, 0xf9, 0x82, 0x00, 0x0b, 0xf5, 0xc9, 0xd2, 0xcd, 0xa2, 0x3c, 0x0c, 0xa4, 0x09, 0x8a, 0xb6, 0x7c, 0xcc, 0xbd, 0x61, 0x51, 0x37, 0xf5, 0x4a, 0x71, 0x42, 0x94 } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 1, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_limitbreakcontroller_getactionid_ffxivclientstructs_ffxiv_client_game_character_character__system_byte__system_uint32_41195842b4(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, AnNativeAddress arg0, uint8_t arg1, AnNativeValueV1 *out_result) {
+    AnNativeValueV1 arguments[2];
+    arguments[0] = andromeda_ffxiv_pack_address(arg0);
+    arguments[1] = andromeda_ffxiv_pack_u8(arg1);
+    const AnNativeBindingId binding = { { 0x41, 0x19, 0x58, 0x42, 0xb4, 0x89, 0xf3, 0xb7, 0xfa, 0x1b, 0x2c, 0xcb, 0xf0, 0x1f, 0xe0, 0x8f } };
+    const AnNativeHash contract = { { 0x8d, 0x93, 0x8f, 0x6f, 0xca, 0x86, 0x6b, 0xe1, 0x81, 0xe8, 0x3e, 0x96, 0xf3, 0xa6, 0xb9, 0x31, 0x6f, 0x1e, 0xc8, 0x7f, 0x15, 0x2f, 0x4e, 0xc9, 0x70, 0xb7, 0x1b, 0xda, 0x5b, 0xf8, 0x8f, 0x6d } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 2, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_limitbreakcontroller_instance_ffxivclientstructs_ffxiv_client_game_ui_limitbreakcontroller_5271154f3b(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, AnNativeValueV1 *out_result) {
+    const AnNativeValueV1 *arguments = NULL;
+    const AnNativeBindingId binding = { { 0x52, 0x71, 0x15, 0x4f, 0x3b, 0xc3, 0x24, 0x8b, 0x43, 0xf6, 0xd5, 0xb3, 0x09, 0xdb, 0xb1, 0xe9 } };
+    const AnNativeHash contract = { { 0x47, 0xd1, 0xa6, 0x36, 0x56, 0xda, 0xf8, 0x41, 0xf3, 0xf4, 0x2e, 0x30, 0x5e, 0x31, 0x97, 0xcd, 0x78, 0x45, 0xc8, 0xc9, 0xcc, 0x10, 0x62, 0xde, 0x53, 0xb4, 0xaf, 0xe5, 0xe0, 0xaf, 0xb9, 0xd8 } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 0, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_loot_instance_ffxivclientstructs_ffxiv_client_game_ui_loot_b76a788a78(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, AnNativeValueV1 *out_result) {
+    const AnNativeValueV1 *arguments = NULL;
+    const AnNativeBindingId binding = { { 0xb7, 0x6a, 0x78, 0x8a, 0x78, 0x75, 0xd8, 0x1b, 0x92, 0xfe, 0xbe, 0xe5, 0x2e, 0x27, 0x7d, 0x16 } };
+    const AnNativeHash contract = { { 0x2c, 0xb4, 0x58, 0xbf, 0xad, 0x29, 0x08, 0x80, 0x93, 0x34, 0xf8, 0xd6, 0xdf, 0x88, 0x62, 0xdd, 0xda, 0xb0, 0x36, 0xe3, 0x05, 0x98, 0x6a, 0xbf, 0x0a, 0x99, 0xc1, 0xb4, 0x8e, 0xe8, 0x3d, 0x5a } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 0, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_map_addhousingmarker_system_uint32_system_uint32_ffxivclientstructs_ffxiv_client_game_outdoorterritory_housingmapmarkerinfo__system_uint16_system_int32_91f14694ae(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, uint32_t arg0, uint32_t arg1, AnNativeAddress arg2, uint16_t arg3, int32_t arg4, AnNativeValueV1 *out_result) {
+    AnNativeValueV1 arguments[5];
+    arguments[0] = andromeda_ffxiv_pack_u32(arg0);
+    arguments[1] = andromeda_ffxiv_pack_u32(arg1);
+    arguments[2] = andromeda_ffxiv_pack_address(arg2);
+    arguments[3] = andromeda_ffxiv_pack_u16(arg3);
+    arguments[4] = andromeda_ffxiv_pack_i32(arg4);
+    const AnNativeBindingId binding = { { 0x91, 0xf1, 0x46, 0x94, 0xae, 0x35, 0x31, 0x1d, 0x3f, 0x0f, 0x53, 0x4d, 0x6e, 0xc8, 0x53, 0x55 } };
+    const AnNativeHash contract = { { 0x03, 0xe2, 0x10, 0x64, 0x72, 0x14, 0x19, 0x4e, 0xf3, 0x51, 0xc4, 0xe3, 0x5b, 0x33, 0x8c, 0x71, 0x3e, 0xb5, 0x42, 0xa9, 0xc4, 0xc5, 0xfc, 0x3c, 0x59, 0xa3, 0x4d, 0x02, 0x14, 0xed, 0xd1, 0xdd } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 5, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_map_instance_ffxivclientstructs_ffxiv_client_game_ui_map_5900ca00ca(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, AnNativeValueV1 *out_result) {
+    const AnNativeValueV1 *arguments = NULL;
+    const AnNativeBindingId binding = { { 0x59, 0x00, 0xca, 0x00, 0xca, 0xdd, 0x4a, 0xac, 0x55, 0x3a, 0xa7, 0x0c, 0x85, 0x7b, 0x2f, 0xa7 } };
+    const AnNativeHash contract = { { 0x54, 0xb5, 0xc5, 0x89, 0xb5, 0x2c, 0x66, 0x52, 0x81, 0x58, 0x0a, 0x2d, 0x21, 0x25, 0x1f, 0xdc, 0x12, 0xc0, 0xcc, 0xae, 0x10, 0x83, 0x85, 0x7a, 0xfc, 0x50, 0xbc, 0xde, 0x33, 0x5f, 0x48, 0xda } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 0, out_result);
+}
+
+static inline AnStatus andromeda_ffxiv_m_ffxivclientstructs_ffxiv_client_game_ui_mapmarkerdata_setdata_system_uint32_ffxivclientstructs_ffxiv_client_system_string_utf8string__system_uint32_system_single_system_single_system_single_system_single_system_uint16_system_uint32_system_uint32_system_uint32_system_uint16_system_sbyte__ffxivclientstructs_ffxiv_client_game_ui_mapmarkerdata_f26ca640b6(const AnNativeApiV1 *api, void *session, uint64_t interface_token, AnNativeContext context, AnNativeAddress receiver, uint32_t arg0, AnNativeAddress arg1, uint32_t arg2, float arg3, float arg4, float arg5, float arg6, uint16_t arg7, uint32_t arg8, uint32_t arg9, uint32_t arg10, uint16_t arg11, int8_t arg12, AnNativeValueV1 *out_result) {
+    AnNativeValueV1 arguments[13];
+    arguments[0] = andromeda_ffxiv_pack_u32(arg0);
+    arguments[1] = andromeda_ffxiv_pack_address(arg1);
+    arguments[2] = andromeda_ffxiv_pack_u32(arg2);
+    arguments[3] = andromeda_ffxiv_pack_f32(arg3);
+    arguments[4] = andromeda_ffxiv_pack_f32(arg4);
+    arguments[5] = andromeda_ffxiv_pack_f32(arg5);
+    arguments[6] = andromeda_ffxiv_pack_f32(arg6);
+    arguments[7] = andromeda_ffxiv_pack_u16(arg7);
+    arguments[8] = andromeda_ffxiv_pack_u32(arg8);
+    arguments[9] = andromeda_ffxiv_pack_u32(arg9);
+    arguments[10] = andromeda_ffxiv_pack_u32(arg10);
+    arguments[11] = andromeda_ffxiv_pack_u16(arg11);
+    arguments[12] = andromeda_ffxiv_pack_i8(arg12);
+    const AnNativeBindingId binding = { { 0xf2, 0x6c, 0xa6, 0x40, 0xb6, 0xcd, 0x25, 0xaa, 0x77, 0x27, 0x0d, 0xaf, 0x49, 0x35, 0x2c, 0x9e } };
+    const AnNativeHash contract = { { 0x15, 0xb5, 0x94, 0x46, 0xfa, 0x14, 0x76, 0x0e, 0x06, 0x3f, 0x8c, 0xdd, 0xbf, 0x65, 0xd0, 0x2d, 0x46, 0x27, 0xe3, 0x3b, 0x17, 0x60, 0x89, 0x04, 0x1d, 0xe1, 0x3d, 0xbf, 0xd9, 0xfa, 0x71, 0x2b } };
+    return api->invoke(session, interface_token, context, &binding, &contract, receiver, arguments, 13, out_result);
+}
+
+#ifdef __cplusplus
+}
+#endif
+#endif
+

@@ -1,10 +1,19 @@
 # Plugin API RFC
 
-Status: accepted MVP decision (2026-10-23). This is the architecture and ABI
+Status: accepted MVP decision (2026-10-24). This is the architecture and ABI
 specification; the implementation and evidence status is recorded below. The
 examples below are illustrative sketches; canonical declarations and prefix
 helpers are in the dependency-free `andromeda-abi` crate and
 `andromeda-abi/include/andromeda.h`.
+
+The former FFXIV player C wire/header and SDK snapshot path are retired and
+must not be restored. The active FFXIV surface is the generated Rust namespace,
+mediated by adapter-owned opaque contexts and an exact-build adapter profile.
+The bounded Phase 4 implementation accepted by Gate 4 attempt 2 on 2026-10-25
+publishes `game.ffxiv.native` major 1, minor 0 through the generic transport
+and generated C/C++ typed shims over the existing Rust API. FFXIV profile
+selection requires exact executable identity and matching authoritative source
+metadata; no plugin contract grants live FFXIV access through C.
 
 ## Decision summary
 
@@ -21,19 +30,23 @@ loading and export resolution are controlled by a worker outside `DllMain`.
 Normal stop is cooperative. The MVP keeps native plugins resident until process
 termination rather than attempting unsafe unload.
 
-## Implementation status (2026-10-23)
+## Implementation status (2026-10-25)
 
 The canonical dependency-free ABI crate/header, prefix validators, ergonomic
-Rust SDK, separate FFXIV API/header and game SDK, optional native adapter, C11
+Rust SDK, generated FFXIV Rust API facade, optional native adapter, generic C11
 probes, Rust example plugin, native mock-host cross-language harness, and
 bounded native manager are implemented. The manager performs deterministic
 manifest validation, AMD64 PE checks, worker-only loading, render-thread
 ownership, descriptor negotiation, cooperative disable, and resident module
 handling. The actual C and Rust example DLLs have been loaded through the
 manager, negotiated through real egui frames, and disabled/revoked in the
-Windows GNU/Wine suite. Common memory/scan tables and the gated game table are
-host-wired. This is not a deployed native Windows/game smoke result, and Phase
-4 remains implemented pending integration/Oracle review.
+Windows GNU/Wine suite. Common memory/scan tables are host-wired. The FFXIV
+native implementation is also wired through the generic transport and
+adapter-owned opaque contexts, with profile selection gated by exact executable
+identity and matching authoritative source metadata. Gate 4 attempt 2 accepted
+this bounded Phase 4 implementation on 2026-10-25. It is not a deployed native
+Windows/game smoke result and does not claim safe unload, full parity, or MSVC
+execution.
 
 Phase 4 evidence is recorded under `/tmp/opencode/andromeda-migration/phase4-*`:
 workspace/core checks, default and opt-in Wine suites, 17 adapter tests,
@@ -41,7 +54,7 @@ portable ABI/API 4, generic SDK 8, game API 1, game SDK 2, plugin probes,
 14 guard tests, the positive repository guard, core isolation, and formatting.
 The old compiled plugin-manager compatibility evidence is recorded separately
 in `phase4-old-plugin-manager.log` and `phase4-old-rust-build.log`. Remaining
-gaps are native Windows/game deployment and verified FFXIV enablement.
+gaps are native Windows/game deployment and live FFXIV execution.
 
 Setup for the bounded loader uses the configured `Andromeda/plugins` directory
 under the parent config directory. Each manifest is deterministic JSON with
@@ -65,9 +78,11 @@ configuration is available. The game-SDK interface/version seam is implemented
 separately from this generic manifest path; manifest fields remain untrusted
 requirements rather than permission grants.
 The current implementation exposes `common.runtime`, `common.memory`,
-`common.scan`, and `ui.immediate`. `game.ffxiv.player` is defined, typed in the
-SDK, and host-wired, but is not advertised while `VERIFIED_FFXIV_BUILDS` is
-empty; no fake game fingerprint or API is supplied. The directory is a flat
+`common.scan`, and `ui.immediate`. The former FFXIV player interface is retired;
+generated Rust native access and the accepted bounded `game.ffxiv.native` table
+are profile-gated until the adapter admits an exact reviewed profile matching
+the authoritative source metadata. No fake game fingerprint or API is supplied.
+The directory is a flat
 deployment root: rename the example manifests to `c.json` and `rust.json`
 when copying them alongside their uniquely
 named DLLs directly into the same `Andromeda/plugins` directory; the checked-in
@@ -357,7 +372,6 @@ common.runtime
 common.memory
 common.scan
 ui.immediate
-game.ffxiv.player
 ```
 
 The returned table is immutable and host-resident. Interface major versions are
@@ -427,13 +441,23 @@ only after its hook and affinity are proven; otherwise the API is unavailable.
 Snapshots document freshness, generation, and thread semantics and must not
 invent offsets or values.
 
-`game.ffxiv.player` may additionally expose exact-build low-level schema or
-signature extension names. Such extensions state the exact build and are kept
-separate from the normalized semantic API. FFXIVClientStructs structural and
-signature techniques are useful design inspiration, but this RFC promises no
-FFXIVClientStructs bindings, offsets, or literal fake HP/function signatures.
-The unsafe SDK surface for such extensions is isolated from normalized gameplay
-types.
+The retired player placeholder is not a query-interface namespace and must not
+be restored. FFXIV low-level access, if enabled after exact profile admission,
+uses the generated Rust namespace through the adapter-owned opaque context and
+the accepted bounded `game.ffxiv.native` major 1, minor 0 transport. The generated
+header and C++ typed shims use the negotiated table and do not expose raw
+resolver addresses or C++ aggregate layouts. The 2,831 descriptors comprise
+2,824 lowerable rows and 7 explicitly unsupported callback registrations;
+2,714 generated hook bindings are on-demand, while 117 entries are classified
+as static data and are not C callback support. FFXIVClientStructs structural
+and signature techniques are source evidence only. This RFC promises no live
+game access or full parity.
+
+Native addresses are explicitly unsafe in-process values. Context and session
+checks authorize execution but do not establish object-pointer provenance,
+object lifetime, exclusivity, or thread affinity. `copy_from_native` provides
+bounded reads through `CommonServices`; it is not an object-capability or
+lifetime guarantee. Trusted native code can still crash or corrupt the process.
 
 ## Identity and compatibility
 
@@ -468,8 +492,9 @@ the loader validates path policy and PE architecture before `LoadLibrary`, then
 resolves the one export and validates the returned descriptor and callbacks.
 Manifest claims never substitute for descriptor negotiation, adapter policy, or
 fingerprint checks. Interface table major/minor negotiation remains independent
-of the adapter requirement fields, and the canonical C table layouts are
-unchanged. Loading and export resolution happen on a control worker outside
+of the adapter requirement fields. Generic C table layouts are unchanged; the
+retired FFXIV player table is not an active contract. Loading and export
+resolution happen on a control worker outside
 `DllMain`; the worker then schedules negotiation on the selected render callback
 thread.
 
@@ -489,27 +514,51 @@ may use references, lifetimes, and closures locally; those are converted to
 borrowed pointers and synchronous C callbacks and never cross the DLL boundary.
 No ABI-facing type leaks egui, allocator ownership, or a Rust ABI callback.
 
-Game-owned wire declarations are packaged separately in `andromeda-ffxiv-api`
-and its `andromeda_ffxiv.h` header. The typed `andromeda-ffxiv-sdk` exposes
-`FfxivHostExt`; its implementation uses the generic `Host::query_interface`
-with the game-owned interface major. Interface major/version negotiation is
-independent of the plugin ABI major. The game SDK may depend on
-`andromeda-abi` for canonical status/header/protocol values as a downward wire
-dependency; it does not reverse the generic SDK/API direction or pull in host,
-runtime, native adapter, egui, or rendering internals.
+The generated Rust FFXIV namespace is packaged in `andromeda-ffxiv-api`; the
+typed `andromeda-ffxiv-sdk` is a compatibility facade/reexport and adds no
+player model or retired player table. The adapter owns exact-build profile
+admission and constructs the versioned opaque context used by generated calls.
+The generated FFXIV C header and C++ typed shims now form the accepted bounded
+implementation over `andromeda-abi`'s `AnNativeApiV1` and the existing Rust
+dispatch. The game SDK may depend on `andromeda-abi` for canonical generic
+status/header/protocol values as a downward dependency; it does not reverse the
+generic SDK/API direction or pull in host, runtime, native adapter, egui, or
+rendering internals.
 
 The current implementation follows the accepted lifecycle/input,
-common-services, then FFXIV-adapter sequence. Common memory/scan and game API/
-SDK layout behavior are fixture-verified; the game adapter remains gated on
-thread-affinity, reviewed identity, and exact-build evidence. The default
-runtime feature is off and the composition root is the only concrete adapter
-registration site.
+common-services, then FFXIV-adapter sequence. Common memory/scan and generated
+Rust native layout behavior are fixture-verified; the game adapter remains
+gated on reviewed identity and exact-build evidence. The default runtime
+feature is off and the composition root is the only concrete adapter
+registration site. Gate 4 attempt 2 accepted this bounded Phase 4 implementation
+on 2026-10-25.
 
 ## Evidence plan and acceptance gates
 
-The current evidence establishes portable ABI/SDK behavior, manager loading, and
-Wine-hosted Windows GNU integration, but it is not a native Windows/game smoke
-test. The reproducible evidence is staged as follows:
+The current evidence establishes portable ABI/SDK behavior, manager loading,
+Wine-hosted Windows GNU integration, the accepted bounded native transport, and
+scoped host/session behavior, but it is not a native Windows/game smoke test.
+The reproducible evidence is staged as follows:
+
+The native C/C++ lane passed four GNU/Wine cases: C11 and C++17 clients across
+two profiles, using the real factory provider and generated direct, virtual,
+and static rows. The actual host/session lane covered negotiation, context and
+session isolation, revocation, stale contexts, re-entrant close/revoke, and
+bounded dispatch. MSVC Rust checks are compile-only. C/C++ MSVC header
+compilation is not available because the MSVC headers/runtime are missing, so
+the evidence does not cover all toolchains. The seven callback registrations
+remain describable but unsupported. FFXIV profile promotion is based on exact
+executable identity plus matching authoritative `FFXIVClientStructs`
+source/profile metadata; unchanged per-call ABI, route, receiver, generation,
+module, and address checks remain required. The fixture evidence does not
+claim live-game injection, execution of every compiled binding, safe unload,
+full parity, or MSVC execution.
+
+The initial parent matrix covered 227 Wine tests and 4/4 C11/C++17 client/profile
+cases. Remediation reran 90 affected Wine tests and the 4 client/profile cases;
+137 unchanged runtime/common/native/bootstrap tests were reused and were not
+claimed as rerun. MSVC evidence is Rust test-graph compilation only, and the
+MSVC C/C++ client-validation follow-up remains unchecked.
 
 1. **ABI SDK implementer:** C and Rust schema tests agree on sizes, alignment,
    offsets, complete prefixes, required field-end checks, capacity bounds, and
@@ -524,9 +573,11 @@ test. The reproducible evidence is staged as follows:
    patterns, multiple matches, bounded ranges, module file fingerprints,
    lease generation, and revoked operations.
 4. **Game implementer:** An unknown game fingerprint leaves common and UI
-   interfaces usable while a required game API remains inactive. FFXIV live
-   enablement still requires an exact verified executable identity and runtime
-   evidence.
+   interfaces usable while a required game API remains inactive. FFXIV
+   selection requires an exact executable identity and matching authoritative
+   `FFXIVClientStructs` source/profile metadata; runtime calls retain the
+   unchanged per-call checks. No live-game execution claim follows from this
+   selection.
 5. **Integration owner:** Reentrant logging, concurrent worker activity, draining,
    quarantine, and disable-with-no-further-callbacks are tested; the DLL remains
    resident and no unsafe cleanup is attempted. The Windows GNU/Wine manager
@@ -538,9 +589,9 @@ evidence is already covered elsewhere.
 The bootstrap panic, unsafe cross-DLL startup-string ownership, and payload
 failure bookkeeping blockers described in earlier checkpoints have been fixed.
 Common services are now in the host path and fixture-verified. Native
-Windows/game deployment and verified FFXIV enablement remain outside this
-evidence set; unknown game fingerprints therefore continue to fail closed for
-affected game APIs.
+Windows/game deployment and live FFXIV execution remain outside this evidence
+set; unknown game fingerprints therefore continue to fail closed for affected
+game APIs.
 
 ## Decision matrix
 

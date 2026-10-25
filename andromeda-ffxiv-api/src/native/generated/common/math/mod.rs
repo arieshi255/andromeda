@@ -1,0 +1,24 @@
+#![allow(
+  non_camel_case_types,
+  non_snake_case,
+  non_upper_case_globals,
+  dead_code,
+  unsafe_op_in_unsafe_fn,
+  unused_attributes
+)]
+include!("axis_aligned_bounds.rs");
+include!("bounds.rs");
+include!("half_vector2.rs");
+include!("half_vector4.rs");
+include!("int_rectangle.rs");
+include!("matrix2x2.rs");
+include!("matrix4x4.rs");
+include!("oriented_bounds.rs");
+include!("quantized.rs");
+include!("quaternion.rs");
+include!("rectangle.rs");
+include!("size.rs");
+include!("sphere_bounds.rs");
+include!("vector2.rs");
+include!("vector3.rs");
+include!("vector4.rs");

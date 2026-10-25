@@ -24,7 +24,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 fern = { workspace = true }
 chrono = { workspace = true }
-min_hook_rs = "2.1.0"
+min_hook_rs = "2.2.1"
 once_cell = "1.21.3"
 widestring = "1.2.0"
 windows-core = "0.61.2"

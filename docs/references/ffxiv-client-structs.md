@@ -1,7 +1,9 @@
 # FFXIV Client Structs — Source Provenance Reference
 
-Runtime owner: `andromeda-adapter-ffxiv`; this pinned reference remains a
-fixture-only provenance and layout record for the gated adapter.
+Declaration owner: `andromeda-ffxiv-api/src/native/generated/`, composed by
+`andromeda-ffxiv-api/src/native/mod.rs`; canonical `native/std` and `native/support` remain
+separately owned. The gated `andromeda-adapter-ffxiv` consumes this API surface at runtime. This
+pinned reference records provenance and the partial full-surface foundation.
 
 Pinned, verified FFXIV client snapshot facts for the **gated FFXIV adapter** (read-only,
 fixture-supported). This document is a *source-provenance and layout record* only. It does not
@@ -12,8 +14,13 @@ identity to be used before the adapter's exact-binary gate is satisfied.
 
 - **Adapter model:** GATED. Runtime reads stay **live-disabled until an exact verified binary is
   supplied** by the user (module file + golden SHA-256, and/or matching `ffxivgame.ver`).
-- **No code changes** and **no dependency repos cloned** were made to produce this reference.
-- All data below was read from upstream sources at the pinned commits, not inferred.
+- A read-only clone is available at `.slim/clonedeps/repos/aers__FFXIVClientStructs`, recorded in
+  `.slim/clonedeps.json`; it is pinned to the commit below for source verification.
+- The promoted output is a partial full-surface native Rust declaration hierarchy, not wholesale C#
+  source vendoring or complete API parity. The current foundation retains 191 rejected source types
+  and 9,110 rejected source members plus helper, template, callable, and proof gaps. No claim is
+  made here that native pointers can be safely dereferenced or that game activation is safe.
+- All data below was read from upstream sources at the pinned commit, not inferred.
 
 ## Primary source & pinned commit
 
@@ -29,6 +36,26 @@ identity to be used before the adapter's exact-binary gate is satisfied.
 
 > Do not substitute or infer an FFXIV patch label from the assembly tag. The authoritative
 > game-data key recorded here is `2026.10.16.0000.0000` from `ida/data.yml`.
+
+## Implemented native API hierarchy
+
+The promoted partial full-surface foundation is implemented under the separately owned native
+wrapper at `andromeda-ffxiv-api/src/native/generated/`, with roots:
+
+```text
+application, client, common, component, havok, interop, shader, sqex, std
+```
+
+`native/mod.rs` registers these roots with relative paths so generated references retain their
+`crate::native::<namespace>` shape. Canonical `native/std` composes generated STD declarations
+without replacing the hand-written operational vector; canonical `native/support` is not copied.
+The native wrapper separates unstable game layouts from the stable plugin C wire API and does not
+change that ABI. This is a partial full-surface foundation, not the entire FFXIV API or a full
+client port; no safe-native-dereference or live-game-activation claim is made.
+
+The layout fixtures independently assert sizes, alignments, and offsets. Golden-byte reads use
+`offset_of!`; a temporary one-byte layout shift made the golden test fail, and restoration returned
+the positive result. These are offline layout checks, not live native game proof.
 
 ## Commit-pinned raw source URLs
 
@@ -152,6 +179,19 @@ public unsafe partial struct CharacterData {
 Derived from `aers/FFXIVClientStructs` (MIT). Layout constants, effective offsets, sizes, and
 signature masks above are derived from that MIT-licensed project. See `THIRD_PARTY_NOTICES.md`.
 
+## Supersession of the former player placeholder
+
+This provenance record describes the generated native Rust namespace only. It supersedes the
+former game-player wire placeholder: its C header, table, snapshot projection, and SDK host
+extension are retired and are not part of the canonical API. Generated `Control` and `GameObject`
+types retain their pinned source identity and layout evidence without introducing a second C ABI.
+
+The adapter owns exact-build admission and the validated
+`native::support::NativeExecutionContext` used by generated call wrappers. The SDK is a thin
+reexport facade and cannot be used to manufacture an unvalidated provider. The accepted coverage
+freeze and generated membership are unchanged; this retirement removes only the obsolete
+placeholder surface.
+
 ## Shell command hook reference (pinned source append)
 
 The chat target uses the same pinned FFXIVClientStructs commit and is resolved
@@ -159,7 +199,7 @@ from the verified leased image; it is not a standalone game-version gate. The
 source reference for the member-function shape is:
 
 ```text
-https://raw.githubusercontent.com/aers/FFXIVClientStructs/cbc865fb8a24b434db4437daa565e024e4285f7b/FFXIVClientStructs/FFXIV/Client/UI/ShellCommands.cs
+https://raw.githubusercontent.com/aers/FFXIVClientStructs/cbc865fb8a24b434db4437daa565e024e4285f7b/FFXIVClientStructs/FFXIV/Component/Shell/ShellCommands.cs
 ```
 
 The related native `Utf8String` layout and signature metadata are retained as

@@ -1,0 +1,987 @@
+{
+  "schemaVersion": 1,
+  "cloneCommit": "cbc865fb8a24b434db4437daa565e024e4285f7b",
+  "irSha256": "f155531ec31eed5df5244ed9f607c857405d688276241ef6d07b2c4d8cebaf1f",
+  "mappings": [
+    {
+      "id": "lookup.binary_search",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/LookupHelper.cs",
+        "sha256": "73e6de6b8c90a795b6ab6ca9e3593907119389582d922c072e7d6ad1d67003f2",
+        "method": "BinarySearch",
+        "signature": "internal static long BinarySearch(ref readonly TOwner owner, long index, long length, T value, IComparer<T>? comparer)",
+        "occurrence": 0,
+        "bodySha256": "3fffa99888bfadd6cc01c88dde396d3aa5b8e8740277a08a1cf246aff860f07e"
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/lookup.rs",
+        "sha256": "1b326956928b6a9737ccc55a85aaaed581111d3812f5c88d690a3d2497fcfa71",
+        "symbol": "crate::native::operations::lookup::LookupHelper::binary_search"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::lookup_tests::searches_predicates_and_copy_ranges_are_positive ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "lookup.DefaultToArray.0",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/LookupHelper.cs",
+        "sha256": "73e6de6b8c90a795b6ab6ca9e3593907119389582d922c072e7d6ad1d67003f2",
+        "method": "DefaultToArray",
+        "signature": "public static T[] DefaultToArray(ref readonly TOwner owner)",
+        "occurrence": 0,
+        "bodySha256": "16e19eee9217719b3e3df16b552a5b2a60a68f51e6d559f70fe0997c766c7365",
+        "bodySelector": {
+          "method": "DefaultToArray",
+          "occurrence": 2
+        }
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/lookup.rs",
+        "sha256": "1b326956928b6a9737ccc55a85aaaed581111d3812f5c88d690a3d2497fcfa71",
+        "symbol": "crate::native::operations::lookup::LookupHelper::default_to_array"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::lookup_tests::searches_predicates_and_copy_ranges_are_positive ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "lookup.DefaultToArray.1",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/LookupHelper.cs",
+        "sha256": "73e6de6b8c90a795b6ab6ca9e3593907119389582d922c072e7d6ad1d67003f2",
+        "method": "DefaultToArray",
+        "signature": "public static T[] DefaultToArray(ref readonly TOwner owner, long index)",
+        "occurrence": 1,
+        "bodySha256": "16e19eee9217719b3e3df16b552a5b2a60a68f51e6d559f70fe0997c766c7365",
+        "bodySelector": {
+          "method": "DefaultToArray",
+          "occurrence": 2
+        }
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/lookup.rs",
+        "sha256": "1b326956928b6a9737ccc55a85aaaed581111d3812f5c88d690a3d2497fcfa71",
+        "symbol": "crate::native::operations::lookup::LookupHelper::default_to_array_from"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::lookup_tests::searches_predicates_and_copy_ranges_are_positive ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "lookup.DefaultToArray.2",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/LookupHelper.cs",
+        "sha256": "73e6de6b8c90a795b6ab6ca9e3593907119389582d922c072e7d6ad1d67003f2",
+        "method": "DefaultToArray",
+        "signature": "public static T[] DefaultToArray(ref readonly TOwner owner, long index, long count)",
+        "occurrence": 2,
+        "bodySha256": "16e19eee9217719b3e3df16b552a5b2a60a68f51e6d559f70fe0997c766c7365",
+        "bodySelector": {
+          "method": "DefaultToArray",
+          "occurrence": 2
+        }
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/lookup.rs",
+        "sha256": "1b326956928b6a9737ccc55a85aaaed581111d3812f5c88d690a3d2497fcfa71",
+        "symbol": "crate::native::operations::lookup::LookupHelper::default_to_array_range"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::lookup_tests::searches_predicates_and_copy_ranges_are_positive ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "lookup.DefaultLongFindIndex.0",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/LookupHelper.cs",
+        "sha256": "73e6de6b8c90a795b6ab6ca9e3593907119389582d922c072e7d6ad1d67003f2",
+        "method": "DefaultLongFindIndex",
+        "signature": "public static long DefaultLongFindIndex(ref readonly TOwner owner, Predicate<T> match)",
+        "occurrence": 0,
+        "bodySha256": "a138c769d6b8819a417118d537c204194156146d89af0c074d46edadf83de5b7",
+        "bodySelector": {
+          "method": "DefaultLongFindIndex",
+          "occurrence": 2
+        }
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/lookup.rs",
+        "sha256": "1b326956928b6a9737ccc55a85aaaed581111d3812f5c88d690a3d2497fcfa71",
+        "symbol": "crate::native::operations::lookup::LookupHelper::default_long_find_index"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::lookup_tests::searches_predicates_and_copy_ranges_are_positive ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "lookup.DefaultLongFindIndex.1",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/LookupHelper.cs",
+        "sha256": "73e6de6b8c90a795b6ab6ca9e3593907119389582d922c072e7d6ad1d67003f2",
+        "method": "DefaultLongFindIndex",
+        "signature": "public static long DefaultLongFindIndex(ref readonly TOwner owner, long startIndex, Predicate<T> match)",
+        "occurrence": 1,
+        "bodySha256": "a138c769d6b8819a417118d537c204194156146d89af0c074d46edadf83de5b7",
+        "bodySelector": {
+          "method": "DefaultLongFindIndex",
+          "occurrence": 2
+        }
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/lookup.rs",
+        "sha256": "1b326956928b6a9737ccc55a85aaaed581111d3812f5c88d690a3d2497fcfa71",
+        "symbol": "crate::native::operations::lookup::LookupHelper::default_long_find_index_from"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::lookup_tests::searches_predicates_and_copy_ranges_are_positive ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "lookup.DefaultLongFindIndex.2",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/LookupHelper.cs",
+        "sha256": "73e6de6b8c90a795b6ab6ca9e3593907119389582d922c072e7d6ad1d67003f2",
+        "method": "DefaultLongFindIndex",
+        "signature": "public static long DefaultLongFindIndex(ref readonly TOwner owner, long startIndex, long count, Predicate<T> match)",
+        "occurrence": 2,
+        "bodySha256": "a138c769d6b8819a417118d537c204194156146d89af0c074d46edadf83de5b7",
+        "bodySelector": {
+          "method": "DefaultLongFindIndex",
+          "occurrence": 2
+        }
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/lookup.rs",
+        "sha256": "1b326956928b6a9737ccc55a85aaaed581111d3812f5c88d690a3d2497fcfa71",
+        "symbol": "crate::native::operations::lookup::LookupHelper::default_long_find_index_range"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::lookup_tests::searches_predicates_and_copy_ranges_are_positive ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "lookup.DefaultLongFindLastIndex.0",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/LookupHelper.cs",
+        "sha256": "73e6de6b8c90a795b6ab6ca9e3593907119389582d922c072e7d6ad1d67003f2",
+        "method": "DefaultLongFindLastIndex",
+        "signature": "public static long DefaultLongFindLastIndex(ref readonly TOwner owner, Predicate<T> match)",
+        "occurrence": 0,
+        "bodySha256": "92ce8af6b49391d6a52ca0d288e5eb7af43d06ace4862189ca5caba2a0c0533f",
+        "bodySelector": {
+          "method": "DefaultLongFindLastIndex",
+          "occurrence": 2
+        }
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/lookup.rs",
+        "sha256": "1b326956928b6a9737ccc55a85aaaed581111d3812f5c88d690a3d2497fcfa71",
+        "symbol": "crate::native::operations::lookup::LookupHelper::default_long_find_last_index"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::lookup_tests::searches_predicates_and_copy_ranges_are_positive ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "lookup.DefaultLongFindLastIndex.1",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/LookupHelper.cs",
+        "sha256": "73e6de6b8c90a795b6ab6ca9e3593907119389582d922c072e7d6ad1d67003f2",
+        "method": "DefaultLongFindLastIndex",
+        "signature": "public static long DefaultLongFindLastIndex(ref readonly TOwner owner, long startIndex, Predicate<T> match)",
+        "occurrence": 1,
+        "bodySha256": "92ce8af6b49391d6a52ca0d288e5eb7af43d06ace4862189ca5caba2a0c0533f",
+        "bodySelector": {
+          "method": "DefaultLongFindLastIndex",
+          "occurrence": 2
+        }
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/lookup.rs",
+        "sha256": "1b326956928b6a9737ccc55a85aaaed581111d3812f5c88d690a3d2497fcfa71",
+        "symbol": "crate::native::operations::lookup::LookupHelper::default_long_find_last_index_from"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::lookup_tests::searches_predicates_and_copy_ranges_are_positive ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "lookup.DefaultLongFindLastIndex.2",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/LookupHelper.cs",
+        "sha256": "73e6de6b8c90a795b6ab6ca9e3593907119389582d922c072e7d6ad1d67003f2",
+        "method": "DefaultLongFindLastIndex",
+        "signature": "public static long DefaultLongFindLastIndex(ref readonly TOwner owner, long startIndex, long count, Predicate<T> match)",
+        "occurrence": 2,
+        "bodySha256": "92ce8af6b49391d6a52ca0d288e5eb7af43d06ace4862189ca5caba2a0c0533f",
+        "bodySelector": {
+          "method": "DefaultLongFindLastIndex",
+          "occurrence": 2
+        }
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/lookup.rs",
+        "sha256": "1b326956928b6a9737ccc55a85aaaed581111d3812f5c88d690a3d2497fcfa71",
+        "symbol": "crate::native::operations::lookup::LookupHelper::default_long_find_last_index_range"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::lookup_tests::searches_predicates_and_copy_ranges_are_positive ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "lookup.DefaultLongIndexOf-item.0",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/LookupHelper.cs",
+        "sha256": "73e6de6b8c90a795b6ab6ca9e3593907119389582d922c072e7d6ad1d67003f2",
+        "method": "DefaultLongIndexOf",
+        "signature": "public static long DefaultLongIndexOf(ref readonly TOwner owner, in T item)",
+        "occurrence": 0,
+        "bodySha256": "c85b306c5329e4630f84a3b1c95ddc44c9110c174bf6e93e90de3a62fe5b4ad9",
+        "bodySelector": {
+          "method": "DefaultLongIndexOf",
+          "occurrence": 2
+        }
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/lookup.rs",
+        "sha256": "1b326956928b6a9737ccc55a85aaaed581111d3812f5c88d690a3d2497fcfa71",
+        "symbol": "crate::native::operations::lookup::LookupHelper::default_long_index_of"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::lookup_tests::searches_predicates_and_copy_ranges_are_positive ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "lookup.DefaultLongIndexOf-item.1",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/LookupHelper.cs",
+        "sha256": "73e6de6b8c90a795b6ab6ca9e3593907119389582d922c072e7d6ad1d67003f2",
+        "method": "DefaultLongIndexOf",
+        "signature": "public static long DefaultLongIndexOf(ref readonly TOwner owner, in T item, long index)",
+        "occurrence": 1,
+        "bodySha256": "c85b306c5329e4630f84a3b1c95ddc44c9110c174bf6e93e90de3a62fe5b4ad9",
+        "bodySelector": {
+          "method": "DefaultLongIndexOf",
+          "occurrence": 2
+        }
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/lookup.rs",
+        "sha256": "1b326956928b6a9737ccc55a85aaaed581111d3812f5c88d690a3d2497fcfa71",
+        "symbol": "crate::native::operations::lookup::LookupHelper::default_long_index_of_from"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::lookup_tests::searches_predicates_and_copy_ranges_are_positive ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "lookup.DefaultLongIndexOf-item.2",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/LookupHelper.cs",
+        "sha256": "73e6de6b8c90a795b6ab6ca9e3593907119389582d922c072e7d6ad1d67003f2",
+        "method": "DefaultLongIndexOf",
+        "signature": "public static long DefaultLongIndexOf(ref readonly TOwner owner, in T item, long index, long count)",
+        "occurrence": 2,
+        "bodySha256": "c85b306c5329e4630f84a3b1c95ddc44c9110c174bf6e93e90de3a62fe5b4ad9",
+        "bodySelector": {
+          "method": "DefaultLongIndexOf",
+          "occurrence": 2
+        }
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/lookup.rs",
+        "sha256": "1b326956928b6a9737ccc55a85aaaed581111d3812f5c88d690a3d2497fcfa71",
+        "symbol": "crate::native::operations::lookup::LookupHelper::default_long_index_of_range"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::lookup_tests::searches_predicates_and_copy_ranges_are_positive ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "lookup.DefaultLongIndexOf-span.0",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/LookupHelper.cs",
+        "sha256": "73e6de6b8c90a795b6ab6ca9e3593907119389582d922c072e7d6ad1d67003f2",
+        "method": "DefaultLongIndexOf",
+        "signature": "public static long DefaultLongIndexOf(ref readonly TOwner owner, ReadOnlySpan<T> subsequence)",
+        "occurrence": 3,
+        "bodySha256": "0bd501ff7a7b0d6056dd527ca8520e95668ace6ff6656642705e6e9dc6f0f728",
+        "bodySelector": {
+          "method": "DefaultLongIndexOf",
+          "occurrence": 5
+        }
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/lookup.rs",
+        "sha256": "1b326956928b6a9737ccc55a85aaaed581111d3812f5c88d690a3d2497fcfa71",
+        "symbol": "crate::native::operations::lookup::LookupHelper::default_long_index_of_subsequence"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::lookup_tests::searches_predicates_and_copy_ranges_are_positive ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "lookup.DefaultLongIndexOf-span.1",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/LookupHelper.cs",
+        "sha256": "73e6de6b8c90a795b6ab6ca9e3593907119389582d922c072e7d6ad1d67003f2",
+        "method": "DefaultLongIndexOf",
+        "signature": "public static long DefaultLongIndexOf(ref readonly TOwner owner, ReadOnlySpan<T> subsequence, long index)",
+        "occurrence": 4,
+        "bodySha256": "0bd501ff7a7b0d6056dd527ca8520e95668ace6ff6656642705e6e9dc6f0f728",
+        "bodySelector": {
+          "method": "DefaultLongIndexOf",
+          "occurrence": 5
+        }
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/lookup.rs",
+        "sha256": "1b326956928b6a9737ccc55a85aaaed581111d3812f5c88d690a3d2497fcfa71",
+        "symbol": "crate::native::operations::lookup::LookupHelper::default_long_index_of_subsequence_from"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::lookup_tests::searches_predicates_and_copy_ranges_are_positive ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "lookup.DefaultLongIndexOf-span.2",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/LookupHelper.cs",
+        "sha256": "73e6de6b8c90a795b6ab6ca9e3593907119389582d922c072e7d6ad1d67003f2",
+        "method": "DefaultLongIndexOf",
+        "signature": "public static unsafe long DefaultLongIndexOf(ref readonly TOwner owner, ReadOnlySpan<T> subsequence, long index, long count)",
+        "occurrence": 5,
+        "bodySha256": "0bd501ff7a7b0d6056dd527ca8520e95668ace6ff6656642705e6e9dc6f0f728",
+        "bodySelector": {
+          "method": "DefaultLongIndexOf",
+          "occurrence": 5
+        }
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/lookup.rs",
+        "sha256": "1b326956928b6a9737ccc55a85aaaed581111d3812f5c88d690a3d2497fcfa71",
+        "symbol": "crate::native::operations::lookup::LookupHelper::default_long_index_of_subsequence_range"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::lookup_tests::searches_predicates_and_copy_ranges_are_positive ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "lookup.DefaultLongIndexOf-pointer.0",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/LookupHelper.cs",
+        "sha256": "73e6de6b8c90a795b6ab6ca9e3593907119389582d922c072e7d6ad1d67003f2",
+        "method": "DefaultLongIndexOf",
+        "signature": "public static unsafe long DefaultLongIndexOf(ref readonly TOwner owner, T* subsequence, nint subsequenceLength)",
+        "occurrence": 6,
+        "bodySha256": "da128481d9c8cf7c596939ac00d9a9db1b17f7701142ce1fd7734f22a8d98809",
+        "bodySelector": {
+          "method": "DefaultLongIndexOf",
+          "occurrence": 8
+        }
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/lookup.rs",
+        "sha256": "1b326956928b6a9737ccc55a85aaaed581111d3812f5c88d690a3d2497fcfa71",
+        "symbol": "crate::native::operations::lookup::LookupHelper::default_long_index_of_subsequence_from"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::lookup_tests::searches_predicates_and_copy_ranges_are_positive ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "lookup.DefaultLongIndexOf-pointer.1",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/LookupHelper.cs",
+        "sha256": "73e6de6b8c90a795b6ab6ca9e3593907119389582d922c072e7d6ad1d67003f2",
+        "method": "DefaultLongIndexOf",
+        "signature": "public static unsafe long DefaultLongIndexOf(ref readonly TOwner owner, T* subsequence, nint subsequenceLength, long index)",
+        "occurrence": 7,
+        "bodySha256": "da128481d9c8cf7c596939ac00d9a9db1b17f7701142ce1fd7734f22a8d98809",
+        "bodySelector": {
+          "method": "DefaultLongIndexOf",
+          "occurrence": 8
+        }
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/lookup.rs",
+        "sha256": "1b326956928b6a9737ccc55a85aaaed581111d3812f5c88d690a3d2497fcfa71",
+        "symbol": "crate::native::operations::lookup::LookupHelper::default_long_index_of_subsequence_from"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::lookup_tests::searches_predicates_and_copy_ranges_are_positive ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "lookup.DefaultLongIndexOf-pointer.2",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/LookupHelper.cs",
+        "sha256": "73e6de6b8c90a795b6ab6ca9e3593907119389582d922c072e7d6ad1d67003f2",
+        "method": "DefaultLongIndexOf",
+        "signature": "public static unsafe long DefaultLongIndexOf(ref readonly TOwner owner, T* subsequence, nint subsequenceLength, long index, long count)",
+        "occurrence": 8,
+        "bodySha256": "da128481d9c8cf7c596939ac00d9a9db1b17f7701142ce1fd7734f22a8d98809",
+        "bodySelector": {
+          "method": "DefaultLongIndexOf",
+          "occurrence": 8
+        }
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/lookup.rs",
+        "sha256": "1b326956928b6a9737ccc55a85aaaed581111d3812f5c88d690a3d2497fcfa71",
+        "symbol": "crate::native::operations::lookup::LookupHelper::default_long_index_of_subsequence_range"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::lookup_tests::searches_predicates_and_copy_ranges_are_positive ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "lookup.DefaultLongLastIndexOf-item.0",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/LookupHelper.cs",
+        "sha256": "73e6de6b8c90a795b6ab6ca9e3593907119389582d922c072e7d6ad1d67003f2",
+        "method": "DefaultLongLastIndexOf",
+        "signature": "public static long DefaultLongLastIndexOf(ref readonly TOwner owner, in T item)",
+        "occurrence": 0,
+        "bodySha256": "034559011863c67291a14079f62c636f1ee7e2cb3e36da794e8697826e7b20c1",
+        "bodySelector": {
+          "method": "DefaultLongLastIndexOf",
+          "occurrence": 2
+        }
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/lookup.rs",
+        "sha256": "1b326956928b6a9737ccc55a85aaaed581111d3812f5c88d690a3d2497fcfa71",
+        "symbol": "crate::native::operations::lookup::LookupHelper::default_long_last_index_of"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::lookup_tests::searches_predicates_and_copy_ranges_are_positive ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "lookup.DefaultLongLastIndexOf-item.1",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/LookupHelper.cs",
+        "sha256": "73e6de6b8c90a795b6ab6ca9e3593907119389582d922c072e7d6ad1d67003f2",
+        "method": "DefaultLongLastIndexOf",
+        "signature": "public static long DefaultLongLastIndexOf(ref readonly TOwner owner, in T item, long index)",
+        "occurrence": 1,
+        "bodySha256": "034559011863c67291a14079f62c636f1ee7e2cb3e36da794e8697826e7b20c1",
+        "bodySelector": {
+          "method": "DefaultLongLastIndexOf",
+          "occurrence": 2
+        }
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/lookup.rs",
+        "sha256": "1b326956928b6a9737ccc55a85aaaed581111d3812f5c88d690a3d2497fcfa71",
+        "symbol": "crate::native::operations::lookup::LookupHelper::default_long_last_index_of_from"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::lookup_tests::searches_predicates_and_copy_ranges_are_positive ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "lookup.DefaultLongLastIndexOf-item.2",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/LookupHelper.cs",
+        "sha256": "73e6de6b8c90a795b6ab6ca9e3593907119389582d922c072e7d6ad1d67003f2",
+        "method": "DefaultLongLastIndexOf",
+        "signature": "public static long DefaultLongLastIndexOf(ref readonly TOwner owner, in T item, long index, long count)",
+        "occurrence": 2,
+        "bodySha256": "034559011863c67291a14079f62c636f1ee7e2cb3e36da794e8697826e7b20c1",
+        "bodySelector": {
+          "method": "DefaultLongLastIndexOf",
+          "occurrence": 2
+        }
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/lookup.rs",
+        "sha256": "1b326956928b6a9737ccc55a85aaaed581111d3812f5c88d690a3d2497fcfa71",
+        "symbol": "crate::native::operations::lookup::LookupHelper::default_long_last_index_of_range"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::lookup_tests::searches_predicates_and_copy_ranges_are_positive ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "lookup.DefaultLongLastIndexOf-span.0",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/LookupHelper.cs",
+        "sha256": "73e6de6b8c90a795b6ab6ca9e3593907119389582d922c072e7d6ad1d67003f2",
+        "method": "DefaultLongLastIndexOf",
+        "signature": "public static long DefaultLongLastIndexOf(ref readonly TOwner owner, ReadOnlySpan<T> subsequence)",
+        "occurrence": 3,
+        "bodySha256": "6b6a8b4307720f4639983a0965e0dee8ec1193c4b821c087e355275edcec0520",
+        "bodySelector": {
+          "method": "DefaultLongLastIndexOf",
+          "occurrence": 5
+        }
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/lookup.rs",
+        "sha256": "1b326956928b6a9737ccc55a85aaaed581111d3812f5c88d690a3d2497fcfa71",
+        "symbol": "crate::native::operations::lookup::LookupHelper::default_long_last_index_of_subsequence"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::lookup_tests::searches_predicates_and_copy_ranges_are_positive ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "lookup.DefaultLongLastIndexOf-span.1",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/LookupHelper.cs",
+        "sha256": "73e6de6b8c90a795b6ab6ca9e3593907119389582d922c072e7d6ad1d67003f2",
+        "method": "DefaultLongLastIndexOf",
+        "signature": "public static long DefaultLongLastIndexOf(ref readonly TOwner owner, ReadOnlySpan<T> subsequence, long index)",
+        "occurrence": 4,
+        "bodySha256": "6b6a8b4307720f4639983a0965e0dee8ec1193c4b821c087e355275edcec0520",
+        "bodySelector": {
+          "method": "DefaultLongLastIndexOf",
+          "occurrence": 5
+        }
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/lookup.rs",
+        "sha256": "1b326956928b6a9737ccc55a85aaaed581111d3812f5c88d690a3d2497fcfa71",
+        "symbol": "crate::native::operations::lookup::LookupHelper::default_long_last_index_of_subsequence_from"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::lookup_tests::searches_predicates_and_copy_ranges_are_positive ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "lookup.DefaultLongLastIndexOf-span.2",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/LookupHelper.cs",
+        "sha256": "73e6de6b8c90a795b6ab6ca9e3593907119389582d922c072e7d6ad1d67003f2",
+        "method": "DefaultLongLastIndexOf",
+        "signature": "public static unsafe long DefaultLongLastIndexOf(ref readonly TOwner owner, ReadOnlySpan<T> subsequence, long index, long count)",
+        "occurrence": 5,
+        "bodySha256": "6b6a8b4307720f4639983a0965e0dee8ec1193c4b821c087e355275edcec0520",
+        "bodySelector": {
+          "method": "DefaultLongLastIndexOf",
+          "occurrence": 5
+        }
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/lookup.rs",
+        "sha256": "1b326956928b6a9737ccc55a85aaaed581111d3812f5c88d690a3d2497fcfa71",
+        "symbol": "crate::native::operations::lookup::LookupHelper::default_long_last_index_of_subsequence_range"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::lookup_tests::searches_predicates_and_copy_ranges_are_positive ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "lookup.DefaultLongLastIndexOf-pointer.0",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/LookupHelper.cs",
+        "sha256": "73e6de6b8c90a795b6ab6ca9e3593907119389582d922c072e7d6ad1d67003f2",
+        "method": "DefaultLongLastIndexOf",
+        "signature": "public static unsafe long DefaultLongLastIndexOf(ref readonly TOwner owner, T* subsequence, nint subsequenceLength)",
+        "occurrence": 6,
+        "bodySha256": "59d01688fa76fae26e87b2a4e0a8eafc65742b119d3a51514232520c9083d435",
+        "bodySelector": {
+          "method": "DefaultLongLastIndexOf",
+          "occurrence": 8
+        }
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/lookup.rs",
+        "sha256": "1b326956928b6a9737ccc55a85aaaed581111d3812f5c88d690a3d2497fcfa71",
+        "symbol": "crate::native::operations::lookup::LookupHelper::default_long_last_index_of_subsequence_from"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::lookup_tests::searches_predicates_and_copy_ranges_are_positive ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "lookup.DefaultLongLastIndexOf-pointer.1",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/LookupHelper.cs",
+        "sha256": "73e6de6b8c90a795b6ab6ca9e3593907119389582d922c072e7d6ad1d67003f2",
+        "method": "DefaultLongLastIndexOf",
+        "signature": "public static unsafe long DefaultLongLastIndexOf(ref readonly TOwner owner, T* subsequence, nint subsequenceLength, long index)",
+        "occurrence": 7,
+        "bodySha256": "59d01688fa76fae26e87b2a4e0a8eafc65742b119d3a51514232520c9083d435",
+        "bodySelector": {
+          "method": "DefaultLongLastIndexOf",
+          "occurrence": 8
+        }
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/lookup.rs",
+        "sha256": "1b326956928b6a9737ccc55a85aaaed581111d3812f5c88d690a3d2497fcfa71",
+        "symbol": "crate::native::operations::lookup::LookupHelper::default_long_last_index_of_subsequence_from"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::lookup_tests::searches_predicates_and_copy_ranges_are_positive ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "lookup.DefaultLongLastIndexOf-pointer.2",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/LookupHelper.cs",
+        "sha256": "73e6de6b8c90a795b6ab6ca9e3593907119389582d922c072e7d6ad1d67003f2",
+        "method": "DefaultLongLastIndexOf",
+        "signature": "public static unsafe long DefaultLongLastIndexOf(ref readonly TOwner owner, T* subsequence, nint subsequenceLength, long index, long count)",
+        "occurrence": 8,
+        "bodySha256": "59d01688fa76fae26e87b2a4e0a8eafc65742b119d3a51514232520c9083d435",
+        "bodySelector": {
+          "method": "DefaultLongLastIndexOf",
+          "occurrence": 8
+        }
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/lookup.rs",
+        "sha256": "1b326956928b6a9737ccc55a85aaaed581111d3812f5c88d690a3d2497fcfa71",
+        "symbol": "crate::native::operations::lookup::LookupHelper::default_long_last_index_of_subsequence_range"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::lookup_tests::searches_predicates_and_copy_ranges_are_positive ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "hash.default_hasher",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/DefaultHasher.cs",
+        "sha256": "24fb6552ae1f35b7086f8bbdf9cd857ecf11c523416a350aee53a3178d40ed9e",
+        "typeName": "DefaultHasher",
+        "bodyMode": "type",
+        "signature": "public static unsafe ulong Hash(in T value)",
+        "bodySha256": "6a76e4444bef076e53cad7f3e68ccf65287634879428cea2ce791d204b57259d"
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/hashing.rs",
+        "sha256": "075e863a9722b4b8a14367dadd26b1bb591f4b8fab89579142bb616ff3826dd3",
+        "symbol": "crate::native::operations::hashing::DefaultHasher::hash_bytes"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::hashing_tests::known_fnv1a64_vectors_match_independent_fixture ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "hash.static_hasher",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/IStaticHasher.cs",
+        "sha256": "e383306acd99a534ed2d37d5a3dcf551e6d059d231606f178174a9956c3558dc",
+        "typeName": "IStaticHasher",
+        "bodyMode": "type",
+        "signature": "abstract static ulong Hash(in T value);",
+        "bodySha256": "4d795bf13eee5974f4013299e361ce01eac3a643cf730edc901138b09209e55c"
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/hashing.rs",
+        "sha256": "075e863a9722b4b8a14367dadd26b1bb591f4b8fab89579142bb616ff3826dd3",
+        "symbol": "crate::native::operations::hashing::StaticHasher::hash"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::hashing_tests::trait_dispatch_uses_the_default_policy ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "key.default",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/DefaultKeyExtractor.cs",
+        "sha256": "ac56fbe64416f96785a16724eeb670a2a6592d7c6b8832f8b67fc3d47a6a818a",
+        "typeName": "DefaultKeyExtractor",
+        "bodyMode": "type",
+        "signature": "public static ref readonly T ExtractKey(in T value) => ref value;",
+        "bodySha256": "281bd122ee2bf2ac1a7e78c7116ee48d744659d44605a5cdf3197b895fb55fe8"
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/key_policy.rs",
+        "sha256": "1f2d30c94a871d8a88995ef4f8a6a7996543d4ae9ee157f36e99d04c5df9e618",
+        "symbol": "crate::native::operations::key_policy::DefaultKeyExtractor::extract_key"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::key_policy_tests::default_key_extractor_preserves_identity_and_lifetime ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "key.static",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/IStaticKeyExtractor.cs",
+        "sha256": "a9b1998770ad6e7139b7271ba6471cbbec8671b2acc62dcb531776de643b191a",
+        "typeName": "IStaticKeyExtractor",
+        "bodyMode": "type",
+        "signature": "public abstract static ref readonly TKey ExtractKey(in T value);",
+        "bodySha256": "dca66a1e6c10c0506995b6cb846a5aede62943a6c0e33bc7f46a7084a470b6f0"
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/key_policy.rs",
+        "sha256": "1f2d30c94a871d8a88995ef4f8a6a7996543d4ae9ee157f36e99d04c5df9e618",
+        "symbol": "crate::native::operations::key_policy::StaticKeyExtractor::extract_key"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::key_policy_tests::closure_policy_supports_custom_key_selection_with_a_borrowed_lifetime ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    },
+    {
+      "id": "key.pair",
+      "status": "bounded-equivalent",
+      "nativeIntegration": "pending",
+      "source": {
+        "path": "FFXIVClientStructs/STD/Helper/PairKeyExtractor.cs",
+        "sha256": "27925d3e8716d163a5c03982dba39abe4db241b8cb28744c8c8963aeddc76936",
+        "typeName": "PairKeyExtractor",
+        "bodyMode": "type",
+        "signature": "public static ref readonly TKey ExtractKey(in StdPair<TKey, TValue> value) => ref value.Item1;",
+        "bodySha256": "a6cead78e8507592341bdfd97dda7fa32d3774ba56cedca82710c336bc392283"
+      },
+      "rust": {
+        "path": "andromeda-ffxiv-api/src/native/operations/key_policy.rs",
+        "sha256": "1f2d30c94a871d8a88995ef4f8a6a7996543d4ae9ee157f36e99d04c5df9e618",
+        "symbol": "crate::native::operations::key_policy::PairKeyExtractor::extract_key"
+      },
+      "evidence": [
+        {
+          "path": "target/ffxiv-api-verification/phase3-helpers/api-wine-tests.log",
+          "sha256": "b89172d29a9074fea3c117a1f9f1e0b10083e292f3c14d45ee957438beca529f",
+          "contains": "test native::operations::key_policy_tests::pair_extractor_selects_a_non_copy_owned_key_without_layout_casting ... ok",
+          "successContains": "test result: ok"
+        }
+      ]
+    }
+  ],
+  "pending": [
+    {
+      "symbol": "STD.Helper.HashTable<TKey,TValue,TKeyExtractor,THasher>",
+      "reason": "native bucket/storage and generated container dispatch are not bound to the Rust policy"
+    },
+    {
+      "symbol": "STD.StdMap<TKey,TValue> / STD.StdUnorderedMap<TKey,TValue>",
+      "reason": "lookup/container registration and native pair layout remain pending"
+    },
+    {
+      "symbol": "STD.Helper.PairKeyExtractor<TKey,TValue> native StdPair descriptor integration",
+      "reason": "no generated pair layout is assumed or fabricated"
+    }
+  ]
+}

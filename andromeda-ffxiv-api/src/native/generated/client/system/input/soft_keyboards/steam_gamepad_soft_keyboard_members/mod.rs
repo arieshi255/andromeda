@@ -1,0 +1,11 @@
+#![allow(
+  non_camel_case_types,
+  non_snake_case,
+  non_upper_case_globals,
+  dead_code,
+  unsafe_op_in_unsafe_fn,
+  unused_attributes
+)]
+include!(
+  "ffxiv_client_structs_ffxiv_client_system_input_soft_keyboards_steam_gamepad_soft_keyboard_inheritance_interop_generator.rs"
+);

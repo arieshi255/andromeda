@@ -1,0 +1,38 @@
+//! Hierarchical reexports for generated native hook bindings.
+
+pub use crate::native::hook_bindings::bindings_039::Binding_1c5e8d705710Fn as sub_str_1c5e8d7057Fn;
+pub use crate::native::hook_bindings::bindings_039::Binding_1c5e8d705710Fn;
+pub use crate::native::hook_bindings::bindings_039::Binding_2c5432945deeFn as copy_2c5432945dFn;
+pub use crate::native::hook_bindings::bindings_039::Binding_2c5432945deeFn;
+pub use crate::native::hook_bindings::bindings_039::Binding_2cf231a1569fFn as to_upper_2cf231a156Fn;
+pub use crate::native::hook_bindings::bindings_039::Binding_2cf231a1569fFn;
+pub use crate::native::hook_bindings::bindings_039::Binding_6a0997adf087Fn as replace_6a0997adf0Fn;
+pub use crate::native::hook_bindings::bindings_039::Binding_6a0997adf087Fn;
+pub use crate::native::hook_bindings::bindings_039::Binding_7f37c0df76edFn as to_lower_7f37c0df76Fn;
+pub use crate::native::hook_bindings::bindings_039::Binding_7f37c0df76edFn;
+pub use crate::native::hook_bindings::bindings_039::Binding_9c6b1f37b129Fn as to_integer_9c6b1f37b1Fn;
+pub use crate::native::hook_bindings::bindings_039::Binding_9c6b1f37b129Fn;
+pub use crate::native::hook_bindings::bindings_039::Binding_22c9ad3318ebFn as find_first_of_22c9ad3318Fn;
+pub use crate::native::hook_bindings::bindings_039::Binding_22c9ad3318ebFn;
+pub use crate::native::hook_bindings::bindings_039::Binding_26fbae4abaf1Fn as equal_to_26fbae4abaFn;
+pub use crate::native::hook_bindings::bindings_039::Binding_26fbae4abaf1Fn;
+pub use crate::native::hook_bindings::bindings_039::Binding_40bdb3575ae2Fn as concat_40bdb3575aFn;
+pub use crate::native::hook_bindings::bindings_039::Binding_40bdb3575ae2Fn;
+pub use crate::native::hook_bindings::bindings_039::Binding_94ab88040f03Fn as index_of_94ab88040fFn;
+pub use crate::native::hook_bindings::bindings_039::Binding_94ab88040f03Fn;
+pub use crate::native::hook_bindings::bindings_039::Binding_173e5e4ab584Fn as ctor_173e5e4ab5Fn;
+pub use crate::native::hook_bindings::bindings_039::Binding_173e5e4ab584Fn;
+pub use crate::native::hook_bindings::bindings_039::Binding_4996d130d351Fn as dtor_4996d130d3Fn;
+pub use crate::native::hook_bindings::bindings_039::Binding_4996d130d351Fn;
+pub use crate::native::hook_bindings::bindings_039::Binding_46839fa3d7f3Fn as clear_46839fa3d7Fn;
+pub use crate::native::hook_bindings::bindings_039::Binding_46839fa3d7f3Fn;
+pub use crate::native::hook_bindings::bindings_039::Binding_468365974658Fn as ctor__from_sequence_4683659746Fn;
+pub use crate::native::hook_bindings::bindings_039::Binding_468365974658Fn;
+pub use crate::native::hook_bindings::bindings_039::Binding_a08231c5322dFn as get_parts_a08231c532Fn;
+pub use crate::native::hook_bindings::bindings_039::Binding_a08231c5322dFn;
+pub use crate::native::hook_bindings::bindings_039::Binding_b395dcdde028Fn as find_last_of_b395dcdde0Fn;
+pub use crate::native::hook_bindings::bindings_039::Binding_b395dcdde028Fn;
+pub use crate::native::hook_bindings::bindings_039::Binding_bb89511d775cFn as copy_sub_str_to_bb89511d77Fn;
+pub use crate::native::hook_bindings::bindings_039::Binding_bb89511d775cFn;
+pub use crate::native::hook_bindings::bindings_039::Binding_e3838bd1dbb0Fn as get_char_at_e3838bd1dbFn;
+pub use crate::native::hook_bindings::bindings_039::Binding_e3838bd1dbb0Fn;

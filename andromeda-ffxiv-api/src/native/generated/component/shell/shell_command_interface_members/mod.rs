@@ -1,0 +1,10 @@
+#![allow(
+  non_camel_case_types,
+  non_snake_case,
+  non_upper_case_globals,
+  dead_code,
+  unsafe_op_in_unsafe_fn,
+  unused_attributes
+)]
+include!("ffxiv_client_structs_ffxiv_component_shell_shell_command_interface_interop_generator.rs");
+include!("shell_command_interface.rs");
