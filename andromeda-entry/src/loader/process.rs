@@ -1,25 +1,29 @@
-use std::ffi::c_void;
+use std::ffi::{OsStr, OsString, c_char, c_void};
 use std::mem::{MaybeUninit, size_of};
-use std::os::windows::ffi::OsStrExt;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::path::PathBuf;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{
   CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT
 };
+use windows::Win32::Globalization::WideCharToMultiByte;
 use windows::Win32::Security::SECURITY_ATTRIBUTES;
 use windows::Win32::System::Diagnostics::Debug::{FlushInstructionCache, ReadProcessMemory, WriteProcessMemory};
+use windows::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
 use windows::Win32::System::Memory::{
-  MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_PROTECTION_FLAGS,
-  PAGE_READWRITE, VirtualAllocEx, VirtualFreeEx, VirtualProtectEx, VirtualQueryEx
+  GetProcessHeap, HEAP_FLAGS, HeapFree, MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_EXECUTE_READ,
+  PAGE_EXECUTE_READWRITE, PAGE_PROTECTION_FLAGS, PAGE_READWRITE, VirtualAllocEx, VirtualFreeEx, VirtualProtectEx,
+  VirtualQueryEx
 };
 use windows::Win32::System::Threading::{
   CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateEventW, CreateProcessW, GetCurrentProcess, GetExitCodeProcess,
   PROCESS_INFORMATION, ResumeThread, STARTUPINFOW, TerminateProcess, WaitForSingleObject
 };
-use windows::core::{PCWSTR, PWSTR};
+use windows::core::{PCSTR, PCWSTR, PWSTR};
 
-use super::cli::{Launch, quote_windows_arg};
+use super::cli::{Launch, quote_windows_arg_wide};
 use super::pe;
 use super::thunk::{self, Context};
 
@@ -140,8 +144,9 @@ struct RemoteModule {
 }
 
 pub(crate) fn launch(spec: Launch) -> Result<i32, String> {
+  let spec = if spec.unix_paths { convert_unix_paths(&spec)? } else { spec };
   validate_paths(&spec)?;
-  let (expected, _) = pe::read_disk(&spec.executable)?;
+  let expected = pe::read_disk(&spec.executable)?;
   let _ = pe::read_disk(&spec.bootstrap)?;
   let completion = create_event()?;
   let release = create_event()?;
@@ -179,11 +184,17 @@ fn validate_paths(spec: &Launch) -> Result<(), String> {
     ("bootstrap", spec.bootstrap.as_path()),
     ("target", spec.executable.as_path())
   ] {
+    if path.as_os_str().encode_wide().any(|unit| unit == 0) {
+      return Err(format!("{name} contains an embedded NUL"));
+    }
     if !path.is_absolute() || !path.is_file() {
       return Err(format!("{name} must be an existing absolute file"));
     }
   }
   if let Some(cwd) = &spec.cwd {
+    if cwd.as_os_str().encode_wide().any(|unit| unit == 0) {
+      return Err("cwd contains an embedded NUL".into());
+    }
     if !cwd.is_absolute() || !cwd.is_dir() {
       return Err("cwd must be an existing absolute directory".into());
     }
@@ -191,17 +202,138 @@ fn validate_paths(spec: &Launch) -> Result<(), String> {
   Ok(())
 }
 
-fn create_child(spec: &Launch) -> Result<Child, String> {
-  let mut command = quote_windows_arg(&spec.executable.to_string_lossy());
-  for arg in &spec.args {
-    command.push(' ');
-    command.push_str(&quote_windows_arg(&arg.to_string_lossy()));
+trait UnixPathResolver {
+  fn resolve(&mut self, path: &OsStr) -> Result<OsString, String>;
+}
+
+type WineGetDosFileName = unsafe extern "C" fn(*const c_char) -> *mut u16;
+
+struct WinePathResolver {
+  function: WineGetDosFileName
+}
+
+impl WinePathResolver {
+  fn new() -> Result<Self, String> {
+    let module = unsafe {
+      GetModuleHandleA(PCSTR(b"KERNEL32.dll\0".as_ptr()))
+        .map_err(|error| format!("Wine path conversion cannot load KERNEL32: {error}"))?
+    };
+    let address = unsafe { GetProcAddress(module, PCSTR(b"wine_get_dos_file_name\0".as_ptr())) }
+      .ok_or_else(|| "--unix-paths requires Wine wine_get_dos_file_name".to_string())?;
+    let function = unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, WineGetDosFileName>(address) };
+    Ok(Self { function })
   }
-  let mut command_w: Vec<u16> = command.encode_utf16().chain(Some(0)).collect();
+}
+
+struct WinePathAllocation {
+  heap: HANDLE,
+  pointer: *mut u16
+}
+
+impl Drop for WinePathAllocation {
+  fn drop(&mut self) {
+    if !self.pointer.is_null() {
+      unsafe {
+        let _ = HeapFree(self.heap, HEAP_FLAGS(0), Some(self.pointer.cast()));
+      }
+    }
+  }
+}
+
+impl UnixPathResolver for WinePathResolver {
+  fn resolve(&mut self, path: &OsStr) -> Result<OsString, String> {
+    let wide = path.encode_wide().collect::<Vec<_>>();
+    let input = unix_path_input(&wide)?;
+    let heap = unsafe { GetProcessHeap().map_err(|error| format!("Wine path conversion heap unavailable: {error}"))? };
+    let pointer = unsafe { (self.function)(input.as_ptr().cast()) };
+    if pointer.is_null() {
+      return Err("Wine wine_get_dos_file_name failed".into());
+    }
+    let allocation = WinePathAllocation { heap, pointer };
+    let mut length = 0usize;
+    while length < 32 * 1024 {
+      let unit = unsafe { *allocation.pointer.add(length) };
+      if unit == 0 {
+        let result = OsString::from_wide(unsafe { std::slice::from_raw_parts(allocation.pointer, length) });
+        return Ok(result);
+      }
+      length += 1;
+    }
+    Err("Wine path conversion returned an unterminated path".into())
+  }
+}
+
+fn unix_path_input(path: &[u16]) -> Result<Vec<u8>, String> {
+  if path.first().copied() != Some(b'/' as u16) {
+    return Err("--unix-paths paths must be POSIX absolute paths".into());
+  }
+  if path.iter().any(|unit| *unit == 0) {
+    return Err("--unix-paths path contains an embedded NUL".into());
+  }
+  let mut wide = path.to_vec();
+  wide.push(0);
+  let required = unsafe { WideCharToMultiByte(65010, 0, &wide, None, PCSTR::null(), None) };
+  if required <= 0 {
+    return Err("Wine CP_UNIXCP path encoding failed".into());
+  }
+  let mut bytes = vec![0u8; required as usize];
+  let written = unsafe { WideCharToMultiByte(65010, 0, &wide, Some(&mut bytes), PCSTR::null(), None) };
+  if written != required || bytes.last().copied() != Some(0) {
+    return Err("Wine CP_UNIXCP path encoding returned an invalid string".into());
+  }
+  Ok(bytes)
+}
+
+fn convert_unix_paths(spec: &Launch) -> Result<Launch, String> {
+  let mut resolver = WinePathResolver::new()?;
+  convert_unix_paths_with(spec, &mut resolver)
+}
+
+fn convert_unix_paths_with<R: UnixPathResolver>(spec: &Launch, resolver: &mut R) -> Result<Launch, String> {
+  let bootstrap = resolve_role_path(resolver, "bootstrap", &spec.bootstrap)?;
+  let executable = resolve_role_path(resolver, "target", &spec.executable)?;
+  let cwd = spec
+    .cwd
+    .as_ref()
+    .map(|path| resolve_role_path(resolver, "cwd", path))
+    .transpose()?;
+  Ok(Launch {
+    bootstrap,
+    cwd,
+    timeout_ms: spec.timeout_ms,
+    executable,
+    args: spec.args.clone(),
+    unix_paths: false
+  })
+}
+
+fn resolve_role_path<R: UnixPathResolver>(resolver: &mut R, label: &str, path: &PathBuf) -> Result<PathBuf, String> {
+  let units = path.as_os_str().encode_wide().collect::<Vec<_>>();
+  unix_path_input(&units).map_err(|error| format!("{label}: {error}"))?;
+  Ok(PathBuf::from(
+    resolver
+      .resolve(path.as_os_str())
+      .map_err(|error| format!("{label}: {error}"))?
+  ))
+}
+
+fn create_child(spec: &Launch) -> Result<Child, String> {
+  let executable_wide: Vec<u16> = spec.executable.as_os_str().encode_wide().collect();
+  let mut command_w = quote_windows_arg_wide(&executable_wide);
+  for arg in &spec.args {
+    let arg_wide: Vec<u16> = arg.encode_wide().collect();
+    if arg_wide.iter().any(|unit| *unit == 0) {
+      return Err("target argument contains an embedded NUL".into());
+    }
+    command_w.push(b' ' as u16);
+    command_w.extend(quote_windows_arg_wide(&arg_wide));
+  }
+  command_w.push(0);
+  let executable_wide = wide_null_units(spec.executable.as_os_str());
   let cwd: Vec<u16> = spec
     .cwd
     .as_ref()
-    .map(|path| path.as_os_str().encode_wide().chain(Some(0)).collect())
+    .map(|path| wide_null_units(path.as_os_str()))
     .unwrap_or_default();
   let attributes = SECURITY_ATTRIBUTES {
     nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
@@ -213,7 +345,7 @@ fn create_child(spec: &Launch) -> Result<Child, String> {
   let mut info = PROCESS_INFORMATION::default();
   unsafe {
     CreateProcessW(
-      PCWSTR::null(),
+      PCWSTR(executable_wide.as_ptr()),
       Some(PWSTR(command_w.as_mut_ptr())),
       Some(&attributes),
       Some(&attributes),
@@ -922,6 +1054,10 @@ fn wide_null(value: &std::ffi::OsStr) -> Vec<u8> {
   value.encode_wide().chain(Some(0)).flat_map(u16::to_le_bytes).collect()
 }
 
+fn wide_null_units(value: &OsStr) -> Vec<u16> {
+  value.encode_wide().chain(Some(0)).collect()
+}
+
 fn write_u32_stage(process: HANDLE, address: usize, value: u32, stage: &str) -> Result<(), String> {
   write_remote_stage(process, address, &value.to_le_bytes(), stage)
 }
@@ -980,10 +1116,6 @@ fn read_remote_stage(process: HANDLE, address: usize, size: usize, stage: &str) 
   Ok(bytes)
 }
 
-fn write_remote(process: HANDLE, address: usize, bytes: &[u8]) -> Result<(), String> {
-  write_remote_stage(process, address, bytes, "remote memory write")
-}
-
 fn write_remote_stage(process: HANDLE, address: usize, bytes: &[u8], stage: &str) -> Result<(), String> {
   if bytes.is_empty() || bytes.len() > 64 * 1024 {
     return Err(format!(
@@ -1014,6 +1146,98 @@ fn write_remote_stage(process: HANDLE, address: usize, bytes: &[u8], stage: &str
     ));
   }
   Ok(())
+}
+
+#[cfg(test)]
+mod path_tests {
+  use super::*;
+
+  struct FakeResolver {
+    calls: Vec<String>,
+    fail_at: Option<usize>,
+    freed: usize
+  }
+
+  impl UnixPathResolver for FakeResolver {
+    fn resolve(&mut self, path: &OsStr) -> Result<OsString, String> {
+      let call = self.calls.len();
+      self.calls.push(path.to_string_lossy().into_owned());
+      self.freed += 1;
+      if self.fail_at == Some(call) {
+        Err("injected resolver failure".into())
+      } else {
+        Ok(OsString::from(format!("C:\\fixture\\{call}")))
+      }
+    }
+  }
+
+  fn unix_spec() -> Launch {
+    Launch {
+      bootstrap: PathBuf::from("/fixture/bootstrap.dll"),
+      cwd: Some(PathBuf::from("/fixture")),
+      timeout_ms: 1000,
+      executable: PathBuf::from("/fixture/target.exe"),
+      args: vec![OsString::from("/argument/untouched"), OsString::from("two words")],
+      unix_paths: true
+    }
+  }
+
+  #[test]
+  fn unix_path_conversion_only_rewrites_role_paths() {
+    let spec = unix_spec();
+    let args = spec.args.clone();
+    let mut resolver = FakeResolver {
+      calls: Vec::new(),
+      fail_at: None,
+      freed: 0
+    };
+    let converted = convert_unix_paths_with(&spec, &mut resolver).unwrap();
+    assert_eq!(
+      resolver.calls,
+      ["/fixture/bootstrap.dll", "/fixture/target.exe", "/fixture"]
+    );
+    assert_eq!(converted.args, args);
+    assert!(!converted.unix_paths);
+    assert_eq!(resolver.freed, 3);
+  }
+
+  #[test]
+  fn unix_path_conversion_fails_closed_and_releases_each_resolver_result() {
+    let mut resolver = FakeResolver {
+      calls: Vec::new(),
+      fail_at: Some(1),
+      freed: 0
+    };
+    let error = convert_unix_paths_with(&unix_spec(), &mut resolver).unwrap_err();
+    assert!(error.contains("target"));
+    assert_eq!(resolver.freed, 2);
+  }
+
+  #[test]
+  fn unix_path_conversion_rejects_non_absolute_or_nul_role_paths() {
+    let mut resolver = FakeResolver {
+      calls: Vec::new(),
+      fail_at: None,
+      freed: 0
+    };
+    let mut spec = unix_spec();
+    spec.bootstrap = PathBuf::from("relative.dll");
+    assert!(convert_unix_paths_with(&spec, &mut resolver).is_err());
+    spec.bootstrap = PathBuf::from("/fixture/\0bootstrap.dll");
+    assert!(convert_unix_paths_with(&spec, &mut resolver).is_err());
+    assert!(resolver.calls.is_empty());
+  }
+
+  #[test]
+  fn wine_conversion_helper_handles_existing_root_when_api_is_available() {
+    let Ok(mut resolver) = WinePathResolver::new() else {
+      return;
+    };
+    let converted = resolver.resolve(OsStr::new("/")).unwrap();
+    let path = PathBuf::from(converted);
+    assert!(path.is_absolute());
+    assert!(path.is_dir());
+  }
 }
 
 #[cfg(test)]

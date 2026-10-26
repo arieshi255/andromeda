@@ -1,3 +1,5 @@
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 const DOS_MAGIC: u16 = 0x5a4d;
@@ -21,13 +23,24 @@ pub(crate) struct Identity {
   pub(crate) machine: u16
 }
 
-pub(crate) fn read_disk(path: &Path) -> Result<(Identity, Vec<u8>), String> {
-  let bytes = std::fs::read(path).map_err(|error| format!("read {}: {error}", path.display()))?;
-  if bytes.len() > MAX_HEADER.saturating_mul(1024) {
-    return Err("executable is unreasonably large".into());
-  }
-  let identity = parse(&bytes, bytes.len() as u64)?;
-  Ok((identity, bytes))
+pub(crate) fn read_disk(path: &Path) -> Result<Identity, String> {
+  let mut file = File::open(path).map_err(|error| format!("open {}: {error}", path.display()))?;
+  let file_size = file
+    .metadata()
+    .map_err(|error| format!("stat {}: {error}", path.display()))?
+    .len();
+  let header = staged_header(0, |offset, size| {
+    let offset = u64::try_from(offset).map_err(|_| "PE header file offset overflow".to_string())?;
+    file
+      .seek(SeekFrom::Start(offset))
+      .map_err(|error| format!("read {}: {error}", path.display()))?;
+    let mut bytes = vec![0; size];
+    file
+      .read_exact(&mut bytes)
+      .map_err(|error| format!("read {}: {error}", path.display()))?;
+    Ok(bytes)
+  })?;
+  parse(&header, file_size)
 }
 
 /// Read only the PE header extent declared by the image.  The callback is
@@ -119,6 +132,7 @@ pub(crate) fn parse(bytes: &[u8], file_size: u64) -> Result<Identity, String> {
   let headers_size = u32_at(bytes, optional + 60)?;
   if entry_rva == 0 ||
     image_size < headers_size ||
+    headers_size as usize > bytes.len() ||
     section_alignment == 0 ||
     entry_rva >= image_size ||
     (entry_rva as usize & 0xfff) + 14 > 0x1000
@@ -256,5 +270,24 @@ mod tests {
       Ok(image[address..address + size].to_vec())
     });
     assert!(result.is_err());
+  }
+
+  #[test]
+  fn read_disk_parses_sparse_large_file_without_whole_file_read_or_cap() {
+    let path = std::env::temp_dir().join(format!("andromeda-pe-header-{}.exe", std::process::id()));
+    let mut file = std::fs::OpenOptions::new()
+      .create_new(true)
+      .write(true)
+      .open(&path)
+      .unwrap();
+    let image = fake_image();
+    std::io::Write::write_all(&mut file, &image[..0x400]).unwrap();
+    file.set_len(128 * 1024 * 1024).unwrap();
+    drop(file);
+
+    let identity = read_disk(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(identity.file_size, 128 * 1024 * 1024);
+    assert_eq!(identity.entry_rva, 0x1000);
   }
 }

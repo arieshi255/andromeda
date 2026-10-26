@@ -1,7 +1,8 @@
 # Wine loader wrapper — Step 3 contract
 
-Status: implemented and parent-verified; awaiting user review. Changes are
-uncommitted. Do not start Step 4 until approved.
+Status: approved and committed as `cc6b4a5`. The user authorized Step 4 and
+deferred potential UMU/Proton integration to that step. This document records
+the accepted direct-Wine scope; it does not itself claim new backend support.
 
 Step 2 was approved and committed as `b73e48f`. This step wraps that Windows
 loader; it does not change injection, bootstrap status, capture arming, or the

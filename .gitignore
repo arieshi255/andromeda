@@ -11,6 +11,7 @@ target/
 /tools/ffxiv-api-gen-tests/**/bin/
 /tools/ffxiv-api-gen-tests/**/obj/
 /tools/ffxiv-api-validation/__pycache__/
+/andromeda-entry/**/__pycache__/
 
 # Cargo.lock is tracked for this workspace, including the vendored runner dependency.
 

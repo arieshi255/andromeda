@@ -7,7 +7,8 @@ pub(crate) struct Launch {
   pub(crate) cwd: Option<PathBuf>,
   pub(crate) timeout_ms: u32,
   pub(crate) executable: PathBuf,
-  pub(crate) args: Vec<OsString>
+  pub(crate) args: Vec<OsString>,
+  pub(crate) unix_paths: bool
 }
 
 pub(crate) fn parse<I>(args: I) -> Result<Launch, String>
@@ -18,12 +19,14 @@ where
   let _program = args.next().ok_or_else(|| "missing program name".to_string())?;
   if args.next().as_deref() != Some(std::ffi::OsStr::new("launch")) {
     return Err(
-      "usage: andromeda-loader launch --bootstrap ABS_DLL [--cwd ABS_DIR] [--timeout-ms N] -- ABS_EXE [ARG...]".into()
+      "usage: andromeda-loader launch [--unix-paths] --bootstrap PATH [--cwd PATH] [--timeout-ms N] -- EXE [ARG...]"
+        .into()
     );
   }
   let mut bootstrap = None;
   let mut cwd = None;
   let mut timeout_ms = 30_000;
+  let mut unix_paths = false;
   let mut target = None;
   let mut target_args = Vec::new();
   let mut after_separator = false;
@@ -53,21 +56,36 @@ where
       if timeout_ms == 0 {
         return Err("timeout must be non-zero".into());
       }
+    } else if value == "--unix-paths" {
+      unix_paths = true;
     } else {
       return Err(format!("unexpected option: {}", value.to_string_lossy()));
     }
   }
-  let bootstrap = require_absolute(bootstrap.ok_or("--bootstrap is required")?, "bootstrap")?;
-  let executable = require_absolute(target.ok_or("target executable is required after --")?, "target")?;
-  if let Some(ref directory) = cwd {
-    require_absolute(directory.clone(), "cwd")?;
+  let bootstrap = bootstrap.ok_or("--bootstrap is required")?;
+  let executable = target.ok_or("target executable is required after --")?;
+  if !unix_paths {
+    let bootstrap = require_absolute(bootstrap.clone(), "bootstrap")?;
+    let executable = require_absolute(executable.clone(), "target")?;
+    if let Some(ref directory) = cwd {
+      require_absolute(directory.clone(), "cwd")?;
+    }
+    return Ok(Launch {
+      bootstrap,
+      cwd,
+      timeout_ms,
+      executable,
+      args: target_args,
+      unix_paths
+    });
   }
   Ok(Launch {
     bootstrap,
     cwd,
     timeout_ms,
     executable,
-    args: target_args
+    args: target_args,
+    unix_paths
   })
 }
 
@@ -78,26 +96,34 @@ fn require_absolute(path: PathBuf, label: &str) -> Result<PathBuf, String> {
   Ok(path)
 }
 
-pub(crate) fn quote_windows_arg(value: &str) -> String {
-  if !value.is_empty() && !value.chars().any(|c| c.is_ascii_whitespace() || c == '"' || c == '\\') {
-    return value.to_string();
+pub(crate) fn quote_windows_arg_wide(value: &[u16]) -> Vec<u16> {
+  if !value.is_empty() &&
+    !value
+      .iter()
+      .any(|c| is_space(*c) || *c == b'"' as u16 || *c == b'\\' as u16)
+  {
+    return value.to_vec();
   }
-  let mut result = String::from("\"");
+  let mut result = vec![b'"' as u16];
   let mut slashes = 0;
-  for character in value.chars() {
-    if character == '\\' {
+  for &character in value {
+    if character == b'\\' as u16 {
       slashes += 1;
-    } else if character == '"' {
-      result.push_str(&"\\".repeat(slashes * 2 + 1));
-      result.push('"');
+    } else if character == b'"' as u16 {
+      result.extend(std::iter::repeat_n(b'\\' as u16, slashes * 2 + 1));
+      result.push(b'"' as u16);
       slashes = 0;
     } else {
-      result.push_str(&"\\".repeat(slashes));
+      result.extend(std::iter::repeat_n(b'\\' as u16, slashes));
       result.push(character);
       slashes = 0;
     }
   }
-  result.push_str(&"\\".repeat(slashes * 2));
-  result.push('"');
+  result.extend(std::iter::repeat_n(b'\\' as u16, slashes * 2));
+  result.push(b'"' as u16);
   result
+}
+
+fn is_space(value: u16) -> bool {
+  matches!(value, 0x09 | 0x0a | 0x0b | 0x0c | 0x0d | 0x20)
 }
