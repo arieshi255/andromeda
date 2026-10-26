@@ -16,8 +16,9 @@ USAGE = (
     "-- ABS_TARGET [ARG ...]"
 )
 WINDOWS_TIMEOUT_MAX = 0xFFFF_FFFF
-SAFE_VERBS = ("run", "waitforexitandrun")
-DEFAULT_VERB = "waitforexitandrun"
+PROTON_VERBS = ("run", "waitforexitandrun")
+DEFAULT_PROTON_VERB = "waitforexitandrun"
+UMU_VERB = "runinprefix"
 KNOWN_RUNTIME_REQUIREMENTS = {
     "1391110": "steamrt2",
     "1628350": "steamrt3",
@@ -113,11 +114,17 @@ def _parse(argv: Sequence[str]) -> Invocation:
             raise LaunchError("invalid invocation")
         timeout_ms = str(timeout_value)
 
-    verb = values.get("--verb", DEFAULT_VERB)
-    if verb not in SAFE_VERBS:
-        raise LaunchError("invalid invocation")
-
     backend = values["--backend"]
+    if backend == "proton":
+        verb = values.get("--verb", DEFAULT_PROTON_VERB)
+        if verb not in PROTON_VERBS:
+            raise LaunchError("invalid invocation")
+    elif backend == "umu":
+        verb = values.get("--verb", UMU_VERB)
+        if verb != UMU_VERB:
+            raise LaunchError("invalid invocation")
+    else:
+        verb = ""
     backend_options = {
         "wine": ("--prefix",),
         "proton": ("--compat-data", "--steam-client"),
@@ -235,6 +242,8 @@ def _validate_backend(invocation: Invocation, environment: dict[str, str]) -> No
     assert invocation.proton is not None and invocation.umu_data is not None and invocation.game_id is not None
     if not _is_absolute(invocation.prefix) or not _wine_prefix(invocation.prefix):
         raise LaunchError("path validation failed")
+    if not _umu_prefix_metadata(invocation.prefix):
+        raise LaunchError("path validation failed")
     if not _is_absolute(invocation.proton) or not _directory(invocation.proton):
         raise LaunchError("path validation failed")
     if not _is_absolute(invocation.umu_data) or not _directory(invocation.umu_data):
@@ -301,6 +310,18 @@ def _validate_umu_install(invocation: Invocation) -> None:
         raise LaunchError("runtime readiness failed")
     if not platform_dirs or not _regular_file(os.path.join(root, "umu-shim"), executable=True):
         raise LaunchError("runtime readiness failed")
+
+
+def _umu_prefix_metadata(prefix: str) -> bool:
+    """Require stat-only metadata markers, not cross-version prefix certification."""
+    for name in ("version", "tracked_files", "config_info"):
+        try:
+            metadata = os.stat(os.path.join(prefix, name), follow_symlinks=True)
+        except (OSError, ValueError):
+            return False
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_size <= 0:
+            return False
+    return True
 
 
 def _parse_flat_manifest(contents: str) -> dict[str, str]:
@@ -412,7 +433,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     arguments = tuple(sys.argv[1:] if argv is None else argv)
     if arguments == ("--help",):
         print(USAGE)
-        print("Proton and UMU default to the safe waitforexitandrun verb.")
+        print("Proton defaults to waitforexitandrun; UMU requires runinprefix on an initialized prefix.")
         return 0
     try:
         invocation = _parse(arguments)

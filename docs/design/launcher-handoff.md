@@ -1,9 +1,9 @@
 # Game-neutral launcher handoff — Step 4A
 
-Status: native changes and Wine/Proton handoffs are implemented and parent
-verified; UMU is blocked on lifecycle/exit semantics. Changes are uncommitted.
-Do not treat the UMU command adapter as production-ready or claim Step 4A is a
-uniform three-backend success.
+Status: baseline committed as `99b8f38`; the official-verb UMU follow-up passed
+parent verification and is uncommitted, awaiting user review. Wine, Proton and
+UMU have controlled fixture evidence for the recorded versions/configurations,
+not universal game, runtime-version or coexistence certification.
 
 ## Approved scope
 
@@ -73,6 +73,10 @@ paths with external winepath sessions.
   provisioned runtime/data location and opaque caller-supplied game ID/store.
   Never synthesize a game's identity. Require readiness markers and a matching
   supported runtime requirement before invocation; fail closed if unavailable.
+  Use `runinprefix` only, on a compatible prefix already initialized by the
+  selected Proton tool. Require nonempty regular `version`, `tracked_files` and
+  `config_info` markers; inspect metadata only, without arbitrary size limits or
+  claiming their contents independently prove cross-version compatibility.
 
 Do not execute destructive verbs or select default downloadable Proton aliases.
 Keep caller arguments opaque and diagnostics redacted. Preserve inherited
@@ -149,7 +153,7 @@ Actual XLCore, Dalamud and real ReShade coexistence remain explicitly outside
 this generic-first step; no source-adapter patch or installed launcher setting
 was changed.
 
-## UMU blocker and proposed bounded follow-up
+## Initial UMU blocker (historical)
 
 The installed UMU 1.4.3 with UMU-Proton 9.0-4e/steamrt3 completed the bootstrap
 and target proof (`target/launcher-handoff/integration/run.m7hOx8/umu.proof`),
@@ -169,13 +173,77 @@ the same UMU/Proton backend. That branch avoids the asynchronous start wrapper,
 but skips normal prefix/drive setup and remains unverified. It would require an
 explicit safe-verb allowlist/contract change, a compatible existing owned prefix,
 and one newly authorized controlled launch. It is not an internal-Wine bypass.
-Until reviewed and verified, full UMU support remains blocked; no runtime patch,
-download, fallback or new actual-game test is permitted.
+At that review point full UMU support remained blocked; no runtime patch,
+download, fallback or actual-game test was authorized.
 
-## Review pause
+## Initial review pause (historical)
 
 The available Wine/Proton checks, deterministic tests and GNU/MSVC/guard matrix
-passed. UMU remains blocked and the fresh-prefix rendering recheck timed out
+passed. UMU remained blocked and the fresh-prefix rendering recheck timed out
 during preparation. No further provider attempt, source-adapter expansion or
 commit is authorized by those results. Review this record before choosing the
 bounded official-verb UMU follow-up or a reduced Wine/Proton-only acceptance.
+
+## Approved UMU follow-up
+
+The user approved committing the baseline and continuing with the proposed
+official-verb repair. No launcher-specific patch, game launch, runtime download,
+new Rust project, or direct/internal-Wine substitution is authorized.
+
+- Allow `runinprefix` for UMU only, requiring an already initialized Proton
+  prefix. Keep Proton's existing `run`/`waitforexitandrun` behavior unchanged.
+- Reject UMU's known asynchronous `run`/`waitforexitandrun` handoff rather than
+  silently treating provider exit zero as target completion. Select/document
+  the blocking UMU route explicitly; keep all readiness and ownership gates.
+- Require existing Proton prefix metadata in addition to Wine markers. This
+  does not independently prove arbitrary cross-version prefix compatibility;
+  the caller must supply the prefix initialized for the selected tool.
+- First run deterministic command/environment/refusal tests. Then authorize
+  **one** controlled UMU launch through the same installed UMU/Proton backend
+  and the existing compatible owned fixture prefix.
+- Require the complete bootstrap/entry proof and target exit **23**, with a
+  controlled target delay/completion marker demonstrating that the frontend
+  does not finish before the target. Do not relax the lifecycle assertion.
+
+Stop again on a failed controlled attempt. No second attempt, supervisor-based
+exit-code recovery, provider patch, container bypass or backend substitution.
+After verification, pause for user review before committing the follow-up.
+
+## Verified UMU follow-up
+
+The single authorized controlled launch passed through UMU 1.4.3,
+UMU-Proton 9.0-4e and the provisioned steamrt3 runtime using `runinprefix`.
+The frontend returned the target's **23** after **7,828 ms**. A proof snapshot
+captured immediately at frontend return contains exactly, in order:
+
+```text
+payload-entry count=1
+payload-ready-event=1
+child-entry ready=2 error=0 payload-count=1 entry-rx=1 bytes-restored=1
+child-completed exit=23
+```
+
+The child deliberately waited 1,000 ms before its completion marker and exit.
+This establishes blocking completion and exit-code propagation for this tested
+route, not just a successful bootstrap or an asynchronous provider exit zero.
+Selected installed runtime hashes were unchanged. No backend substitution,
+internal-Wine launch, supervisor, runtime patch or download was used.
+
+Evidence: `target/launcher-handoff/umu-followup/parent/` and
+`target/launcher-handoff/umu-followup/run.m2wuua/`. Fifteen adapter tests and
+fourteen legacy-wrapper tests passed, along with shell syntax, formatting,
+architecture and diff checks. The post-run kill helper returned 1 without a
+diagnostic; a separate scoped server wait returned 0. No new target was launched
+by that wait. Runtime state-preservation/lifecycle evidence from the unchanged
+native baseline remains valid; this follow-up changes Python policy and the
+conditionally delayed C fixture, not Rust injection code or its ABI.
+
+UMU now defaults exclusively to `runinprefix`; its known asynchronous `run` and
+`waitforexitandrun` routes are rejected before execution. Proton retains its
+previous verbs/default and the direct-Wine wrapper is unchanged. The generic
+test harness refuses UMU without an explicitly reused, initialized owned prefix
+rather than silently initializing one. Caller/runtime namespace and prefix
+compatibility remain explicit requirements.
+
+This follow-up is ready for review, not committed. Actual XLCore, Dalamud and
+ReShade integration remain pending under the user's Generic first decision.

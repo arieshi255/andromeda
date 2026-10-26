@@ -206,5 +206,9 @@ void fixture_entry(void) {
     fail_marker("child-entry failed: entry bytes/protection were not restored\n");
   }
   append_marker("child-entry ready=2 error=0 payload-count=1 entry-rx=1 bytes-restored=1\n");
+#ifdef FIXTURE_LIFECYCLE_DELAY_MS
+  Sleep(FIXTURE_LIFECYCLE_DELAY_MS);
+  append_marker("child-completed exit=23\n");
+#endif
   ExitProcess(23);
 }

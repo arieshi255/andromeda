@@ -11,7 +11,7 @@ new Rust crate or Cargo project is permitted.
 2. **Approved and committed:** early-launch loader and truthful DX11 capture readiness (`b73e48f`), using Dalamud as a
    design reference without copying its implementation.
 3. **Approved and committed:** Wine wrapper using the launcher's exact runtime/prefix/environment (`cc6b4a5`).
-4. **Generic-first implementation; UMU blocker:** game-neutral launcher handoff. Actual launcher/coexistence integration remains pending.
+4. **Generic baseline committed; UMU follow-up verified:** game-neutral launcher handoff. Actual launcher/coexistence integration remains pending.
 
 Do not begin a later step before the current review pause is approved. No live
 game injection, game-file replacement, or launcher configuration changes are
@@ -136,5 +136,8 @@ source-adapter permission and provisioned runtime availability remain design
 gates, not authorization to alter an installed launcher or start a live game.
 The user selected Generic first, leaving XLCore patches and actual Dalamud
 coexistence pending. See `docs/design/launcher-handoff.md` for the implemented
-native/Wine/Proton handoff and the blocked UMU lifecycle contract. No Step 4A
-changes have been committed; do not start a new UMU attempt without approval.
+native/Wine/Proton handoff and its approved UMU lifecycle follow-up. The generic
+baseline is committed as `99b8f38`; the single authorized `runinprefix` test
+passed blocking completion and exit propagation. The follow-up is uncommitted
+and paused for review; no additional runtime attempt or launcher-specific
+integration is authorized before approval.

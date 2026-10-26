@@ -76,6 +76,11 @@ case "$backend" in
   *) printf 'blocked: unsupported backend selection: %s\n' "$backend" >&2; exit 2 ;;
 esac
 
+if [[ "$backend" == umu || "$backend" == all ]] && [[ -z "$reuse_run" ]]; then
+  printf 'blocked: UMU runinprefix requires --reuse-run with an initialized owned Proton prefix; no setup attempted\n' >&2
+  exit 2
+fi
+
 [[ -n "$bundle" && "$bundle" == /* && -d "$bundle" ]] || {
   printf 'blocked: --prepared must name an existing absolute fixture bundle\n' >&2
   exit 2

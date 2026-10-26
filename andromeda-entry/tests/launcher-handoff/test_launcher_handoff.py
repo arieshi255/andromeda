@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "andromeda-entry" / "scripts" / "andromeda-launch.py"
-EVIDENCE_DIR = ROOT / "target" / "launcher-handoff" / "runtime-adapters"
+EVIDENCE_DIR = ROOT / "target" / "launcher-handoff" / "umu-followup" / "unit"
 SPEC = importlib.util.spec_from_file_location("andromeda_launch", SCRIPT)
 assert SPEC is not None and SPEC.loader is not None
 launcher = importlib.util.module_from_spec(SPEC)
@@ -114,6 +114,8 @@ class LauncherHandoffTests(unittest.TestCase):
         prefix.mkdir(parents=True)
         (prefix / "system.reg").write_bytes(b"marker")
         (prefix / "user.reg").write_bytes(b"marker")
+        for name in ("version", "tracked_files", "config_info"):
+            (prefix / name).write_bytes(b"synthetic initialized-prefix metadata")
         (prefix / "dosdevices").mkdir()
         (prefix / "drive_c" / "windows" / "system32").mkdir(parents=True)
 
@@ -276,8 +278,6 @@ class LauncherHandoffTests(unittest.TestCase):
                 "opaque-game-id",
                 "--store",
                 "opaque-store",
-                "--verb",
-                "run",
             )
         )
         self.assertEqual(result.returncode, 23)
@@ -288,8 +288,139 @@ class LauncherHandoffTests(unittest.TestCase):
         self.assertEqual(record["env"]["UMU_FOLDERS_PATH"], str(self.umu_data))
         self.assertEqual(record["env"]["UMU_RUNTIME_UPDATE"], "0")
         self.assertEqual(record["env"]["GAMEID"], "opaque-game-id")
-        self.assertEqual(record["env"]["PROTON_VERB"], "run")
+        self.assertEqual(record["env"]["PROTON_VERB"], "runinprefix")
         self.assertEqual(record["env"]["STORE"], "opaque-store")
+
+    def test_umu_rejects_async_and_destructive_verbs_before_exec(self):
+        for verb in ("run", "waitforexitandrun", "install", "wineboot", "runinprefix-and-wait"):
+            with self.subTest(verb=verb):
+                result = self._run(
+                    self._command(
+                        "umu",
+                        "--prefix",
+                        str(self.prefix),
+                        "--proton",
+                        str(self.proton),
+                        "--umu-data",
+                        str(self.umu_data),
+                        "--game-id",
+                        "opaque-game-id",
+                        "--verb",
+                        verb,
+                    )
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertFalse(self.record.exists())
+
+    def test_runinprefix_is_not_added_to_other_backends(self):
+        proton_result = self._run(
+            self._command(
+                "proton",
+                "--compat-data",
+                str(self.compat_data),
+                "--steam-client",
+                str(self.steam_client),
+                "--verb",
+                "runinprefix",
+            )
+        )
+        self.assertEqual(proton_result.returncode, 2)
+        self.assertFalse(self.record.exists())
+
+        wine_result = self._run(
+            self._command("wine", "--prefix", str(self.prefix), "--verb", "runinprefix")
+        )
+        self.assertEqual(wine_result.returncode, 2)
+        self.assertFalse(self.record.exists())
+
+    def test_umu_requires_initialized_prefix_metadata(self):
+        plain_prefix = self.root / "plain-prefix"
+        self._prefix(plain_prefix)
+        for name in ("version", "tracked_files", "config_info"):
+            (plain_prefix / name).unlink()
+        result = self._run(
+            self._command(
+                "umu",
+                "--prefix",
+                str(plain_prefix),
+                "--proton",
+                str(self.proton),
+                "--umu-data",
+                str(self.umu_data),
+                "--game-id",
+                "opaque-game-id",
+            )
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(self.record.exists())
+
+        for metadata_name in ("version", "tracked_files", "config_info"):
+            metadata_path = self.prefix / metadata_name
+            if metadata_path.is_dir():
+                metadata_path.rmdir()
+            metadata_path.write_bytes(b"synthetic initialized-prefix metadata")
+        (self.prefix / "version").write_bytes(b"")
+        result = self._run(
+            self._command(
+                "umu",
+                "--prefix",
+                str(self.prefix),
+                "--proton",
+                str(self.proton),
+                "--umu-data",
+                str(self.umu_data),
+                "--game-id",
+                "opaque-game-id",
+            )
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(self.record.exists())
+
+        for metadata_name in ("version", "tracked_files", "config_info"):
+            metadata_path = self.prefix / metadata_name
+            if metadata_path.is_dir():
+                metadata_path.rmdir()
+            metadata_path.write_bytes(b"synthetic initialized-prefix metadata")
+        (self.prefix / "tracked_files").unlink()
+        (self.prefix / "tracked_files").mkdir()
+        result = self._run(
+            self._command(
+                "umu",
+                "--prefix",
+                str(self.prefix),
+                "--proton",
+                str(self.proton),
+                "--umu-data",
+                str(self.umu_data),
+                "--game-id",
+                "opaque-game-id",
+            )
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(self.record.exists())
+
+        for metadata_name in ("version", "tracked_files", "config_info"):
+            metadata_path = self.prefix / metadata_name
+            if metadata_path.is_dir():
+                metadata_path.rmdir()
+            metadata_path.write_bytes(b"synthetic initialized-prefix metadata")
+        with (self.prefix / "tracked_files").open("wb") as tracked_files:
+            tracked_files.truncate(64 * 1024 + 1)
+        result = self._run(
+            self._command(
+                "umu",
+                "--prefix",
+                str(self.prefix),
+                "--proton",
+                str(self.proton),
+                "--umu-data",
+                str(self.umu_data),
+                "--game-id",
+                "opaque-game-id",
+            )
+        )
+        self.assertEqual(result.returncode, 23)
+        self.assertEqual(len(self._records()), 1)
 
     def test_preflight_refuses_foreign_owner_and_invalid_prefixes_without_exec(self):
         cases = (
