@@ -11,7 +11,7 @@ mod state_guard;
 mod swapchain_hooks;
 mod targets;
 
-pub(crate) use discovery::try_install_dx11_hooks;
+pub(crate) use discovery::{dx11_armed_hook_count, dx11_arming_state, try_install_dx11_hooks_with_preparation};
 pub(crate) use factory_hooks::{
   d3d11_create_device_and_swapchain_hook, d3d11_create_device_hook, dxgi_create_factory_hook,
   dxgi_create_factory1_hook, dxgi_create_factory2_hook

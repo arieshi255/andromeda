@@ -2,6 +2,8 @@ mod composition;
 mod early_bootstrap;
 mod entrypoint;
 mod initialization;
+#[cfg(feature = "loader")]
+pub mod loader;
 mod utils;
 
 use andromeda_common::config::startup_config::StartupStr;

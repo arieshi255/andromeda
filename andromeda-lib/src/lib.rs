@@ -24,9 +24,7 @@ use std::{
   ffi::c_void,
   fs::OpenOptions,
   panic::{self, AssertUnwindSafe},
-  sync::Mutex,
-  thread,
-  time::Duration
+  sync::Mutex
 };
 use windows::{
   Win32::{Foundation::HINSTANCE, System::SystemServices::DLL_PROCESS_ATTACH},
@@ -34,26 +32,24 @@ use windows::{
 };
 
 use crate::{
-  graphics::dx11::try_install_dx11_hooks,
+  graphics::dx11::try_install_dx11_hooks_with_preparation,
   internal::{INTERFACES, interfaces::Interfaces},
   util::log
 };
 
 unsafe fn try_install_hooks() -> Result<(), AndromedaError> {
   info!("Attempt to hook functions with MinHook");
-  min_hook_rs::initialize()?;
-
-  if let Err(status) = crate::adapters::install_selected_hooks() {
-    warn!("Adapter hook installation failed (status {status}); continuing generic startup");
-  }
-
-  for _ in 0..40 {
-    if unsafe { try_install_dx11_hooks().is_ok() } {
-      info!("Hooked DX11 functions successfully!");
-      return Ok(());
+  let preparation = || {
+    min_hook_rs::initialize().map_err(|error| error.to_string())?;
+    if let Err(status) = crate::adapters::install_selected_hooks() {
+      warn!("Adapter hook installation failed (status {status}); continuing generic startup");
     }
+    Ok(())
+  };
 
-    thread::sleep(Duration::from_millis(50));
+  if unsafe { try_install_dx11_hooks_with_preparation(preparation).is_ok() } {
+    info!("Hooked DX11 functions successfully!");
+    return Ok(());
   }
 
   Err(AndromedaError::Hooking("Failed to install any hooks!".to_string()))

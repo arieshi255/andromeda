@@ -6,9 +6,9 @@ Baseline: `b237316`. The user approved loader work with a review pause after eac
 step. All Rust implementation and targets must remain in `andromeda-entry`; no
 new Rust crate or Cargo project is permitted.
 
-1. **Implemented; awaiting user review:** explicit bootstrap initialization/status
-   contract and fixtures. Changes are not committed yet.
-2. Early-launch loader and truthful DX11 capture readiness, using Dalamud as a
+1. **Approved and committed:** explicit bootstrap initialization/status contract
+   and fixtures (`728c052`).
+2. **Verified; awaiting user review:** early-launch loader and truthful DX11 capture readiness, using Dalamud as a
    design reference without copying its implementation.
 3. Wine wrapper using the launcher's exact runtime/prefix/environment.
 4. Explicit launcher integration and ReShade/Dalamud coexistence validation.
@@ -118,4 +118,13 @@ The Step 1 review follow-up replaced raw internal state handling with a private
 the claim path; invalid encodings fail closed. The C ABI is unchanged. Parent
 reran both feature-mode suites (15 passed, 2 ignored each), actual DLL fixtures
 and their negative controls, formatting, and diff checks successfully. Follow-up
-logs: `target/entry-initialization/enum-parent/`. Step 2 remains paused.
+logs: `target/entry-initialization/enum-parent/`. The user subsequently approved
+Step 1 and authorized committing it and proceeding to Step 2.
+
+Step 1 is committed as `728c052`. Step 2 is implemented and uncommitted. Its
+approved repairs, loader positive/negative fixtures, independent assembler and
+runtime state-preservation checks, DX11 arming fixtures and real rendering
+integration passed parent verification. The payload suite passed serialized;
+the earlier parallel clipboard failure remains recorded as a limitation. See
+`docs/design/early-launch-loader.md` for evidence and review notes. Await user
+approval before committing Step 2 or starting the Step 3 Wine wrapper.
