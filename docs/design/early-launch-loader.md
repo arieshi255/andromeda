@@ -119,14 +119,15 @@ actual ReShade/Dalamud/game coexistence are not implied by these fixtures.
 After two focused failed attempts at a capability, report the exact blocker;
 do not replace the design silently or expand into later steps.
 
-## Current status: Step 2 verified; awaiting user review
+## Current status: Step 2 approved and committed
 
 The bounded header-read repair passed its guarded small-image regressions and
 the controlled launch. Subsequent failure-path and real rendering integration
 also passed specialist checks; parent verification is in progress. The final
 read-only capture review found one preparation-ownership defect described below;
 that correction is implemented and the affected evidence passed its reruns.
-Step 2 is ready for user review and is not committed yet.
+The user approved Step 2; it is committed as `b73e48f`. Step 3's separate wrapper
+contract is `docs/design/wine-loader-wrapper.md`.
 
 ### Initial failed implementation (historical)
 
@@ -307,5 +308,5 @@ The loader failure-control PID checker was additionally tightened so access
 denial cannot masquerade as process termination. The final failure-control
 rerun passed its positive baseline and all seven controls; see
 `target/early-launch-loader/parent/final-reconciled/loader-regressions.log`.
-Step 2 remains uncommitted until user review; do not start Step 3 without
-approval. No later-step implementation or live deployment is included.
+The user subsequently approved committing Step 2 and proceeding to Step 3.
+No live deployment or launcher/coexistence integration is included in Step 2.
