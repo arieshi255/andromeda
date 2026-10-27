@@ -22,7 +22,9 @@ use std::sync::{OnceLock, Weak};
 use crate::{
   chat, native_interface_owner,
   native_runtime::FfxivNativeRuntime,
-  registry::{FFXIV_EXE, GameRegistry, read_game_version}
+  registry::{
+    FFXIV_EXE, GameRegistry, HookDiagnosticReason, hook_diagnostic_context, read_game_version, report_hook_failure
+  }
 };
 use andromeda_common::native_api::NativeInterfaceOwner;
 
@@ -115,12 +117,29 @@ impl ActiveAdapter for FfxivAdapter {
     let target = self
       .registry
       .lock()
-      .map_err(|_| andromeda_abi::AN_STATUS_NOT_READY)?
+      .map_err(|_| {
+        report_hook_failure(
+          "registry_lock_or_target",
+          hook_diagnostic_context(&self.runtime, None),
+          HookDiagnosticReason::Status(AN_STATUS_NOT_READY)
+        )
+      })?
       .verified_chat_target(Arc::clone(&self.runtime))
-      .map_err(|_| andromeda_abi::AN_STATUS_NOT_READY)?;
+      .map_err(|status| {
+        report_hook_failure(
+          "registry_verified_target",
+          hook_diagnostic_context(&self.runtime, None),
+          HookDiagnosticReason::Status(status)
+        )
+      })?;
     if target.generation() != self.runtime.module().generation() ||
       target.base() != self.runtime.module().metadata().base
     {
+      report_hook_failure(
+        "target_generation_or_base",
+        hook_diagnostic_context(&self.runtime, Some(target.address())),
+        HookDiagnosticReason::TargetMetadataMismatch
+      );
       return Err(AN_STATUS_NOT_READY);
     }
     target.revalidate()?;

@@ -14,13 +14,15 @@ use andromeda_abi::{
 use andromeda_common::services::{CommonServices, RetainedModuleHandle};
 use andromeda_native::GenericBuildFingerprint;
 use andromeda_native::support::PreparedHook;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crate::native_runtime::{FfxivNativeRuntime, RuntimeError};
 use crate::profiles::{BuildProfile, IR_SCHEMA, IR_SHA256, PROFILE_MANIFEST_PATH};
-use andromeda_ffxiv_api::native::bindings::ShellCommandsTryInvokeDebugCommandBinding;
+use andromeda_ffxiv_api::native::bindings::{PINNED_PROFILE_ID, ShellCommandsTryInvokeDebugCommandBinding};
+use andromeda_native::support::{Binding, BindingId, ContextError};
 
 pub const FFXIV_EXE: &str = "ffxiv_dx11.exe";
+pub(crate) static FFXIV_CHAT_BINDING_ID: BindingId = ShellCommandsTryInvokeDebugCommandBinding::SPEC.id;
 const AMD64_MACHINE: u32 = 0x8664;
 const MEM_COMMIT: u32 = 0x1000;
 const MAX_TEXT_BYTES: u64 = 64 * 1024 * 1024;
@@ -34,6 +36,90 @@ const PAGE_EXECUTE_WRITECOPY: u32 = 0x80;
 const PAGE_READONLY: u32 = 0x02;
 const PAGE_READWRITE: u32 = 0x04;
 const PAGE_WRITECOPY: u32 = 0x08;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct HookDiagnosticContext {
+  pub(crate) profile_id: u64,
+  pub(crate) module_base: Option<u64>,
+  pub(crate) module_size: Option<u64>,
+  pub(crate) generation: Option<u64>,
+  pub(crate) target: Option<u64>
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum HookDiagnosticReason {
+  Context(ContextError),
+  Runtime(RuntimeError),
+  Status(AnStatus),
+  TargetMetadataMismatch,
+  MissingRuntime,
+  MissingHook
+}
+
+static HOOK_DIAGNOSTIC_WARNED: OnceLock<()> = OnceLock::new();
+
+pub(crate) fn hook_diagnostic_context(runtime: &FfxivNativeRuntime<'_>, target: Option<u64>) -> HookDiagnosticContext {
+  let metadata = runtime.module().metadata();
+  HookDiagnosticContext {
+    profile_id: PINNED_PROFILE_ID,
+    module_base: Some(metadata.base),
+    module_size: Some(metadata.size),
+    generation: Some(runtime.module().generation()),
+    target
+  }
+}
+
+fn unavailable_hook_diagnostic_context(target: Option<u64>) -> HookDiagnosticContext {
+  HookDiagnosticContext {
+    profile_id: PINNED_PROFILE_ID,
+    module_base: None,
+    module_size: None,
+    generation: None,
+    target
+  }
+}
+
+pub(crate) fn format_hook_failure(
+  stage: &str,
+  binding: BindingId,
+  context: HookDiagnosticContext,
+  reason: HookDiagnosticReason
+) -> String {
+  let module_base = context
+    .module_base
+    .map_or_else(|| String::from("unknown"), |value| format!("0x{value:x}"));
+  let module_size = context
+    .module_size
+    .map_or_else(|| String::from("unknown"), |value| value.to_string());
+  let generation = context
+    .generation
+    .map_or_else(|| String::from("unknown"), |value| value.to_string());
+  let target = context
+    .target
+    .map_or_else(|| String::from("unknown"), |value| format!("0x{value:x}"));
+  format!(
+    "FFXIV hook diagnostic stage={stage} binding_id={}::{}::{}|{} profile_id={} module_base={module_base} module_size={module_size} generation={generation} target={target} reason={reason:?}",
+    binding.namespace, binding.type_name, binding.member, binding.overload, context.profile_id
+  )
+}
+
+pub(crate) fn report_hook_failure(
+  stage: &str,
+  context: HookDiagnosticContext,
+  reason: HookDiagnosticReason
+) -> AnStatus {
+  if HOOK_DIAGNOSTIC_WARNED.set(()).is_ok() {
+    log::warn!("{}", format_hook_failure(stage, FFXIV_CHAT_BINDING_ID, context, reason));
+  }
+  AN_STATUS_NOT_READY
+}
+
+fn runtime_diagnostic_reason(error: RuntimeError) -> HookDiagnosticReason {
+  match error {
+    RuntimeError::Context(error) => HookDiagnosticReason::Context(error),
+    other => HookDiagnosticReason::Runtime(other)
+  }
+}
 
 /// Profile provenance. No player offsets, handwritten player storage, or
 /// independent chat-signature table are part of this contract.
@@ -169,17 +255,53 @@ impl VerifiedChatTarget {
   /// Revalidate the generated hook target and retain its admission owner until
   /// this target is dropped. A synthetic or detached target fails closed.
   pub fn revalidate(&self) -> Result<(), AnStatus> {
-    let runtime = self.runtime.as_ref().ok_or(AN_STATUS_NOT_READY)?;
-    let hook = self.hook.as_ref().ok_or(AN_STATUS_NOT_READY)?;
-    let context = runtime.context().map_err(runtime_status)?;
-    let address = hook.revalidate(&context).map_err(|_| AN_STATUS_NOT_READY)?;
+    let Some(runtime) = self.runtime.as_ref() else {
+      return Err(report_hook_failure(
+        "target_revalidate",
+        unavailable_hook_diagnostic_context(Some(self.address)),
+        HookDiagnosticReason::MissingRuntime
+      ));
+    };
+    let Some(hook) = self.hook.as_ref() else {
+      return Err(report_hook_failure(
+        "target_revalidate",
+        hook_diagnostic_context(runtime, Some(self.address)),
+        HookDiagnosticReason::MissingHook
+      ));
+    };
+    let context = match runtime.context() {
+      Ok(context) => context,
+      Err(error) => {
+        let status = runtime_status(error);
+        report_hook_failure(
+          "target_revalidate",
+          hook_diagnostic_context(runtime, Some(self.address)),
+          runtime_diagnostic_reason(error)
+        );
+        return Err(status);
+      }
+    };
+    let address = match hook.revalidate(&context) {
+      Ok(address) => address,
+      Err(error) => {
+        return Err(report_hook_failure(
+          "target_revalidate",
+          hook_diagnostic_context(runtime, Some(self.address)),
+          HookDiagnosticReason::Context(error)
+        ));
+      }
+    };
     let metadata = runtime.module().metadata();
     if address != self.address ||
       context.generation() != self.generation ||
       metadata.base != self.base ||
       metadata.size != self.size
     {
-      return Err(AN_STATUS_NOT_READY);
+      return Err(report_hook_failure(
+        "target_revalidate",
+        hook_diagnostic_context(runtime, Some(address)),
+        HookDiagnosticReason::TargetMetadataMismatch
+      ));
     }
     Ok(())
   }
@@ -304,11 +426,38 @@ impl<R: MemoryReader> FfxivProvider<R> {
   }
 
   fn resolve_chat_target(&self, runtime: Arc<FfxivNativeRuntime<'static>>) -> Result<VerifiedChatTarget, AnStatus> {
-    let context = runtime.context().map_err(runtime_status)?;
-    let hook = context
-      .prepare_hook::<ShellCommandsTryInvokeDebugCommandBinding>(None)
-      .map_err(|_| AN_STATUS_NOT_READY)?;
-    let target = hook.revalidate(&context).map_err(|_| AN_STATUS_NOT_READY)?;
+    let context = match runtime.context() {
+      Ok(context) => context,
+      Err(error) => {
+        let status = runtime_status(error);
+        report_hook_failure(
+          "context",
+          hook_diagnostic_context(&runtime, None),
+          runtime_diagnostic_reason(error)
+        );
+        return Err(status);
+      }
+    };
+    let hook = match context.prepare_hook::<ShellCommandsTryInvokeDebugCommandBinding>(None) {
+      Ok(hook) => hook,
+      Err(error) => {
+        return Err(report_hook_failure(
+          "prepare_hook",
+          hook_diagnostic_context(&runtime, None),
+          HookDiagnosticReason::Context(error)
+        ));
+      }
+    };
+    let target = match hook.revalidate(&context) {
+      Ok(target) => target,
+      Err(error) => {
+        return Err(report_hook_failure(
+          "prepare_hook_revalidate",
+          hook_diagnostic_context(&runtime, None),
+          HookDiagnosticReason::Context(error)
+        ));
+      }
+    };
     Ok(VerifiedChatTarget {
       address: target,
       base: runtime.module().metadata().base,
@@ -809,6 +958,41 @@ mod tests {
   fn detached_test_target_revalidation_fails_closed() {
     let target = VerifiedChatTarget::test_synthetic(0x1234, BASE, IMAGE_SIZE as u64, 9);
     assert_eq!(target.revalidate(), Err(AN_STATUS_NOT_READY));
+  }
+  #[test]
+  fn hook_failure_diagnostic_retains_typed_context_and_not_ready_status() {
+    let message = format_hook_failure(
+      "prepare_hook",
+      FFXIV_CHAT_BINDING_ID,
+      HookDiagnosticContext {
+        profile_id: 0x1122,
+        module_base: Some(BASE),
+        module_size: Some(IMAGE_SIZE as u64),
+        generation: Some(9),
+        target: None
+      },
+      HookDiagnosticReason::Context(andromeda_native::support::ContextError::AmbiguousSignature)
+    );
+    assert!(message.contains("stage=prepare_hook"));
+    assert!(message.contains("binding_id="));
+    assert!(message.contains("profile_id=4386"));
+    assert!(message.contains("module_base=0x1000000"));
+    assert!(message.contains("target=unknown"));
+    assert!(message.contains("reason=Context(AmbiguousSignature)"));
+    assert_eq!(
+      report_hook_failure(
+        "prepare_hook",
+        HookDiagnosticContext {
+          profile_id: 0x1122,
+          module_base: Some(BASE),
+          module_size: Some(IMAGE_SIZE as u64),
+          generation: Some(9),
+          target: None
+        },
+        HookDiagnosticReason::Context(andromeda_native::support::ContextError::AmbiguousSignature)
+      ),
+      AN_STATUS_NOT_READY
+    );
   }
   #[test]
   fn selected_profile_requires_exact_digest_and_provenance() {

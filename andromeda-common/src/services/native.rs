@@ -3,11 +3,14 @@
 use super::{CommonServices, RetainedModuleHandle};
 use andromeda_abi::{AN_OK, AN_STATUS_AMBIGUOUS, AN_STATUS_NOT_FOUND};
 use andromeda_native::support::{
-  Admission, BindingProfile, ModuleIdentity, NativeProvider, ProviderError, Signature, TargetDomain
+  Admission, BindingProfile, BindingRoute, ModuleIdentity, NativeProvider, ProviderError, Signature, TargetDomain
 };
 use andromeda_native::{HookLifecycle, TeardownResult, lifecycle::EntryQuiescenceToken};
+use std::collections::HashMap;
+#[cfg(test)]
+use std::sync::atomic::AtomicUsize;
 use std::sync::{
-  Arc,
+  Arc, Mutex,
   atomic::{AtomicBool, Ordering}
 };
 use std::{ffi::c_void, marker::PhantomData};
@@ -53,7 +56,18 @@ pub struct NativeServicesProvider<'profile> {
   module: RetainedModuleHandle,
   identity: ModuleIdentity,
   profile: &'profile BindingProfile,
-  admission: Admission
+  admission: Admission,
+  signature_cache: Arc<Mutex<HashMap<SignatureKey, u64>>>,
+  #[cfg(test)]
+  scan_count: Arc<AtomicUsize>
+}
+
+const SIGNATURE_CACHE_CAPACITY: usize = 4096;
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct SignatureKey {
+  bytes: Vec<u8>,
+  mask: Vec<u8>
 }
 
 enum ScanAttempt {
@@ -110,7 +124,10 @@ impl<'profile> NativeServicesProvider<'profile> {
       module,
       identity,
       profile,
-      admission
+      admission,
+      signature_cache: Arc::new(Mutex::new(HashMap::new())),
+      #[cfg(test)]
+      scan_count: Arc::new(AtomicUsize::new(0))
     })
   }
 
@@ -137,8 +154,78 @@ impl<'profile> NativeServicesProvider<'profile> {
     address >= metadata.base && end <= module_end
   }
 
+  fn ensure_current_membership(&self) -> Result<(), ProviderError> {
+    let state = self
+      .services
+      .inner
+      .state
+      .lock()
+      .map_err(|_| ProviderError::Unavailable)?;
+    if state.revoked.contains(&self.session_id) ||
+      state
+        .sessions
+        .get(&self.session_id)
+        .and_then(|session| session.modules.get(&(self.module.handle(), self.module.generation())))
+        .is_none()
+    {
+      return Err(ProviderError::Unavailable);
+    }
+    Ok(())
+  }
+
+  fn valid_signature(signature: &Signature<'_>) -> bool {
+    let length = signature.bytes().len();
+    length != 0 && length <= 256 && signature.mask().len() == length
+  }
+
+  fn profile_cache_eligible(&self, signature: &Signature<'_>) -> bool {
+    self.profile.entries.iter().any(|entry| {
+      let route_signature = match entry.route {
+        BindingRoute::Direct(route) if route.module_id == self.identity.module_id => Some(route.signature),
+        BindingRoute::Static(route) if route.module_id == self.identity.module_id => Some(route.signature),
+        BindingRoute::Direct(_) | BindingRoute::Static(_) | BindingRoute::Virtual(_) => None
+      };
+      let Some(route_signature) = route_signature else {
+        return false;
+      };
+      route_signature.bytes() == signature.bytes() && normalized_masks_equal(route_signature.mask(), signature.mask())
+    })
+  }
+
+  fn cache_key(signature: &Signature<'_>) -> SignatureKey {
+    SignatureKey {
+      bytes: signature.bytes().to_vec(),
+      mask: signature.mask().iter().map(|value| u8::from(*value != 0)).collect()
+    }
+  }
+
+  fn validate_cached_target(&self, signature: &Signature<'_>, address: u64) -> Result<(), ProviderError> {
+    let length = signature.bytes().len() as u64;
+    if !self.module_range_contains(address, length) {
+      return Err(ProviderError::ReadFailed);
+    }
+    let mut actual = [0u8; 256];
+    self.read_exact(address, &mut actual[..length as usize])?;
+    if signature.matches(&actual[..length as usize]) {
+      Ok(())
+    } else {
+      Err(ProviderError::ReadFailed)
+    }
+  }
+
   fn scan_expected(&self, signature: &Signature<'_>, expected: u32) -> Result<ScanAttempt, ProviderError> {
     let metadata = self.module.metadata();
+    // Generated signatures use the native matcher convention where every
+    // non-zero mask byte means an exact match.  The public C scan ABI remains
+    // deliberately strict (0 = wildcard, 1 = literal); normalize only at
+    // this typed-provider bridge before crossing that ABI.
+    let mask = signature
+      .mask()
+      .iter()
+      .map(|value| u8::from(*value != 0))
+      .collect::<Vec<_>>();
+    #[cfg(test)]
+    self.scan_count.fetch_add(1, Ordering::Relaxed);
     match self.services.scan(
       self.session_id,
       metadata.handle,
@@ -146,7 +233,7 @@ impl<'profile> NativeServicesProvider<'profile> {
       0,
       metadata.size,
       signature.bytes(),
-      signature.mask(),
+      &mask,
       expected
     ) {
       Ok(matches) => Ok(ScanAttempt::Exact(matches)),
@@ -182,6 +269,11 @@ impl<'profile> NativeServicesProvider<'profile> {
     }
     Err(ProviderError::ScanFailed)
   }
+
+  #[cfg(test)]
+  pub(crate) fn test_scan_count(&self) -> usize {
+    self.scan_count.load(Ordering::Relaxed)
+  }
 }
 
 impl NativeProvider for NativeServicesProvider<'_> {
@@ -206,7 +298,34 @@ impl NativeProvider for NativeServicesProvider<'_> {
   }
 
   fn find_signature(&self, signature: &Signature<'_>) -> Result<Vec<u64>, ProviderError> {
-    self.find_signature_bounded(signature)
+    if !Self::valid_signature(signature) {
+      return Err(ProviderError::ScanFailed);
+    }
+
+    let _admission = self.admit()?;
+    self.ensure_current_membership()?;
+    if !self.profile_cache_eligible(signature) {
+      let result = self.find_signature_bounded(signature);
+      self.ensure_current_membership()?;
+      return result;
+    }
+
+    let key = NativeServicesProvider::cache_key(signature);
+    let mut cache = self.signature_cache.lock().map_err(|_| ProviderError::Unavailable)?;
+    self.ensure_current_membership()?;
+    if let Some(address) = cache.get(&key).copied() {
+      self.validate_cached_target(signature, address)?;
+      self.ensure_current_membership()?;
+      return Ok(vec![address]);
+    }
+
+    let result = self.find_signature_bounded(signature);
+    self.ensure_current_membership()?;
+    let matches = result?;
+    if matches.len() == 1 && cache.len() < SIGNATURE_CACHE_CAPACITY {
+      cache.insert(key, matches[0]);
+    }
+    Ok(matches)
   }
 
   fn is_readable(&self, address: u64, length: u64) -> bool {
@@ -251,6 +370,14 @@ fn readable(protection: u32) -> bool {
   let base = protection & 0xff;
   protection & PAGE_GUARD.0 == 0 &&
     matches!(base, x if x == PAGE_READONLY.0 || x == PAGE_READWRITE.0 || x == PAGE_WRITECOPY.0 || x == PAGE_EXECUTE_READ.0 || x == PAGE_EXECUTE_READWRITE.0 || x == PAGE_EXECUTE_WRITECOPY.0)
+}
+
+fn normalized_masks_equal(left: &[u8], right: &[u8]) -> bool {
+  left.len() == right.len() &&
+    left
+      .iter()
+      .zip(right)
+      .all(|(left, right)| (*left != 0) == (*right != 0))
 }
 
 fn executable(protection: u32) -> bool {

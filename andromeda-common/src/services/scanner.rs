@@ -153,6 +153,7 @@ fn matcher(bytes: &[u8], pattern: &[u8], mask: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use std::time::{Duration, Instant};
   use windows::Win32::System::Memory::{
     MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree
   };
@@ -196,5 +197,117 @@ mod tests {
     unsafe {
       let _ = VirtualFree(page, 0, MEM_RELEASE);
     }
+  }
+
+  struct OwnedScanAllocation(*mut core::ffi::c_void);
+
+  impl Drop for OwnedScanAllocation {
+    fn drop(&mut self) {
+      unsafe {
+        let _ = VirtualFree(self.0, 0, MEM_RELEASE);
+      }
+    }
+  }
+
+  const BENCHMARK_BYTES: usize = 58_847_232;
+  const BENCHMARK_CHUNK_COUNT: usize = (BENCHMARK_BYTES + SCAN_CHUNK - 1) / SCAN_CHUNK;
+  const BENCHMARK_FILL: u8 = 0xa5;
+  const BENCHMARK_PATTERN: [u8; 16] = [
+    0xd3, 0x00, 0xa1, 0xa5, 0x7e, 0x4c, 0x00, 0x92, 0xb7, 0x00, 0x39, 0xe8, 0x5d, 0x00, 0xc2, 0x71
+  ];
+  const BENCHMARK_MASK: [u8; 16] = [1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1];
+  const BENCHMARK_OFFSET: usize = 8 * 1024 * 1024 + 123;
+  const BENCHMARK_DUPLICATE_OFFSET: usize = BENCHMARK_BYTES - BENCHMARK_PATTERN.len() - 4096;
+
+  fn benchmark_write(base: *mut u8, offset: usize) {
+    unsafe {
+      std::ptr::copy_nonoverlapping(BENCHMARK_PATTERN.as_ptr(), base.add(offset), BENCHMARK_PATTERN.len());
+    }
+  }
+
+  fn benchmark_clear(base: *mut u8, offset: usize) {
+    unsafe {
+      std::ptr::write_bytes(base.add(offset), BENCHMARK_FILL, BENCHMARK_PATTERN.len());
+    }
+  }
+
+  fn benchmark_scan(base: u64, expected: u64) -> Result<Vec<u64>, ScanError> {
+    scan_memory(base, BENCHMARK_BYTES as u64, &BENCHMARK_PATTERN, &BENCHMARK_MASK, 1).map(|matches| {
+      assert_eq!(matches, vec![expected]);
+      matches
+    })
+  }
+
+  fn duration_median(values: &mut [Duration]) -> Duration {
+    values.sort_unstable();
+    values[values.len() / 2]
+  }
+
+  #[test]
+  fn owned_memory_scan_baseline_and_mutation_controls() {
+    let allocation = unsafe { VirtualAlloc(None, BENCHMARK_BYTES, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) };
+    assert!(!allocation.is_null(), "owned benchmark allocation");
+    let _allocation = OwnedScanAllocation(allocation);
+    let base = allocation as *mut u8;
+    unsafe {
+      std::ptr::write_bytes(base, BENCHMARK_FILL, BENCHMARK_BYTES);
+    }
+    benchmark_write(base, BENCHMARK_OFFSET);
+    let base_address = base as u64;
+    let expected = base_address + BENCHMARK_OFFSET as u64;
+    assert!(BENCHMARK_PATTERN.contains(&0), "fixture includes literal zero bytes");
+    assert!(BENCHMARK_MASK.contains(&0), "fixture includes wildcard bytes");
+
+    let mut baseline = Vec::with_capacity(3);
+    for _ in 0..3 {
+      let started = Instant::now();
+      assert_eq!(benchmark_scan(base_address, expected).unwrap(), vec![expected]);
+      baseline.push(started.elapsed());
+    }
+    let baseline_max = baseline.iter().copied().max().unwrap();
+    let baseline_median = duration_median(&mut baseline);
+    println!(
+      "owned_scan_baseline bytes={} chunks={} iterations=3 median_ms={:.3} max_ms={:.3} expected=0x{:x}",
+      BENCHMARK_BYTES,
+      BENCHMARK_CHUNK_COUNT,
+      baseline_median.as_secs_f64() * 1000.0,
+      baseline_max.as_secs_f64() * 1000.0,
+      expected
+    );
+    println!("owned_scan_provisional_target_ms=2.000 result=measurement_only");
+
+    benchmark_write(base, BENCHMARK_DUPLICATE_OFFSET);
+    let duplicate = scan_memory(
+      base_address,
+      BENCHMARK_BYTES as u64,
+      &BENCHMARK_PATTERN,
+      &BENCHMARK_MASK,
+      1
+    )
+    .unwrap_err();
+    assert_eq!(duplicate.status, AN_STATUS_AMBIGUOUS);
+    assert_eq!(duplicate.count, 2);
+    println!("owned_scan_duplicate_control status=ambiguous count=2");
+    benchmark_clear(base, BENCHMARK_DUPLICATE_OFFSET);
+
+    unsafe {
+      *base.add(BENCHMARK_OFFSET + 1) = 0x01;
+    }
+    let destroyed = scan_memory(
+      base_address,
+      BENCHMARK_BYTES as u64,
+      &BENCHMARK_PATTERN,
+      &BENCHMARK_MASK,
+      1
+    )
+    .unwrap_err();
+    assert_eq!(destroyed.status, AN_STATUS_NOT_FOUND);
+    assert_eq!(destroyed.count, 0);
+    println!("owned_scan_destroyed_control status=not_found count=0");
+
+    benchmark_write(base, BENCHMARK_OFFSET);
+    assert_eq!(benchmark_scan(base_address, expected).unwrap(), vec![expected]);
+    println!("owned_scan_restore_control status=success expected=0x{:x}", expected);
+    println!("owned_scan_unreadable_static_route_control status=not_covered scanner_only_fixture");
   }
 }
