@@ -1,14 +1,20 @@
 use std::ffi::c_void;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dxgi::{
-  DXGI_SWAP_CHAIN_DESC, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FULLSCREEN_DESC, IDXGIAdapter, IDXGIFactory,
-  IDXGIFactory2, IDXGIOutput
+  DXGI_PRESENT_PARAMETERS, DXGI_SWAP_CHAIN_DESC, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FULLSCREEN_DESC, IDXGIAdapter,
+  IDXGIFactory, IDXGIFactory2, IDXGIOutput
 };
 use windows::core::{GUID, HRESULT};
 use windows_core::IUnknown;
 
 pub(crate) type PresentFn =
   unsafe extern "system" fn(*mut windows::Win32::Graphics::Dxgi::IDXGISwapChain, u32, u32) -> HRESULT;
+pub(crate) type Present1Fn = unsafe extern "system" fn(
+  *mut windows::Win32::Graphics::Dxgi::IDXGISwapChain1,
+  u32,
+  u32,
+  *const DXGI_PRESENT_PARAMETERS
+) -> HRESULT;
 pub(crate) type ResizeBuffersFn =
   unsafe extern "system" fn(*mut windows::Win32::Graphics::Dxgi::IDXGISwapChain, u32, u32, u32, u32, u32) -> HRESULT;
 pub(crate) type CreateSwapChainFn = unsafe extern "system" fn(

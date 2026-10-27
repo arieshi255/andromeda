@@ -1,11 +1,13 @@
-use super::{OverlayPresentGuard, forward_present, forward_resize, immutable_create_swapchain_continuation};
+use super::{
+  OverlayPresentGuard, dxgi_present1_hook, forward_present, forward_resize, immutable_create_swapchain_continuation
+};
 use crate::graphics::dx11::{
   ResizeBegin, ResizeGate, TargetMetadata, dx11_device_identity, find_dx11, next_swapchain_creation_ticket,
   register_swapchain
 };
 use std::ffi::c_void;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use windows::{
   Win32::{
     Foundation::{HINSTANCE, HWND},
@@ -14,7 +16,8 @@ use windows::{
       Direct3D11::{D3D11_CREATE_DEVICE_FLAG, D3D11_SDK_VERSION, D3D11CreateDeviceAndSwapChain},
       Dxgi::{
         Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_MODE_DESC, DXGI_RATIONAL, DXGI_SAMPLE_DESC},
-        DXGI_SWAP_CHAIN_DESC, DXGI_SWAP_EFFECT_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIFactory, IDXGISwapChain
+        DXGI_PRESENT_PARAMETERS, DXGI_SWAP_CHAIN_DESC, DXGI_SWAP_EFFECT_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+        IDXGIFactory, IDXGISwapChain, IDXGISwapChain1
       }
     },
     System::LibraryLoader::GetModuleHandleW,
@@ -27,6 +30,9 @@ use windows_core::{IUnknown, Interface, w};
 static PRESENT_SYNC: AtomicU32 = AtomicU32::new(0);
 static PRESENT_FLAGS: AtomicU32 = AtomicU32::new(0);
 static RESIZE_WIDTH: AtomicU32 = AtomicU32::new(0);
+static PRESENT1_FLAGS: AtomicU32 = AtomicU32::new(0);
+static PRESENT1_PARAMETERS: AtomicUsize = AtomicUsize::new(0);
+static PRESENT1_NESTED: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "system" fn test_present(_this: *mut IDXGISwapChain, sync: u32, flags: u32) -> HRESULT {
   PRESENT_SYNC.store(sync, Ordering::Relaxed);
@@ -44,6 +50,20 @@ unsafe extern "system" fn test_resize(
 ) -> HRESULT {
   RESIZE_WIDTH.store(width, Ordering::Relaxed);
   HRESULT(0x2345)
+}
+
+unsafe extern "system" fn test_present1(
+  _this: *mut IDXGISwapChain1,
+  _sync: u32,
+  flags: u32,
+  parameters: *const DXGI_PRESENT_PARAMETERS
+) -> HRESULT {
+  PRESENT1_FLAGS.store(flags, Ordering::Relaxed);
+  PRESENT1_PARAMETERS.store(parameters as usize, Ordering::Relaxed);
+  if !PRESENT1_NESTED.swap(true, Ordering::Relaxed) {
+    let _ = unsafe { dxgi_present1_hook(_this, 4, flags, parameters) };
+  }
+  HRESULT(0x3456)
 }
 
 #[test]
@@ -67,6 +87,66 @@ fn production_forward_helpers_preserve_original_arguments_and_hresult() {
   assert_eq!(PRESENT_SYNC.load(Ordering::Relaxed), 2);
   assert_eq!(PRESENT_FLAGS.load(Ordering::Relaxed), 7);
   assert_eq!(RESIZE_WIDTH.load(Ordering::Relaxed), 1920);
+}
+
+#[test]
+fn unknown_vtable_present_forwards_immutable_address_continuation() {
+  #[repr(C)]
+  struct FakeSwapchain {
+    vtable: *mut *mut c_void
+  }
+
+  let mut entries = [std::ptr::null_mut(); 9];
+  entries[8] = test_present as *mut c_void;
+  let mut fake = FakeSwapchain {
+    vtable: entries.as_mut_ptr()
+  };
+  let this = &mut fake as *mut FakeSwapchain as *mut IDXGISwapChain;
+  super::ORIGINAL_PRESENTS
+    .lock()
+    .expect("Present registry")
+    .insert(entries[8] as usize, test_present);
+  let result = unsafe { super::dxgi_present_hook(this, 6, 11) };
+  assert_eq!(result, HRESULT(0x1234));
+  assert_eq!(PRESENT_SYNC.load(Ordering::Relaxed), 6);
+  assert_eq!(PRESENT_FLAGS.load(Ordering::Relaxed), 11);
+  super::ORIGINAL_PRESENTS
+    .lock()
+    .expect("Present registry")
+    .remove(&(entries[8] as usize));
+}
+
+#[test]
+fn present1_nested_forward_preserves_exact_parameter_block() {
+  #[repr(C)]
+  struct FakeSwapchain {
+    vtable: *mut *mut c_void
+  }
+
+  let mut entries = [std::ptr::null_mut(); 23];
+  entries[8] = test_present as *mut c_void;
+  entries[22] = test_present1 as *mut c_void;
+  let mut fake = FakeSwapchain {
+    vtable: entries.as_mut_ptr()
+  };
+  let this = &mut fake as *mut FakeSwapchain as *mut IDXGISwapChain1;
+  super::ORIGINAL_PRESENT1S
+    .lock()
+    .expect("Present1 registry")
+    .insert(entries[22] as usize, test_present1);
+  let parameters = DXGI_PRESENT_PARAMETERS::default();
+  PRESENT1_NESTED.store(false, Ordering::Relaxed);
+  let result = unsafe { dxgi_present1_hook(this, 4, 9, &parameters) };
+  assert_eq!(result, HRESULT(0x3456));
+  assert_eq!(PRESENT1_FLAGS.load(Ordering::Relaxed), 9);
+  assert_eq!(
+    PRESENT1_PARAMETERS.load(Ordering::Relaxed),
+    &parameters as *const _ as usize
+  );
+  super::ORIGINAL_PRESENT1S
+    .lock()
+    .expect("Present1 registry")
+    .remove(&(entries[22] as usize));
 }
 
 unsafe extern "system" fn shared_factory_create(

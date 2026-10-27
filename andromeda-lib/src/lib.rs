@@ -32,7 +32,7 @@ use windows::{
 };
 
 use crate::{
-  graphics::dx11::try_install_dx11_hooks_with_preparation,
+  graphics::dx11::{late_capture_eligible, probe_and_arm, publish_eligible, try_install_dx11_hooks_with_preparation},
   internal::{INTERFACES, interfaces::Interfaces},
   util::log
 };
@@ -144,7 +144,24 @@ fn inject_andromeda_entrypoint_impl(startup_config: StartupConfig) -> bool {
       } else {
         log::error!("Unable to resolve the Andromeda config directory; plugin staging skipped");
       }
-      true
+      // Probe only after export arming and plugin staging.  A hardware probe
+      // preflight failure leaves early interception usable; a partial native
+      // candidate installation is retained failed-resident and fails startup.
+      match unsafe { probe_and_arm() } {
+        Ok(true) => {
+          publish_eligible();
+          debug_assert!(late_capture_eligible());
+          true
+        }
+        Ok(false) => {
+          warn!("DX11 late capture is unavailable; early export interception remains active");
+          true
+        }
+        Err(error) => {
+          log::error!("DX11 late capture candidate arming failed-resident: {error}");
+          false
+        }
+      }
     }
     Err(error) => {
       info!("Failed to install hooks: {error}");

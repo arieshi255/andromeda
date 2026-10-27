@@ -2,6 +2,7 @@
 name = "andromeda-entry"
 version = "0.1.0"
 edition = "2024"
+build = "build.rs"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -10,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 default = []
 ffxiv = ["dep:andromeda-bootstrap-ffxiv"]
 loader = []
+proxy-dinput8 = []
 
 [[bin]]
 name = "andromeda-loader"

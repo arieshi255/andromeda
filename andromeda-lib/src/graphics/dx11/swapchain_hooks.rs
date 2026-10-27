@@ -20,15 +20,17 @@ use windows_core::{IUnknown, Interface};
 
 use super::{
   continuations::*,
+  creation_handoff::{CreationGuard, drain_creation_handoffs},
   factory_hooks::DX11_HOOKS,
+  late_capture::{self, ProbeScope},
   resources::{DX11Swapchain, ResizeBegin, ResizeGate},
   targets::{
-    TargetMetadata, dx11_device_identity, find_dx11, mark_release_in_progress, next_swapchain_creation_ticket,
-    register_swapchain, retire_swapchain, unmark_release_in_progress
+    TargetMetadata, dx11_device_identity, find_dx11, mark_release_in_progress, register_swapchain, retire_swapchain,
+    unmark_release_in_progress
   }
 };
 use crate::{
-  exports::{CreateSwapChainFn, CreateSwapChainForHwndFn, PresentFn, ResizeBuffersFn},
+  exports::{CreateSwapChainFn, CreateSwapChainForHwndFn, Present1Fn, PresentFn, ResizeBuffersFn},
   hooks::{enable_vtable_method, hook_vtable_method},
   internal::{
     INTERFACES,
@@ -37,6 +39,30 @@ use crate::{
   plugins,
   util::log
 };
+
+const DXGI_PRESENT_TEST_FLAG: u32 = 0x1;
+
+unsafe fn render_present_overlay(target: Arc<DX11Swapchain>, flags: u32) {
+  let Some(interfaces) = INTERFACES.get() else {
+    return;
+  };
+  let (accepted, owner_change) = interfaces
+    .lock()
+    .ok()
+    .map(|mut interfaces| {
+      let accepted = interfaces.accept_target(&target);
+      let owner_change = accepted.then(|| interfaces.take_owner_change()).flatten();
+      (accepted, owner_change)
+    })
+    .unwrap_or((false, None));
+  // No plugin or render callback is invoked while Interfaces is locked.
+  if let Some((previous_thread, replacement_thread)) = owner_change {
+    crate::plugins::notify_render_owner_change(previous_thread, replacement_thread);
+  }
+  if accepted {
+    render_on_present_thread(target, flags);
+  }
+}
 
 pub(crate) unsafe extern "system" fn dxgi_release_hook(this: *mut c_void) -> u32 {
   let vtable = *(this as *mut *mut *mut c_void);
@@ -83,7 +109,29 @@ pub(crate) unsafe extern "system" fn dxgi_present_hook(
       immutable_present_continuation(this).unwrap_or_else(|| panic!("missing original Present continuation"));
     return forward_present(original, this, sync_interval, flags);
   };
+  // Resolve the immutable continuation before any late-adoption work can
+  // inspect COM state or acquire registry locks.
+  let forwarding_original =
+    immutable_present_continuation(this).unwrap_or_else(|| panic!("missing original Present continuation"));
+  if ProbeScope::active() || flags & DXGI_PRESENT_TEST_FLAG != 0 {
+    return forward_present(forwarding_original, this, sync_interval, flags);
+  }
+  let metadata = find_dx11(this as usize);
+  // Until plugin staging has published eligibility, an unknown chain must be
+  // a zero-work forward.  In particular, do not wait on the render host or
+  // attempt COM adoption on this callback.
+  if metadata.is_none() && !late_capture::eligible() {
+    return forward_present(forwarding_original, this, sync_interval, flags);
+  }
   retire_thread_host();
+  if metadata.is_none() && late_capture::eligible() {
+    let outcome = late_capture::adopt_unknown_swapchain(this);
+    // The adoption call itself is always forwarded unchanged.  Overlay work
+    // starts on the next outer Present after metadata is committed.
+    if outcome != late_capture::AdoptionOutcome::Rejected {
+      return forward_present(forwarding_original, this, sync_interval, flags);
+    }
+  }
   let metadata = find_dx11(this as usize);
   let target = metadata.and_then(|meta| DX11Swapchain::from_present(this, meta).map(Arc::new));
   if let Some(target) = target.as_ref() {
@@ -91,25 +139,7 @@ pub(crate) unsafe extern "system" fn dxgi_present_hook(
     // through the extern hook. Native exceptions are outside Rust's unwind
     // model and are intentionally not claimed to be caught here.
     let overlay = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-      if let Some(interfaces) = INTERFACES.get() {
-        let (accepted, owner_change) = interfaces
-          .lock()
-          .ok()
-          .map(|mut interfaces| {
-            let accepted = interfaces.accept_target(target);
-            let owner_change = accepted.then(|| interfaces.take_owner_change()).flatten();
-            (accepted, owner_change)
-          })
-          .unwrap_or((false, None));
-        if let Some((previous_thread, replacement_thread)) = owner_change {
-          // This only updates the manager's lifecycle lane; it performs no
-          // plugin callbacks while the Interfaces mutex is held.
-          crate::plugins::notify_render_owner_change(previous_thread, replacement_thread);
-        }
-        if accepted {
-          unsafe { render_on_present_thread(target.clone(), flags) };
-        }
-      }
+      unsafe { render_present_overlay(target.clone(), flags) };
     }));
     if overlay.is_err() {
       error!("recoverable Rust panic in overlay Present work; forwarding original Present");
@@ -120,13 +150,56 @@ pub(crate) unsafe extern "system" fn dxgi_present_hook(
   let original = target
     .as_ref()
     .map(|target| target.original_present)
-    .or_else(|| unsafe { immutable_present_continuation(this) })
-    .unwrap_or_else(|| panic!("missing original Present continuation"));
+    .unwrap_or(forwarding_original);
   // Release the frame lease and every frame-local COM reference before
   // entering the original Present. Holding it across Present can deadlock a
   // concurrent ResizeBuffers call inside the graphics runtime.
   drop(target);
   forward_present(original, this, sync_interval, flags)
+}
+
+pub(crate) unsafe extern "system" fn dxgi_present1_hook(
+  this: *mut IDXGISwapChain1,
+  sync_interval: u32,
+  flags: u32,
+  parameters: *const windows::Win32::Graphics::Dxgi::DXGI_PRESENT_PARAMETERS
+) -> HRESULT {
+  let Some(_present_guard) = OverlayPresentGuard::enter() else {
+    let original =
+      immutable_present1_continuation(this).unwrap_or_else(|| panic!("missing original Present1 continuation"));
+    return original(this, sync_interval, flags, parameters);
+  };
+  // Present1 has a distinct ABI and continuation registry.  It intentionally
+  // forwards the caller's parameter block unchanged on every nested call.
+  let original =
+    immutable_present1_continuation(this).unwrap_or_else(|| panic!("missing original Present1 continuation"));
+  if ProbeScope::active() || flags & DXGI_PRESENT_TEST_FLAG != 0 {
+    return original(this, sync_interval, flags, parameters);
+  }
+  let metadata = find_dx11(this as usize);
+  if metadata.is_none() && !late_capture::eligible() {
+    return original(this, sync_interval, flags, parameters);
+  }
+  if metadata.is_none() && late_capture::eligible() {
+    let outcome = late_capture::adopt_unknown_swapchain(this.cast());
+    if outcome != late_capture::AdoptionOutcome::Rejected {
+      return original(this, sync_interval, flags, parameters);
+    }
+  }
+  retire_thread_host();
+  // A Present1 call shares the target registry keyed by the COM identity.  The
+  // common overlay path is only entered for a previously adopted chain.
+  if let Some(meta) = find_dx11(this as usize) {
+    if let Some(target) = DX11Swapchain::from_present(this.cast(), meta).map(Arc::new) {
+      let overlay = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+        render_present_overlay(target.clone(), flags);
+      }));
+      if overlay.is_err() {
+        error!("recoverable Rust panic in overlay Present1 work; forwarding original Present1");
+      }
+    }
+  }
+  original(this, sync_interval, flags, parameters)
 }
 
 pub(crate) unsafe extern "system" fn dxgi_resize_buffers_hook(
@@ -170,18 +243,34 @@ pub(crate) unsafe extern "system" fn dxgi_resize_buffers_hook(
   }
 }
 
-unsafe fn install_dxgi_present_hook(
+pub(super) unsafe fn install_dxgi_present_hook(
   swapchain: IDXGISwapChain,
   device: ID3D11Device,
   creation_ticket: u64
 ) -> Result<PresentFn, &'static str> {
-  let _install = HOOK_INSTALL_LOCK.lock().map_err(|_| "hook install lock poisoned")?;
-  // Get immediate context
-  // Get Present vtable
+  // Read and validate all COM metadata before entering the commit lock.  The
+  // lock only protects hook/registry publication and enablement.
   let vtable = *(swapchain.as_raw() as *mut *mut *mut c_void);
   let present_addr = *vtable.add(8);
-
   let present_slot = present_addr as usize;
+  let release_slot = *vtable.add(2) as usize;
+  let hwnd = swapchain
+    .GetDesc()
+    .map_err(|_| "Failed to read swapchain description")?
+    .OutputWindow;
+  if hwnd.0.is_null() {
+    return Err("swapchain has no application window");
+  }
+  let present1_vtable = swapchain.cast::<IDXGISwapChain1>().ok().map(|swapchain1| {
+    let vtable1 = *(swapchain1.as_raw() as *mut *mut *mut c_void);
+    (vtable1, *vtable1.add(22) as usize)
+  });
+  if present1_vtable.is_some_and(|(_, address)| address == present_slot) {
+    return Err("Present and Present1 implementation addresses collide across signatures");
+  }
+  let device_identity = dx11_device_identity(&device);
+
+  let _install = HOOK_INSTALL_LOCK.lock().map_err(|_| "hook install lock poisoned")?;
   let original_present = if let Some(original) = ORIGINAL_PRESENTS
     .lock()
     .map_err(|_| "Present original registry poisoned")?
@@ -236,7 +325,6 @@ unsafe fn install_dxgi_present_hook(
     resize
   };
 
-  let release_slot = *vtable.add(2) as usize;
   let release_vtable_key = (vtable as usize, release_slot);
   if !HOOKED_RELEASE_VTABLES
     .lock()
@@ -275,28 +363,43 @@ unsafe fn install_dxgi_present_hook(
       .insert(release_slot);
   }
 
-  let hwnd = swapchain
-    .GetDesc()
-    .map_err(|_| "Failed to read swapchain description")?
-    .OutputWindow;
-  // Push to renderer-independent registry. The original functions are immutable
-  // prerequisites for a usable target; never invent a continuation.
+  if !HOOKED_PRESENT_SLOTS.lock().unwrap().contains(&present_slot) {
+    min_hook_rs::enable_hook(present_addr as *mut _).map_err(|_| "Failed to enable Present hook")?;
+    HOOKED_PRESENT_SLOTS.lock().unwrap().insert(present_slot);
+  }
+
+  // Present1 is optional and has an independent typed continuation map.
+  if let Some((vtable1, address1)) = present1_vtable {
+    if !ORIGINAL_PRESENT1S
+      .lock()
+      .map_err(|_| "Present1 original registry poisoned")?
+      .contains_key(&address1)
+    {
+      let trampoline = hook_vtable_method(vtable1, 22, dxgi_present1_hook as *mut c_void)
+        .map_err(|_| "Failed to create Present1 hook")?;
+      let original: Present1Fn = std::mem::transmute(trampoline);
+      ORIGINAL_PRESENT1S
+        .lock()
+        .map_err(|_| "Present1 original registry poisoned")?
+        .insert(address1, original);
+      enable_vtable_method(vtable1, 22).map_err(|_| "Failed to enable Present1 hook")?;
+    }
+  }
+
+  // Publish the target only after every typed continuation and detour is
+  // committed.  A failed Present1 candidate therefore cannot expose a target
+  // that would render with an incomplete chain.
   register_swapchain(TargetMetadata {
     key: swapchain.as_raw() as usize,
     hwnd: hwnd.0 as usize,
     generation: 0,
-    device_identity: dx11_device_identity(&device),
+    device_identity,
     release_vtable: vtable as usize,
     creation_ticket,
     present: original_present,
     resize: original_resize,
     gate: Arc::new(ResizeGate::new())
   });
-
-  if !HOOKED_PRESENT_SLOTS.lock().unwrap().contains(&present_slot) {
-    min_hook_rs::enable_hook(present_addr as *mut _).map_err(|_| "Failed to enable Present hook")?;
-    HOOKED_PRESENT_SLOTS.lock().unwrap().insert(present_slot);
-  }
 
   // HOOKED_SWAPCHAINS.lock().unwrap().push(DX11Swapchain {
   //   swapchain,
@@ -308,19 +411,13 @@ unsafe fn install_dxgi_present_hook(
   Ok(original_present)
 }
 
-pub(super) unsafe fn on_swapchain_created(swapchain: *mut IDXGISwapChain, creation_ticket: u64) -> Result<(), String> {
-  if !swapchain.is_null() {
-    let sc = IDXGISwapChain::from_raw_borrowed(&(swapchain as *mut c_void))
-      .ok_or("invalid swapchain")?
-      .clone();
-    // Query the returned swap chain.  In particular, the factory's IUnknown
-    // device argument may be D3D12 and must never be cast to ID3D11Device.
-    let device = sc.GetDevice::<ID3D11Device>().map_err(|_| "swapchain is not DX11")?;
-    info!("[HOOK] Swapchain created: {:?}", swapchain);
-    install_dxgi_present_hook(sc, device, creation_ticket)?;
-    return Ok(());
-  }
-  Err("swapchain or device was null".into())
+pub(super) unsafe fn on_owned_swapchain_created(swapchain: IDXGISwapChain, creation_ticket: u64) -> Result<(), String> {
+  let device = swapchain
+    .GetDevice::<ID3D11Device>()
+    .map_err(|_| "swapchain is not DX11")?;
+  info!("[HOOK] Swapchain created: {:?}", swapchain.as_raw());
+  install_dxgi_present_hook(swapchain, device, creation_ticket)?;
+  Ok(())
 }
 
 // IDXGIFactory::CreateSwapChain
@@ -337,13 +434,13 @@ pub(crate) unsafe extern "system" fn create_swapchain_hook(
     error!("CreateSwapChain hook invariant violated: immutable original continuation missing");
     return E_FAIL_HRESULT;
   };
-  let hr = unsafe { orig(this, device, desc, swapchain) };
-
-  if hr.is_ok() && !swapchain.is_null() && !(*swapchain).is_null() {
-    info!("swapchain is created");
-    let sc = unsafe { *swapchain };
-    let _ = on_swapchain_created(sc, next_swapchain_creation_ticket());
+  if ProbeScope::active() {
+    return orig(this, device, desc, swapchain);
   }
+  let handoff = CreationGuard::enter(swapchain.cast());
+  let hr = unsafe { orig(this, device, desc, swapchain) };
+  unsafe { handoff.complete(hr) };
+  unsafe { drain_creation_handoffs() };
   hr
 }
 
@@ -361,6 +458,18 @@ pub(crate) unsafe extern "system" fn create_swapchain_for_hwnd_hook(
       error!("CreateSwapChainForHwnd hook invariant violated: immutable original continuation missing");
       return E_FAIL_HRESULT;
     };
+    if ProbeScope::active() {
+      return orig(
+        this,
+        _device,
+        hwnd,
+        desc,
+        fullscreen_desc,
+        restrict_to_output,
+        swapchain
+      );
+    }
+    let handoff = CreationGuard::enter(swapchain.cast());
     let hr = orig(
       this,
       _device,
@@ -370,11 +479,8 @@ pub(crate) unsafe extern "system" fn create_swapchain_for_hwnd_hook(
       restrict_to_output,
       swapchain
     );
-    if hr.is_ok() && !swapchain.is_null() && !(*swapchain).is_null() {
-      // Use the returned swap chain's QI rather than assuming the factory
-      // input IUnknown is an ID3D11Device; D3D12 callers are valid here.
-      let _ = on_swapchain_created(*swapchain as *mut IDXGISwapChain, next_swapchain_creation_ticket());
-    }
+    handoff.complete(hr);
+    drain_creation_handoffs();
     hr
   }
 }

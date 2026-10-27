@@ -4,6 +4,8 @@ mod entrypoint;
 mod initialization;
 #[cfg(feature = "loader")]
 pub mod loader;
+#[cfg(feature = "proxy-dinput8")]
+mod proxy_startup;
 mod utils;
 
 use andromeda_common::config::startup_config::StartupStr;

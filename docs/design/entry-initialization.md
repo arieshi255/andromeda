@@ -11,7 +11,7 @@ new Rust crate or Cargo project is permitted.
 2. **Approved and committed:** early-launch loader and truthful DX11 capture readiness (`b73e48f`), using Dalamud as a
    design reference without copying its implementation.
 3. **Approved and committed:** Wine wrapper using the launcher's exact runtime/prefix/environment (`cc6b4a5`).
-4. **Generic baseline committed; UMU follow-up verified:** game-neutral launcher handoff. Actual launcher/coexistence integration remains pending.
+4. **Generic handoff committed; controlled ReShade coexistence verified:** actual launcher/Dalamud/game integration remains pending.
 
 Do not begin a later step before the current review pause is approved. No live
 game injection, game-file replacement, or launcher configuration changes are
@@ -138,6 +138,27 @@ The user selected Generic first, leaving XLCore patches and actual Dalamud
 coexistence pending. See `docs/design/launcher-handoff.md` for the implemented
 native/Wine/Proton handoff and its approved UMU lifecycle follow-up. The generic
 baseline is committed as `99b8f38`; the single authorized `runinprefix` test
-passed blocking completion and exit propagation. The follow-up is uncommitted
-and paused for review; no additional runtime attempt or launcher-specific
-integration is authorized before approval.
+passed blocking completion and exit propagation and was committed as `dc33428`.
+The subsequent approved generic-runner ReShade/DXVK creation-handoff repair is
+verified and uncommitted, paused for review. See
+`docs/design/graphics-coexistence.md` for scope, controls, evidence and limits;
+launcher-specific and live-game integration remain pending.
+
+The subsequent optional `proxy-dinput8` profile is implemented and verified in
+a controlled Wine/DXVK host, with an activation-disabled control. It schedules
+startup asynchronously on a DirectInput call and does not inherit pre-entry or
+pre-render guarantees; see `docs/design/dinput8-proxy.md`. The requested generic
+startup-participant contract is a design-only draft at
+`docs/design/startup-participant.md`, not an implemented XLCore/Dalamud handoff.
+Both additions remain uncommitted for review.
+
+Generic late DX11 capture is now implemented and controlled-fixture verified:
+a hidden non-target probe discovers Present/Present1 candidates and adopts an
+actual existing chain on its Present thread. Late DXVK, copied ReShade/DXVK and
+retained early-order cases pass real plugin-frame checks; an archived pre-fix
+payload fails that same late-frame requirement despite successful startup.
+See `docs/design/late-dx11-capture.md` for ownership, failure policy, evidence
+and limitations. After separate user approval, the backed-up candidates were
+deployed and the user confirmed F12 opens Andromeda at the FFXIV title UI.
+This does not validate the optional FFXIV adapter/native services. All code
+changes remain uncommitted pending review.

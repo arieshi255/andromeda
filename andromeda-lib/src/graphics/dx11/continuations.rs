@@ -8,15 +8,17 @@ use std::{
   sync::Mutex
 };
 use windows::{
-  Win32::Graphics::Dxgi::{IDXGIFactory, IDXGIFactory2, IDXGISwapChain},
+  Win32::Graphics::Dxgi::{IDXGIFactory, IDXGIFactory2, IDXGISwapChain, IDXGISwapChain1},
   core::HRESULT
 };
 
 use super::targets::find_dx11;
-use crate::exports::{CreateSwapChainFn, CreateSwapChainForHwndFn, PresentFn, ResizeBuffersFn};
+use crate::exports::{CreateSwapChainFn, CreateSwapChainForHwndFn, Present1Fn, PresentFn, ResizeBuffersFn};
 
 pub(super) static HOOKED_PRESENT_SLOTS: Lazy<Mutex<HashSet<usize>>> = Lazy::new(|| Mutex::new(HashSet::new()));
 pub(super) static ORIGINAL_PRESENTS: Lazy<Mutex<HashMap<usize, PresentFn>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+pub(super) static ORIGINAL_PRESENT1S: Lazy<Mutex<HashMap<usize, Present1Fn>>> =
+  Lazy::new(|| Mutex::new(HashMap::new()));
 pub(super) static ORIGINAL_RESIZES: Lazy<Mutex<HashMap<usize, ResizeBuffersFn>>> =
   Lazy::new(|| Mutex::new(HashMap::new()));
 pub(super) type ReleaseFn = unsafe extern "system" fn(*mut c_void) -> u32;
@@ -83,8 +85,25 @@ pub(super) unsafe fn immutable_present_continuation(this: *mut IDXGISwapChain) -
   find_dx11(this as usize).map(|target| target.present).or_else(|| {
     let vtable = *(this as *mut *mut *mut c_void);
     let slot = *vtable.add(8) as usize;
-    ORIGINAL_PRESENTS.lock().ok().and_then(|map| map.get(&slot).copied())
+    original_present_address(slot)
   })
+}
+
+pub(super) unsafe fn immutable_present1_continuation(this: *mut IDXGISwapChain1) -> Option<Present1Fn> {
+  let vtable = *(this as *mut *mut *mut c_void);
+  let slot = *vtable.add(22) as usize;
+  original_present1_address(slot)
+}
+
+pub(super) fn original_present_address(address: usize) -> Option<PresentFn> {
+  ORIGINAL_PRESENTS.lock().ok().and_then(|map| map.get(&address).copied())
+}
+
+pub(super) fn original_present1_address(address: usize) -> Option<Present1Fn> {
+  ORIGINAL_PRESENT1S
+    .lock()
+    .ok()
+    .and_then(|map| map.get(&address).copied())
 }
 
 pub(super) unsafe fn immutable_resize_continuation(this: *mut IDXGISwapChain) -> Option<ResizeBuffersFn> {

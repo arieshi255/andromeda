@@ -4,8 +4,10 @@
 //! lifetime, render resources, and state restoration stay behind this facade.
 
 mod continuations;
+mod creation_handoff;
 mod discovery;
 mod factory_hooks;
+mod late_capture;
 mod resources;
 mod state_guard;
 mod swapchain_hooks;
@@ -16,6 +18,7 @@ pub(crate) use factory_hooks::{
   d3d11_create_device_and_swapchain_hook, d3d11_create_device_hook, dxgi_create_factory_hook,
   dxgi_create_factory1_hook, dxgi_create_factory2_hook
 };
+pub(crate) use late_capture::{eligible as late_capture_eligible, probe_and_arm, publish_eligible};
 pub(crate) use resources::{DX11Swapchain, Dx11RenderResources, ResizeBegin, ResizeGate};
 pub(crate) use swapchain_hooks::{create_swapchain_for_hwnd_hook, create_swapchain_hook};
 pub(crate) use swapchain_hooks::{dxgi_present_hook, dxgi_release_hook, dxgi_resize_buffers_hook};

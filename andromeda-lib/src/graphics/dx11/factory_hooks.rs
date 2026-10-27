@@ -21,7 +21,12 @@ use windows::{
 };
 use windows_core::{IUnknown, Interface};
 
-use super::{continuations::*, swapchain_hooks, targets::next_swapchain_creation_ticket};
+use super::{
+  continuations::*,
+  creation_handoff::{CreationGuard, drain_creation_handoffs},
+  late_capture::ProbeScope,
+  swapchain_hooks
+};
 use crate::{
   exports::{CreateSwapChainFn, CreateSwapChainForHwndFn, DXGICreateFactory2Fn, DXGICreateFactoryFn},
   hooks::{enable_vtable_method, hook_vtable_method}
@@ -118,6 +123,23 @@ pub(crate) unsafe extern "system" fn d3d11_create_device_and_swapchain_hook(
     .d3d11_create_device_and_sc
     .get()
     .expect("orig D3D11CreateDeviceAndSwapChain missing");
+  if ProbeScope::active() {
+    return orig(
+      p_adapter,
+      driver_type,
+      software,
+      flags,
+      p_feature_levels,
+      feature_levels,
+      sdk_version,
+      p_swap_chain_desc,
+      pp_swap_chain,
+      pp_device,
+      p_feature_level,
+      pp_immediate_context
+    );
+  }
+  let handoff = CreationGuard::enter(pp_swap_chain.cast());
   let hr = orig(
     p_adapter,
     driver_type,
@@ -132,9 +154,8 @@ pub(crate) unsafe extern "system" fn d3d11_create_device_and_swapchain_hook(
     p_feature_level,
     pp_immediate_context
   );
-  if hr.is_ok() && !pp_swap_chain.is_null() && !(*pp_swap_chain).is_null() {
-    let _ = swapchain_hooks::on_swapchain_created(*pp_swap_chain, next_swapchain_creation_ticket());
-  }
+  unsafe { handoff.complete(hr) };
+  unsafe { drain_creation_handoffs() };
   hr
 }
 /// Called once when you intercept CreateDXGIFactory[1/2]
@@ -318,7 +339,7 @@ pub(crate) unsafe extern "system" fn dxgi_create_factory_hook(
     .expect("orig CreateFactory not found");
   let hr = unsafe { orig(riid, pp_factory) };
 
-  if hr.is_ok() && !pp_factory.is_null() {
+  if !ProbeScope::active() && hr.is_ok() && !pp_factory.is_null() {
     let factory = *pp_factory as *mut IDXGIFactory;
     info!("[HOOK] Factory created - waiting for swapchain");
     match unsafe { install_dxgi_factory_hooks(factory) } {
@@ -343,7 +364,7 @@ pub(crate) unsafe extern "system" fn dxgi_create_factory1_hook(
     .expect("orig CreateFactory1 not found");
   let hr = unsafe { orig(riid, pp_factory) };
 
-  if hr.is_ok() && !pp_factory.is_null() {
+  if !ProbeScope::active() && hr.is_ok() && !pp_factory.is_null() {
     let factory = *pp_factory as *mut IDXGIFactory;
     info!("[HOOK] Factory created - waiting for swapchain");
     match unsafe { install_dxgi_factory_hooks(factory) } {
@@ -369,7 +390,7 @@ pub(crate) unsafe extern "system" fn dxgi_create_factory2_hook(
     .expect("orig CreateFactory2 not found");
   let hr = unsafe { orig(flags, riid, pp_factory) };
 
-  if hr.is_ok() && !pp_factory.is_null() {
+  if !ProbeScope::active() && hr.is_ok() && !pp_factory.is_null() {
     let factory = *pp_factory as *mut IDXGIFactory;
     info!("[HOOK] Factory created - waiting for swapchain");
     match unsafe { install_dxgi_factory_hooks(factory) } {
