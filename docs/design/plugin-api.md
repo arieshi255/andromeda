@@ -82,6 +82,8 @@ The current implementation exposes `common.runtime`, `common.memory`,
 generated Rust native access and the accepted bounded `game.ffxiv.native` table
 are profile-gated until the adapter admits an exact reviewed profile matching
 the authoritative source metadata. No fake game fingerprint or API is supplied.
+The accepted lifecycle-event boundary and Phase 1/2 status are documented in
+the [plugin lifecycle events design](plugin-lifecycle-events.md).
 The directory is a flat
 deployment root: rename the example manifests to `c.json` and `rust.json`
 when copying them alongside their uniquely

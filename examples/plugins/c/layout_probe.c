@@ -1,6 +1,7 @@
 #include <stddef.h>
 
 #include "andromeda.h"
+#include "andromeda_lifecycle.h"
 
 _Static_assert(sizeof(AnHeader) == 12, "AnHeader size");
 _Static_assert(_Alignof(AnHeader) == 4, "AnHeader alignment");
@@ -21,6 +22,33 @@ _Static_assert(sizeof(AnMemoryV1) == 40, "AnMemoryV1 size");
 _Static_assert(offsetof(AnMemoryV1, query) == 16, "AnMemoryV1 query offset");
 _Static_assert(sizeof(AnScanV1) == 40, "AnScanV1 size");
 _Static_assert(offsetof(AnScanV1, scan) == 32, "AnScanV1 scan offset");
+
+_Static_assert(sizeof(AnSubscription) == 16, "AnSubscription size");
+_Static_assert(_Alignof(AnSubscription) == 8, "AnSubscription alignment");
+_Static_assert(offsetof(AnSubscription, session_generation) == 0, "AnSubscription session offset");
+_Static_assert(offsetof(AnSubscription, slot) == 8, "AnSubscription slot offset");
+_Static_assert(offsetof(AnSubscription, generation) == 12, "AnSubscription generation offset");
+_Static_assert(sizeof(AnLifecycleStateV1) == 56, "AnLifecycleStateV1 size");
+_Static_assert(_Alignof(AnLifecycleStateV1) == 8, "AnLifecycleStateV1 alignment");
+_Static_assert(offsetof(AnLifecycleStateV1, header) == 0, "AnLifecycleStateV1 header offset");
+_Static_assert(offsetof(AnLifecycleStateV1, reserved) == 12, "AnLifecycleStateV1 reserved offset");
+_Static_assert(offsetof(AnLifecycleStateV1, runtime_generation) == 16, "AnLifecycleStateV1 runtime offset");
+_Static_assert(offsetof(AnLifecycleStateV1, session_generation) == 24, "AnLifecycleStateV1 session offset");
+_Static_assert(offsetof(AnLifecycleStateV1, sequence) == 32, "AnLifecycleStateV1 sequence offset");
+_Static_assert(offsetof(AnLifecycleStateV1, readiness_bits) == 40, "AnLifecycleStateV1 readiness offset");
+_Static_assert(offsetof(AnLifecycleStateV1, capability_revision) == 48, "AnLifecycleStateV1 capability offset");
+_Static_assert(sizeof(AnSubscriptionStateV1) == 16, "AnSubscriptionStateV1 size");
+_Static_assert(_Alignof(AnSubscriptionStateV1) == 4, "AnSubscriptionStateV1 alignment");
+_Static_assert(offsetof(AnSubscriptionStateV1, header) == 0, "AnSubscriptionStateV1 header offset");
+_Static_assert(offsetof(AnSubscriptionStateV1, flags) == 12, "AnSubscriptionStateV1 flags offset");
+_Static_assert(sizeof(AnLifecycleV1) == 56, "AnLifecycleV1 size");
+_Static_assert(_Alignof(AnLifecycleV1) == 8, "AnLifecycleV1 alignment");
+_Static_assert(offsetof(AnLifecycleV1, header) == 0, "AnLifecycleV1 header offset");
+_Static_assert(offsetof(AnLifecycleV1, snapshot) == 16, "AnLifecycleV1 snapshot offset");
+_Static_assert(offsetof(AnLifecycleV1, subscribe) == 24, "AnLifecycleV1 subscribe offset");
+_Static_assert(offsetof(AnLifecycleV1, unsubscribe) == 32, "AnLifecycleV1 unsubscribe offset");
+_Static_assert(offsetof(AnLifecycleV1, quiescence) == 40, "AnLifecycleV1 quiescence offset");
+_Static_assert(offsetof(AnLifecycleV1, release) == 48, "AnLifecycleV1 release offset");
 
 int main(void)
 {

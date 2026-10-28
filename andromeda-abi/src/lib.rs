@@ -9,6 +9,7 @@ use core::ffi::c_void;
 use core::mem::{offset_of, size_of};
 use core::ptr;
 
+pub mod lifecycle;
 pub mod native;
 
 pub const ABI_MAJOR: u32 = 1;
