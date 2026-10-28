@@ -1,6 +1,7 @@
 pub(super) use andromeda_abi::{
   AnHeader, AnHostV1, AnPluginFrameFn, AnPluginStartFn, AnPluginStopFn, AnRuntimeV1, AnStatus
 };
+use andromeda_common::lifecycle::LifecycleSession;
 use serde::Deserialize;
 pub(super) use std::{
   collections::{HashMap, VecDeque},
@@ -132,7 +133,8 @@ pub(super) struct Manager {
   pub(super) inventory: HashMap<String, PluginView>,
   pub(super) disable_requests: VecDeque<String>,
   pub(super) render_owner: Option<ThreadId>,
-  pub(super) restart_notice_pending: bool
+  pub(super) restart_notice_pending: bool,
+  pub(super) render_owner_restart_latched: bool
 }
 
 impl Manager {
@@ -143,7 +145,8 @@ impl Manager {
       inventory: HashMap::new(),
       disable_requests: VecDeque::new(),
       render_owner: None,
-      restart_notice_pending: false
+      restart_notice_pending: false,
+      render_owner_restart_latched: false
     }
   }
 }
@@ -154,6 +157,8 @@ pub(super) struct Session {
   pub(super) context_addr: usize,
   pub(super) host_addr: usize,
   pub(super) runtime_addr: usize,
+  pub(super) lifecycle: LifecycleSession,
+  pub(super) lifecycle_interest: AtomicBool,
   pub(super) owner: Mutex<Option<ThreadId>>
 }
 
@@ -172,6 +177,7 @@ impl Session {
 
   pub(super) fn revoke(&self) {
     self.revoked.store(true, Ordering::Release);
+    self.lifecycle.revoke();
     crate::plugins::common_api::revoke_session(self.id);
   }
 
@@ -185,6 +191,14 @@ impl Session {
 
   pub(super) fn owned_by(&self, owner: ThreadId) -> bool {
     *self.owner.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) == Some(owner)
+  }
+
+  pub(super) fn mark_lifecycle_interest(&self) {
+    self.lifecycle_interest.store(true, Ordering::Release);
+  }
+
+  pub(super) fn lifecycle_interest(&self) -> bool {
+    self.lifecycle_interest.load(Ordering::Acquire)
   }
 }
 

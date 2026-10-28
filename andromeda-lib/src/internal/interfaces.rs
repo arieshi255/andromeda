@@ -6,7 +6,7 @@ use crate::{
   graphics::dx11::{
     DX11Swapchain, acknowledge_thread_host_retirement, candidate_dx11_target, find_dx11, thread_host_needs_retirement
   },
-  ui::UiHost
+  ui::{FrameCompletion, UiHost}
 };
 
 thread_local! { static UI_HOST: RefCell<Option<UiHost>> = const { RefCell::new(None) }; }
@@ -146,14 +146,15 @@ pub(crate) unsafe fn render_on_present_thread(target: Arc<DX11Swapchain>, flags:
       }
     };
     let input = crate::platform::win32::take_input(target.hwnd);
-    if host
-      .frame(input, Some(rtv), |ctx| {
-        crate::ui::main_window::draw(ctx);
-        crate::plugins::draw_plugins(ctx);
-      })
-      .is_err()
-    {
-      host.reset_device();
+    match host.frame(input, Some(rtv), |ctx| {
+      crate::ui::main_window::draw(ctx);
+      crate::plugins::draw_plugins(ctx);
+    }) {
+      Ok(completion) => crate::ui::report_frame_completion(completion),
+      Err(_) => {
+        crate::ui::report_frame_completion(FrameCompletion::Error);
+        host.reset_device();
+      }
     }
   });
 }

@@ -1,0 +1,9 @@
+{
+  "id": "andromeda.phase2.callback-fail.c",
+  "name": "Phase 2 callback-failure C fixture",
+  "binary": "phase2_callback_fail.dll",
+  "abi_major": 1,
+  "required_interfaces": [
+    { "name": "common.lifecycle", "major": 1, "min_minor": 0, "min_size": 56 }
+  ]
+}

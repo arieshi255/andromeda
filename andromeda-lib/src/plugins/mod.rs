@@ -5,6 +5,7 @@ mod loader;
 pub use inventory::{PluginState, PluginView};
 pub(crate) use loader::notify_render_owner_change;
 pub use loader::{draw_plugins, installed_plugins, request_disable, stage_directory};
+pub(crate) use loader::{lifecycle_event_active, publish_host_init_complete, publish_render_available};
 
 pub(crate) fn common_services() -> &'static andromeda_common::services::CommonServices {
   common_api::services()

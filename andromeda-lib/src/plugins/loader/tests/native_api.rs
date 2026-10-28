@@ -377,8 +377,8 @@ fn actual_host_query_negotiates_two_namespaces_and_enforces_session_wire_admissi
     "published provider code must be retained"
   );
 
-  let session_a = create_session();
-  let session_b = create_session();
+  let session_a = create_session().expect("session creation");
+  let session_b = create_session().expect("session creation");
   let alpha = query_native(&session_a, ALPHA_NAMESPACE);
   let beta = query_native(&session_a, BETA_NAMESPACE);
   assert_ne!(alpha.interface_token, beta.interface_token);
@@ -545,7 +545,7 @@ fn actual_revoke_does_not_block_admitted_dispatch_and_cached_context_is_denied()
   reset_test_state();
   let barrier = DispatchBarrier::new();
   let adapter = install_native_fixture(Some(barrier.clone()));
-  let session = create_session();
+  let session = create_session().expect("session creation");
   let alpha = query_native(&session, ALPHA_NAMESPACE);
   let context = open_native(alpha, &session);
   let table = *alpha;
@@ -596,7 +596,7 @@ fn endpoint_callback_can_reenter_close_and_revoke_without_deadlock() {
   let _lock = TEST_LOCK.lock().unwrap();
   reset_test_state();
   let adapter = install_native_fixture(None);
-  let session = create_session();
+  let session = create_session().expect("session creation");
   let alpha = query_native(&session, ALPHA_NAMESPACE);
   let context = open_native(alpha, &session);
   adapter

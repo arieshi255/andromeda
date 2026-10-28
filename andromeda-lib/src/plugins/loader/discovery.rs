@@ -207,7 +207,22 @@ pub(super) fn load_worker(path: PathBuf) {
       }
     };
     update_inventory(&key, PluginState::Loading, None, Some(true));
-    let session = create_session();
+    let session = match create_session() {
+      Ok(session) => session,
+      Err(status) => {
+        update_inventory(
+          &key,
+          PluginState::Failed,
+          Some(format!("lifecycle session binding failed: status {status}")),
+          Some(true)
+        );
+        log_message(format!(
+          "plugin {} retained resident after lifecycle session binding failure: status {status}",
+          manifest.id
+        ));
+        continue;
+      }
+    };
     lock_manager().pending.push_back(LoadedCandidate {
       manifest,
       module,

@@ -1,6 +1,7 @@
 use std::{ffi::c_void, mem::size_of, sync::Arc};
 
 use andromeda_abi::{ABI_MAJOR, ABI_MINOR, AN_STATUS_REVOKED, AnHeader, AnHostV1, AnRuntimeV1, AnStatus, AnStr};
+use andromeda_common::lifecycle::LifecycleRuntime;
 
 use super::{
   interfaces::{host_log, host_query},
@@ -33,7 +34,11 @@ pub(crate) fn session_runtime_access() -> Arc<dyn crate::adapters::SessionRuntim
   Arc::new(SessionBridge)
 }
 
-pub(super) fn create_session() -> Arc<Session> {
+pub(super) fn create_session() -> Result<Arc<Session>, AnStatus> {
+  #[cfg(test)]
+  if TEST_SESSION_CREATION_FAILURE.swap(false, Ordering::AcqRel) {
+    return Err(andromeda_abi::AN_STATUS_FAULT);
+  }
   let id = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
   let runtime = Box::leak(Box::new(AnRuntimeV1 {
     header: AnHeader {
@@ -67,16 +72,29 @@ pub(super) fn create_session() -> Arc<Session> {
     ptr: runtime_metadata.human_version_ptr as *const u8,
     len: runtime_metadata.human_version_len
   };
+  let lifecycle = LifecycleRuntime::new()
+    .open_session_with_context(id, context as *mut SessionContext as *mut c_void)
+    .map_err(|error| error.0)?;
   let session = Arc::new(Session {
     id,
     revoked: AtomicBool::new(false),
     context_addr: context as *mut SessionContext as usize,
     host_addr: host as *mut AnHostV1 as usize,
     runtime_addr: runtime as *mut AnRuntimeV1 as usize,
+    lifecycle,
+    lifecycle_interest: AtomicBool::new(false),
     owner: Mutex::new(None)
   });
   lock_sessions().insert(session.context_addr, session.clone());
-  session
+  Ok(session)
+}
+
+#[cfg(test)]
+static TEST_SESSION_CREATION_FAILURE: AtomicBool = AtomicBool::new(false);
+
+#[cfg(test)]
+pub(super) fn fail_next_session_creation() {
+  TEST_SESSION_CREATION_FAILURE.store(true, Ordering::Release);
 }
 
 pub(super) fn lookup_session(context: *mut c_void) -> Option<Arc<Session>> {

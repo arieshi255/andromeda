@@ -80,7 +80,9 @@ pub(super) unsafe fn host_query_impl(
   let Ok(name) = copy_host_string(name) else {
     return AN_STATUS_INVALID_ARGUMENT;
   };
-  let _ = session;
+  if name == "common.lifecycle" {
+    session.mark_lifecycle_interest();
+  }
   match crate::adapters::query_interface(context, &name, requested_major, min_minor, min_size) {
     Ok(table) => {
       unsafe { *output = table };

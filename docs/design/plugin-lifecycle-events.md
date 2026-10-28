@@ -1,7 +1,7 @@
 # Plugin lifecycle events
 
-Status: **Phase 1 ABI and bounded common-owner handoff implemented; Phase 2
-integration and Phase 3 game producers are not implemented.** This document is
+Status: **Phase 2 host integration is implemented and committed; Phase 3 game
+producers are not implemented.** This document is
 the tracked specification and production handoff. Local review records live in
 `.slim/deepwork/plugin-lifecycle-events/`; those ignored audit artifacts are not
 required to consume the public header or understand this contract.
@@ -19,11 +19,13 @@ table entries are mandatory. The accepted Windows x64 layouts are subscription
 16/8, lifecycle state 56/8, subscription state 16/4, and table 56/8, with
 table function offsets 16, 24, 32, 40, and 48.
 
-Phase 1 uses controlled fixture publication only. Shipping interface discovery
-does **not** advertise `common.lifecycle` yet. Phase 2 owns table advertisement,
-host startup integration, render-readiness wiring, loader/session dispatch,
-registry ownership, and real-manager fixtures. Async activation, a dependency
-scheduler, and an entry-thread change are deferred.
+Phase 1 used controlled fixture publication only. Phase 2 advertises
+`common.lifecycle` through existing version/size-checked discovery, binds the
+canonical session context before entry/start, publishes factual startup/render
+milestones, and dispatches lifecycle callbacks through the selected render
+owner. Its durable owner-replacement restart fence covers every pending
+consumer, including optional entry-time consumers. Async activation, a
+dependency scheduler, and an entry-thread change remain deferred.
 
 ## State, delivery, and ownership
 
@@ -55,7 +57,7 @@ must scope or drop the pass after completion or error: receiving `None` does
 not itself destroy a still-live pass. Guard destruction releases the gate
 without waiting or invoking plugin cleanup.
 
-Phase 2 must serialize callbacks non-reentrantly on the selected render owner, with
+Phase 2 serializes callbacks non-reentrantly on the selected render owner, with
 no host lock held and no UI/frame token or UI scope supplied. Snapshot,
 registration, and cleanup are documented worker-context operations; callback
 delivery requires a successful eligible render pass, so no `Present` means no
@@ -95,13 +97,13 @@ payload startup after initialization decisions, not external bootstrap status.
 `RENDER_AVAILABLE` is sticky and means the first successfully completed,
 non-reentrant eligible UI pass. Neither bit claims game-world readiness,
 displayed pixels, or a game update-thread observation. Unknown future bits are
-ignored by clients. Capability revision belongs to the future Phase 2 registry
-publisher and changes only on actual availability changes; provider admission
-closes before downgrade publication.
+ignored by clients. The Phase 2 registry publisher changes capability revision
+only on actual availability changes; provider admission closes before downgrade
+publication.
 
 ## FFXIV/Dalamud boundary (future Phase 3)
 
-No FFXIV event behavior is implemented in this Phase 1 handoff, and no new
+No FFXIV event behavior is implemented in this Phase 1/2 handoff, and no new
 example is part of this deliverable. The source basis and qualifications are
 recorded in
 `.slim/deepwork/plugin-lifecycle-events/dalamud-ffxiv-events.md` and
@@ -128,6 +130,21 @@ resynchronization before claiming delivery semantics. It must not infer Login fr
 time zero, or unverified polling. The optional `ffxiv_login`/`ffxiv_logout`
 producer and its example remain Phase 3 work.
 
+## Phase 2 evidence and known limits
+
+Phase 2 host evidence and bounded remediation are recorded in
+`.slim/deepwork/plugin-lifecycle-events/gate2-final.md` and
+`.slim/deepwork/plugin-lifecycle-events/phase2-final-remediation.md`.
+The accepted parent artifact
+`target/plugin-lifecycle/phase2/parent-child-proof/lib-full-with-fixture-corrected.log`
+shows 111 configured tests passing, actual C-fixture execution, both required
+child bodies running one test each, and rejection of the zero-test negative
+control. The standard C fixture exercises entry, start-time lifecycle
+discovery/subscription, lifecycle callbacks, render frames, UI denial during
+callbacks, and stop cleanup through the real loader manager. No FFXIV/game
+producer, native Windows execution, live-game execution, or safe DLL unload
+claim is made.
+
 ## Evidence and known limits
 
 Gate 1's accepted evidence is summarized by
@@ -137,12 +154,29 @@ real-C-DLL header exercise, and the unchanged ABI suite's seven Rust tests plus
 C layout probe. The parent phase-1 ABI evidence is in
 `.slim/deepwork/plugin-lifecycle-events/phase1-abi.md`.
 
-One nonblocking qualification remains: `tests.rs:940–980` drains after an
-earlier pass has consumed one registration, so it is not an independent proof
-of skipping a still-pending second candidate. Phase 2 real-manager tests must
-positively cover per-callback disable/quarantine, ordering and thread rules,
-late readiness, no-Present delivery, start failure, self-cancel, stop/revocation,
-and render-owner replacement; the `step` seam is the required integration
-surface. MSVC, native Windows execution, live FFXIV execution, native-fault
-recovery, safe DLL unload, and game-event behavior were not executed or
-established.
+The accepted Gate 2 qualifications are intentionally bounded:
+
+- Publication workers overlap within each operation kind, not across
+  capability and milestone kinds; mixed-kind serialization is supported by the
+  shared-mutex source proof, not directly demonstrated by a concurrent test.
+- Repeated milestone no-op behavior is tested; registry query/no-op revision
+  behavior is supported by call-site inspection, not a dedicated assertion.
+- Completion tests exercise the production-shared typed decision, not native
+  `UiHost` or DX11 execution.
+- The stop test publishes after disable is requested but before stop executes.
+  It demonstrates pending cancellation and continuing control delivery, not a
+  fresh publication after completed stop or a raw stopped-entry reassertion.
+  Close-before-stop source ordering and the retained `Disabled` assertion
+  remain the supporting evidence.
+- C ordering counters do not independently mark start-return completion, and
+  thread comparisons are pairwise; host source establishes post-return
+  activation and selected-owner serialization.
+- Binding-failure evidence proves continued discovery/staging, not healthy
+  activation of a later pending candidate.
+
+The earlier zero-test child result was invalid; the corrected parent proof is
+the accepted evidence. The focused Phase 2 commit must exclude mixed unrelated
+cursor/settings hunks in `andromeda-lib/src/lib.rs` and preserve all unrelated
+work. MSVC, native Windows execution, live FFXIV/DX11 execution, displayed
+pixels, native-fault recovery, safe DLL unload, preemption, and game-event
+behavior are not established.

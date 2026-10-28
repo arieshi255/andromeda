@@ -59,6 +59,7 @@ pub(crate) fn notify_render_owner_change(previous: ThreadId, replacement: Thread
     } else {
       manager.render_owner = Some(replacement);
       manager.restart_notice_pending = true;
+      manager.render_owner_restart_latched = true;
       let mut sessions_to_revoke = Vec::new();
       let mut inventory_updates = Vec::new();
       for record in manager.plugins.values_mut() {

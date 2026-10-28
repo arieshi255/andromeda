@@ -4,6 +4,7 @@ mod egui_backend;
 mod exports;
 mod graphics;
 mod hooks;
+mod host_publication;
 mod internal;
 mod platform;
 mod plugins;
@@ -150,11 +151,13 @@ fn inject_andromeda_entrypoint_impl(startup_config: StartupConfig) -> bool {
       match unsafe { probe_and_arm() } {
         Ok(true) => {
           publish_eligible();
+          plugins::publish_host_init_complete();
           debug_assert!(late_capture_eligible());
           true
         }
         Ok(false) => {
           warn!("DX11 late capture is unavailable; early export interception remains active");
+          plugins::publish_host_init_complete();
           true
         }
         Err(error) => {

@@ -250,7 +250,7 @@ fn selected_fixture_adapter_publishes_and_revokes_a_real_plugin_interface() {
   );
   assert_eq!(FIXTURE_FACTORY_PREPARES.load(Ordering::Acquire), 1);
 
-  let session = create_session();
+  let session = create_session().expect("session creation");
   let mut output = ptr::null();
   assert_eq!(
     unsafe {
@@ -316,7 +316,7 @@ fn selected_fixture_adapter_publishes_and_revokes_a_real_plugin_interface() {
   );
   assert!(malformed.is_null());
 
-  let race_session = create_session();
+  let race_session = create_session().expect("session creation");
   let mut race_output = 1usize as *const c_void;
   assert_eq!(
     unsafe {
@@ -372,7 +372,7 @@ fn selected_fixture_adapter_publishes_and_revokes_a_real_plugin_interface() {
       _handle: 0x77,
       entry: EntryAddress(mock_entry as usize)
     },
-    session: create_session(),
+    session: create_session().expect("session creation"),
     inventory_key: format!("test:{id}")
   };
   activate_candidate(candidate);
@@ -497,7 +497,7 @@ fn adapter_hook_failure_isolated_for_error_and_panic() {
       crate::plugins::session_runtime_access()
     );
 
-    let session = create_session();
+    let session = create_session().expect("session creation");
     let mut output = ptr::null();
     assert_eq!(
       unsafe {

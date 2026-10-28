@@ -12,6 +12,7 @@ use andromeda_common::adapters::{
   ActiveAdapter, AdapterFactory, AdapterServices, BuildIdentity, GameId, GameRequirement, InterfaceProvider,
   InterfaceTable, ProbeResult, ProcessObservation, SessionAccess
 };
+use andromeda_common::lifecycle::LifecycleRuntime;
 
 use super::SessionRuntimeAccess;
 
@@ -42,6 +43,8 @@ struct State {
   #[allow(dead_code)]
   retired_providers: Vec<Arc<dyn InterfaceProvider>>,
   retired_factories: Vec<Arc<dyn AdapterFactory>>,
+  capability_revision: u64,
+  publication: Option<&'static crate::host_publication::HostPublicationCoordinator>,
   diagnostics: Vec<String>
 }
 
@@ -53,7 +56,10 @@ static GLOBAL: OnceLock<Arc<AdapterRegistry>> = OnceLock::new();
 static INITIALIZED: OnceLock<()> = OnceLock::new();
 
 impl AdapterRegistry {
-  fn new(common: HashMap<InterfaceKey, Published>) -> Self {
+  fn new(
+    common: HashMap<InterfaceKey, Published>,
+    publication: Option<&'static crate::host_publication::HostPublicationCoordinator>
+  ) -> Self {
     Self {
       state: Mutex::new(State {
         factories: Vec::new(),
@@ -64,6 +70,8 @@ impl AdapterRegistry {
         retired_adapters: Vec::new(),
         retired_providers: Vec::new(),
         retired_factories: Vec::new(),
+        capability_revision: 0,
+        publication,
         diagnostics: Vec::new()
       })
     }
@@ -226,6 +234,8 @@ impl AdapterRegistry {
     }
     state.interfaces = merged;
     state.selected = Some(adapter);
+    drop(state);
+    self.bump_capability_revision();
     Ok(())
   }
 
@@ -250,6 +260,20 @@ impl AdapterRegistry {
     self.retain_adapter(adapter);
   }
 
+  fn bump_capability_revision(&self) {
+    let Some(publication) = self.state.lock().ok().and_then(|state| state.publication) else {
+      return;
+    };
+    match publication.publish_capability_change() {
+      Ok(revision) => {
+        if let Ok(mut state) = self.state.lock() {
+          state.capability_revision = revision;
+        }
+      }
+      Err(status) => self.record(format!("capability revision publication failed: status {status}"))
+    }
+  }
+
   fn query(
     &self,
     context: *mut c_void,
@@ -258,6 +282,9 @@ impl AdapterRegistry {
     min_minor: u32,
     min_size: u32
   ) -> Result<*const c_void, AnStatus> {
+    if name == "ui.immediate" && crate::plugins::lifecycle_event_active() {
+      return Err(andromeda_abi::AN_STATUS_NOT_READY);
+    }
     let provider = {
       let state = self.state.lock().map_err(|_| andromeda_abi::AN_STATUS_NOT_READY)?;
       if let Some(publication) = state.interfaces.get(&InterfaceKey {
@@ -354,6 +381,7 @@ impl AdapterRegistry {
     };
     if let Some(selected) = selected {
       self.deactivate_and_retain(selected);
+      self.bump_capability_revision();
     }
     self.record(diagnostic);
   }
@@ -376,6 +404,7 @@ impl AdapterRegistry {
     };
     if let Some(old) = old {
       self.deactivate_and_retain(old);
+      self.bump_capability_revision();
     }
   }
 }
@@ -439,6 +468,18 @@ fn common_publications(sessions: Arc<dyn SessionRuntimeAccess>) -> HashMap<Inter
   );
   common.insert(
     InterfaceKey {
+      namespace: "common.lifecycle".to_string(),
+      major: andromeda_abi::lifecycle::LIFECYCLE_ABI_MAJOR
+    },
+    Published {
+      provider: Arc::new(StaticProvider {
+        sessions: common_sessions.clone(),
+        pointer: LifecycleRuntime::new().bridge().table() as *const _ as usize
+      })
+    }
+  );
+  common.insert(
+    InterfaceKey {
       namespace: "ui.immediate".to_string(),
       major: ABI_MAJOR
     },
@@ -482,7 +523,12 @@ pub(crate) fn initialize(
   sessions: Arc<dyn SessionRuntimeAccess>
 ) -> Arc<AdapterRegistry> {
   let registry = GLOBAL
-    .get_or_init(|| Arc::new(AdapterRegistry::new(common_publications(sessions))))
+    .get_or_init(|| {
+      Arc::new(AdapterRegistry::new(
+        common_publications(sessions),
+        Some(crate::host_publication::production())
+      ))
+    })
     .clone();
   if INITIALIZED.set(()).is_err() {
     registry.record("duplicate production adapter initialization ignored".to_string());
@@ -502,9 +548,10 @@ pub(crate) fn query_interface(
 ) -> Result<*const c_void, AnStatus> {
   let registry = GLOBAL
     .get_or_init(|| {
-      Arc::new(AdapterRegistry::new(common_publications(
-        crate::plugins::session_runtime_access()
-      )))
+      Arc::new(AdapterRegistry::new(
+        common_publications(crate::plugins::session_runtime_access()),
+        Some(crate::host_publication::production())
+      ))
     })
     .clone();
   registry.query(context, name, requested_major, min_minor, min_size)
@@ -545,8 +592,13 @@ pub(crate) fn install_test_factory(
   sessions: Arc<dyn SessionRuntimeAccess>
 ) {
   let registry = GLOBAL
-    .get_or_init(|| Arc::new(AdapterRegistry::new(common_publications(sessions))))
+    .get_or_init(|| Arc::new(AdapterRegistry::new(common_publications(sessions), None)))
     .clone();
+  // Test factories are local fixtures. They must not advance the
+  // process-resident lifecycle publication coordinator.
+  if let Ok(mut state) = registry.state.lock() {
+    state.publication = None;
+  }
   disable_selected();
   registry.register_factories(vec![factory]);
   registry.select(&observation, &services);
@@ -667,7 +719,7 @@ mod tests {
           hooks: Arc::new(AtomicU32::new(0))
         })
       });
-      let registry = AdapterRegistry::new(HashMap::new());
+      let registry = AdapterRegistry::new(HashMap::new(), None);
       registry.register_factories(if reverse { vec![second, first] } else { vec![first, second] });
       let services = AdapterServices::new(CommonServices::new(), Arc::new(NoopSession), Arc::new(NoopUi));
       registry.select(
@@ -700,7 +752,7 @@ mod tests {
       deactivations: Arc::new(AtomicU32::new(0)),
       hooks: hooks.clone()
     });
-    let registry = AdapterRegistry::new(HashMap::new());
+    let registry = AdapterRegistry::new(HashMap::new(), None);
     registry.register_factories(vec![Arc::new(FakeFactory { id, adapter })]);
     let services = AdapterServices::new(CommonServices::new(), Arc::new(NoopSession), Arc::new(NoopUi));
     registry.select(
@@ -712,6 +764,7 @@ mod tests {
       },
       &services
     );
+    assert_eq!(registry.state.lock().unwrap().capability_revision, 0);
     assert_eq!(registry.install_selected_hooks_inner(), Ok(()));
     assert_eq!(registry.install_selected_hooks_inner(), Ok(()));
     assert_eq!(hooks.load(Ordering::Relaxed), 1);

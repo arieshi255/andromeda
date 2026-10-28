@@ -1,4 +1,5 @@
 use super::{catalog::*, discovery::*, dispatch::*, interfaces::*, model::*, native_loader::*, session::*};
+use andromeda_abi::lifecycle::{AnLifecycleStateV1, AnSubscription};
 use andromeda_abi::{
   ABI_MAJOR, ABI_MINOR, AN_OK, AN_STATUS_FAULT, AN_STATUS_INVALID_ARGUMENT, AN_STATUS_NOT_FOUND, AN_STATUS_NOT_READY,
   AN_STATUS_REVOKED, AN_STATUS_STALE, AN_STATUS_VERSION, AnHeader, AnHostV1, AnMemoryV1, AnPluginFrameFn,
@@ -8,6 +9,7 @@ use andromeda_common::adapters::{
   ActiveAdapter, AdapterFactory, AdapterServices, BuildIdentity, GameId, GameRequirement, InterfaceProvider,
   InterfacePublication, InterfaceTable, ProbeResult, ProcessObservation, SessionAccess
 };
+use andromeda_common::lifecycle::LifecycleRuntime;
 use std::sync::atomic::{AtomicBool, AtomicI32};
 use std::sync::{Arc, Condvar, OnceLock};
 use std::{
@@ -15,16 +17,25 @@ use std::{
   mem::{MaybeUninit, offset_of},
   ptr
 };
+use windows::Win32::System::LibraryLoader::GetProcAddress;
+use windows::core::PCSTR;
 
 static MOCK_STARTS: AtomicU64 = AtomicU64::new(0);
+static MOCK_ENTRIES: AtomicU64 = AtomicU64::new(0);
 static MOCK_FRAMES: AtomicU64 = AtomicU64::new(0);
 static MOCK_STOPS: AtomicU64 = AtomicU64::new(0);
 static MOCK_FRAME_STATUS: AtomicI32 = AtomicI32::new(AN_OK);
 static MOCK_HOST_CALLS: AtomicU64 = AtomicU64::new(0);
+static START_FAIL_CALLBACKS: AtomicU64 = AtomicU64::new(0);
+static LIFECYCLE_A_CALLBACKS: AtomicU64 = AtomicU64::new(0);
+static LIFECYCLE_B_CALLBACKS: AtomicU64 = AtomicU64::new(0);
 static MOCK_REENTRANT_DRAW: AtomicBool = AtomicBool::new(false);
 static BLOCK_FRAME: AtomicBool = AtomicBool::new(false);
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 static FRAME_GATE: OnceLock<(Mutex<(bool, bool)>, Condvar)> = OnceLock::new();
+static LIFECYCLE_RENDER_THREAD: OnceLock<std::sync::mpsc::Sender<(egui::Context, std::sync::mpsc::Sender<()>)>> =
+  OnceLock::new();
+static LIFECYCLE_RENDER_THREAD_ID: OnceLock<std::thread::ThreadId> = OnceLock::new();
 
 #[repr(C, align(8))]
 struct AlignedOutput {
@@ -33,32 +44,84 @@ struct AlignedOutput {
 }
 
 fn reset_test_state() {
+  super::initialize_test_host();
   crate::adapters::reset_for_test();
   let mut manager = lock_manager();
-  manager.pending.clear();
+  for candidate in manager.pending.drain(..) {
+    candidate.session.revoke();
+  }
+  for record in manager.plugins.values() {
+    record.session.revoke();
+  }
+  drop(manager);
+  let mut manager = lock_manager();
   manager.plugins.clear();
   manager.inventory.clear();
   manager.disable_requests.clear();
   manager.render_owner = None;
   manager.restart_notice_pending = false;
+  manager.render_owner_restart_latched = false;
   drop(manager);
+  let sessions = lock_sessions().values().cloned().collect::<Vec<_>>();
+  for session in sessions {
+    session.revoke();
+  }
   lock_sessions().clear();
   crate::plugins::common_api::reset_test_counters();
   // Session ids are process-lifetime identities. Do not reset this counter:
   // the common-services singleton retains revoked ids permanently.
   MOCK_STARTS.store(0, Ordering::Relaxed);
+  MOCK_ENTRIES.store(0, Ordering::Relaxed);
   MOCK_FRAMES.store(0, Ordering::Relaxed);
   MOCK_STOPS.store(0, Ordering::Relaxed);
   MOCK_HOST_CALLS.store(0, Ordering::Relaxed);
   MOCK_REENTRANT_DRAW.store(false, Ordering::Relaxed);
   BLOCK_FRAME.store(false, Ordering::Relaxed);
   MOCK_FRAME_STATUS.store(AN_OK, Ordering::Relaxed);
+  START_FAIL_CALLBACKS.store(0, Ordering::Relaxed);
+  LIFECYCLE_A_CALLBACKS.store(0, Ordering::Relaxed);
+  LIFECYCLE_B_CALLBACKS.store(0, Ordering::Relaxed);
   let (state, _) = FRAME_GATE.get_or_init(|| (Mutex::new((false, false)), Condvar::new()));
   *state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = (false, false);
 }
 
 fn draw_real_frame(context: &egui::Context) {
   let _ = context.run(egui::RawInput::default(), |context| draw_plugins(context));
+}
+
+fn draw_lifecycle_frame(context: &egui::Context) {
+  let sender = LIFECYCLE_RENDER_THREAD.get_or_init(|| {
+    let (commands, receiver) = std::sync::mpsc::channel::<(egui::Context, std::sync::mpsc::Sender<()>)>();
+    std::thread::Builder::new()
+      .name("andromeda-lifecycle-render-test".to_string())
+      .spawn(move || {
+        let _ = LIFECYCLE_RENDER_THREAD_ID.set(std::thread::current().id());
+        while let Ok((context, done)) = receiver.recv() {
+          let _ = context.run(egui::RawInput::default(), |context| draw_plugins(context));
+          let _ = done.send(());
+        }
+      })
+      .expect("lifecycle render test thread");
+    commands
+  });
+  let (done, finished) = std::sync::mpsc::channel();
+  sender.send((context.clone(), done)).expect("lifecycle render command");
+  finished.recv().expect("lifecycle render completion");
+}
+
+fn lifecycle_render_thread_id() -> std::thread::ThreadId {
+  *LIFECYCLE_RENDER_THREAD_ID.get().expect("lifecycle render owner")
+}
+
+unsafe fn fixture_getter<T>(record: &PluginRecord, name: &[u8]) -> T {
+  let address = unsafe {
+    GetProcAddress(
+      windows::Win32::Foundation::HMODULE(record.module._handle as *mut std::ffi::c_void),
+      PCSTR(name.as_ptr())
+    )
+  }
+  .expect("fixture export");
+  unsafe { std::mem::transmute_copy(&address) }
 }
 
 unsafe extern "C" fn mock_start(context: *mut c_void, host: *const AnHostV1) -> AnStatus {
@@ -85,6 +148,98 @@ unsafe extern "C" fn mock_start(context: *mut c_void, host: *const AnHostV1) -> 
   }
   MOCK_HOST_CALLS.fetch_add(2, Ordering::Relaxed);
   AN_OK
+}
+
+unsafe extern "C" fn start_failure_callback(_userdata: *mut c_void, _state: *const AnLifecycleStateV1) -> AnStatus {
+  START_FAIL_CALLBACKS.fetch_add(1, Ordering::Relaxed);
+  AN_OK
+}
+
+unsafe extern "C" fn mock_start_failure(context: *mut c_void, host: *const AnHostV1) -> AnStatus {
+  let host = unsafe { &*host };
+  let mut output = ptr::null();
+  let status = unsafe {
+    host.query_interface.expect("query interface")(
+      host.session_context,
+      an_str("common.lifecycle"),
+      ABI_MAJOR,
+      0,
+      size_of::<andromeda_abi::lifecycle::AnLifecycleV1>() as u32,
+      &mut output
+    )
+  };
+  if status != AN_OK || output.is_null() {
+    return AN_STATUS_FAULT;
+  }
+  let lifecycle = unsafe { &*(output as *const andromeda_abi::lifecycle::AnLifecycleV1) };
+  let mut subscription = AnSubscription::default();
+  let subscribe_status = unsafe {
+    lifecycle.subscribe.expect("subscribe")(
+      host.session_context,
+      Some(start_failure_callback),
+      context,
+      &mut subscription,
+      size_of::<AnSubscription>() as u32
+    )
+  };
+  if subscribe_status != AN_OK {
+    return AN_STATUS_FAULT;
+  }
+  AN_STATUS_FAULT
+}
+
+unsafe extern "C" fn lifecycle_a_callback(_userdata: *mut c_void, _state: *const AnLifecycleStateV1) -> AnStatus {
+  LIFECYCLE_A_CALLBACKS.fetch_add(1, Ordering::AcqRel);
+  request_disable("mock.lifecycle.b");
+  AN_OK
+}
+
+unsafe extern "C" fn lifecycle_b_callback(_userdata: *mut c_void, _state: *const AnLifecycleStateV1) -> AnStatus {
+  LIFECYCLE_B_CALLBACKS.fetch_add(1, Ordering::AcqRel);
+  AN_OK
+}
+
+unsafe fn subscribe_lifecycle(
+  context: *mut c_void,
+  host: *const AnHostV1,
+  callback: andromeda_abi::lifecycle::AnLifecycleCallbackFn
+) -> AnStatus {
+  let host = unsafe { &*host };
+  let mut output = ptr::null();
+  let status = unsafe {
+    host.query_interface.expect("query interface")(
+      host.session_context,
+      an_str("common.lifecycle"),
+      ABI_MAJOR,
+      0,
+      size_of::<andromeda_abi::lifecycle::AnLifecycleV1>() as u32,
+      &mut output
+    )
+  };
+  if status != AN_OK || output.is_null() {
+    return status;
+  }
+  let lifecycle = unsafe { &*(output as *const andromeda_abi::lifecycle::AnLifecycleV1) };
+  let mut subscription = AnSubscription::default();
+  unsafe {
+    lifecycle.subscribe.expect("subscribe")(
+      host.session_context,
+      Some(callback),
+      context,
+      &mut subscription,
+      size_of::<AnSubscription>() as u32
+    )
+  }
+}
+
+unsafe extern "C" fn mock_start_lifecycle_a(context: *mut c_void, host: *const AnHostV1) -> AnStatus {
+  MOCK_STARTS.fetch_add(1, Ordering::Relaxed);
+  unsafe { subscribe_lifecycle(context, host, lifecycle_a_callback) }
+}
+
+unsafe extern "C" fn mock_start_lifecycle_b(context: *mut c_void, host: *const AnHostV1) -> AnStatus {
+  MOCK_STARTS.fetch_add(1, Ordering::Relaxed);
+  unsafe { subscribe_lifecycle(context, host, lifecycle_b_callback) }
 }
 
 unsafe extern "C" fn mock_frame(context: *mut c_void, _frame: u64, _scope: u64) -> AnStatus {
@@ -136,6 +291,7 @@ unsafe extern "C" fn mock_entry(
   output: *mut c_void,
   capacity: u32
 ) -> AnStatus {
+  MOCK_ENTRIES.fetch_add(1, Ordering::Relaxed);
   if requested_major != ABI_MAJOR {
     return AN_STATUS_VERSION;
   }
@@ -178,6 +334,51 @@ unsafe extern "C" fn mock_entry(
     );
   }
   AN_OK
+}
+
+unsafe extern "C" fn mock_entry_start_failure(
+  requested_major: u32,
+  host: *const AnHeader,
+  output: *mut c_void,
+  capacity: u32
+) -> AnStatus {
+  let status = unsafe { mock_entry(requested_major, host, output, capacity) };
+  if status == AN_OK {
+    unsafe {
+      (*output.cast::<andromeda_abi::AnPluginV1>()).start = Some(mock_start_failure);
+    }
+  }
+  status
+}
+
+unsafe extern "C" fn mock_entry_lifecycle_a(
+  requested_major: u32,
+  host: *const AnHeader,
+  output: *mut c_void,
+  capacity: u32
+) -> AnStatus {
+  let status = unsafe { mock_entry(requested_major, host, output, capacity) };
+  if status == AN_OK {
+    unsafe {
+      (*output.cast::<andromeda_abi::AnPluginV1>()).start = Some(mock_start_lifecycle_a);
+    }
+  }
+  status
+}
+
+unsafe extern "C" fn mock_entry_lifecycle_b(
+  requested_major: u32,
+  host: *const AnHeader,
+  output: *mut c_void,
+  capacity: u32
+) -> AnStatus {
+  let status = unsafe { mock_entry(requested_major, host, output, capacity) };
+  if status == AN_OK {
+    unsafe {
+      (*output.cast::<andromeda_abi::AnPluginV1>()).start = Some(mock_start_lifecycle_b);
+    }
+  }
+  status
 }
 
 #[test]
@@ -233,7 +434,7 @@ fn descriptor_prefix_rejects_truncated_callback_and_accepts_same_major_tail() {
 fn session_queries_revoke_and_game_requirements_fail_closed() {
   let _lock = TEST_LOCK.lock().unwrap();
   reset_test_state();
-  let session = create_session();
+  let session = create_session().expect("session creation");
   let mut output = ptr::null();
   assert_eq!(
     unsafe {
@@ -279,7 +480,7 @@ fn session_queries_revoke_and_game_requirements_fail_closed() {
 fn host_strings_are_bounded_and_strict_utf8() {
   let _lock = TEST_LOCK.lock().unwrap();
   reset_test_state();
-  let session = create_session();
+  let session = create_session().expect("session creation");
   let invalid = AnStr {
     ptr: [0xff].as_ptr(),
     len: 1
@@ -395,7 +596,7 @@ fn active_frame_and_cooperative_disable_keep_module_and_stop_once() {
   MOCK_STOPS.store(0, Ordering::Relaxed);
   MOCK_FRAME_STATUS.store(AN_OK, Ordering::Relaxed);
   let id = format!("mock.lifecycle.{}", NEXT_SESSION_ID.load(Ordering::Relaxed));
-  let session = create_session();
+  let session = create_session().expect("session creation");
   activate_candidate(LoadedCandidate {
     manifest: PluginManifest {
       id: id.clone(),
@@ -475,7 +676,7 @@ fn frame_failure_quarantines_without_stop() {
   MOCK_STOPS.store(0, Ordering::Relaxed);
   MOCK_FRAME_STATUS.store(AN_STATUS_FAULT, Ordering::Relaxed);
   let id = format!("mock.quarantine.{}", NEXT_SESSION_ID.load(Ordering::Relaxed));
-  let session = create_session();
+  let session = create_session().expect("session creation");
   activate_candidate(LoadedCandidate {
     manifest: PluginManifest {
       id: id.clone(),
@@ -502,6 +703,97 @@ fn frame_failure_quarantines_without_stop() {
   MOCK_FRAME_STATUS.store(AN_OK, Ordering::Relaxed);
 }
 
+#[test]
+fn start_failure_cancels_lifecycle_subscription_without_delivery() {
+  let _lock = TEST_LOCK.lock().unwrap();
+  reset_test_state();
+  START_FAIL_CALLBACKS.store(0, Ordering::Relaxed);
+  LIFECYCLE_A_CALLBACKS.store(0, Ordering::Relaxed);
+  LIFECYCLE_B_CALLBACKS.store(0, Ordering::Relaxed);
+  let id = format!("mock.start-failure.{}", NEXT_SESSION_ID.load(Ordering::Relaxed));
+  let session = create_session().expect("session creation");
+  let mut candidate = mock_candidate(&id, 0x57);
+  candidate.module.entry = EntryAddress(mock_entry_start_failure as usize);
+  candidate.session = session.clone();
+  activate_candidate(candidate);
+  assert_eq!(START_FAIL_CALLBACKS.load(Ordering::Acquire), 0);
+  assert!(session.is_revoked());
+  let manager = lock_manager();
+  let record = manager.plugins.get(&id).expect("failed record retained");
+  assert_eq!(record.lifecycle, Lifecycle::Quarantined);
+  assert_eq!(record.stop_calls, 0);
+}
+
+#[cfg(windows)]
+#[test]
+fn fallible_session_binding_retains_failed_module_and_continues_discovery() {
+  let _lock = TEST_LOCK.lock().unwrap();
+  reset_test_state();
+  let Ok(source) = std::env::var("ANDROMEDA_PHASE2_PLUGIN_DIR") else {
+    return;
+  };
+  let root = std::env::temp_dir().join(format!(
+    "andromeda-phase2-binding-{}",
+    NEXT_SESSION_ID.load(Ordering::Relaxed)
+  ));
+  fs::create_dir_all(&root).unwrap();
+  fs::copy(
+    PathBuf::from(&source).join("phase2_plugin.dll"),
+    root.join("healthy.dll")
+  )
+  .unwrap();
+  fs::write(
+    root.join("00-failed.json"),
+    br#"{"id":"andromeda.phase2.binding.failed","name":"binding failed","binary":"healthy.dll","abi_major":1}"#
+  )
+  .unwrap();
+  fs::write(
+    root.join("01-healthy.json"),
+    br#"{"id":"andromeda.phase2.binding.healthy","name":"healthy","binary":"healthy.dll","abi_major":1}"#
+  )
+  .unwrap();
+  fail_next_session_creation();
+  let worker = std::thread::spawn(move || load_worker(root.clone()));
+  worker
+    .join()
+    .expect("discovery worker must continue after session failure");
+  let failed = installed_plugins()
+    .into_iter()
+    .find(|view| view.id == "andromeda.phase2.binding.failed")
+    .expect("failed session inventory");
+  assert_eq!(failed.state, PluginState::Failed);
+  assert!(failed.resident);
+  let healthy = installed_plugins()
+    .into_iter()
+    .find(|view| view.id == "andromeda.phase2.binding.healthy")
+    .expect("healthy candidate inventory");
+  assert!(healthy.resident);
+  assert_eq!(lock_manager().pending.len(), 1);
+}
+
+#[test]
+fn pending_disable_between_lifecycle_callbacks_stops_target_before_event_and_frame() {
+  let _lock = TEST_LOCK.lock().unwrap();
+  reset_test_state();
+  let mut a = mock_candidate("mock.lifecycle.a", 0x71);
+  a.module.entry = EntryAddress(mock_entry_lifecycle_a as *const () as usize);
+  let a_session = a.session.clone();
+  let mut b = mock_candidate("mock.lifecycle.b", 0x72);
+  b.module.entry = EntryAddress(mock_entry_lifecycle_b as *const () as usize);
+  let b_session = b.session.clone();
+  lock_manager().pending.extend([a, b]);
+  draw_lifecycle_frame(&egui::Context::default());
+  assert!(a_session.lifecycle_interest());
+  assert_eq!(LIFECYCLE_A_CALLBACKS.load(Ordering::Acquire), 1);
+  assert_eq!(LIFECYCLE_B_CALLBACKS.load(Ordering::Acquire), 0);
+  let manager = lock_manager();
+  let b_record = manager.plugins.get("mock.lifecycle.b").expect("disabled B record");
+  assert_eq!(b_record.lifecycle, Lifecycle::Disabled);
+  assert_eq!(b_record.frame_calls, 0);
+  assert_eq!(b_record.stop_calls, 1);
+  assert!(b_session.is_revoked());
+}
+
 fn mock_candidate(id: &str, handle: usize) -> LoadedCandidate {
   LoadedCandidate {
     manifest: PluginManifest {
@@ -517,9 +809,335 @@ fn mock_candidate(id: &str, handle: usize) -> LoadedCandidate {
       _handle: handle,
       entry: EntryAddress(mock_entry as *const () as usize)
     },
-    session: create_session(),
+    session: create_session().expect("session creation"),
     inventory_key: format!("test:{id}")
   }
+}
+
+fn require_lifecycle(candidate: &mut LoadedCandidate) {
+  candidate.manifest.required_interfaces.push(RequiredInterface {
+    name: "common.lifecycle".to_string(),
+    major: andromeda_abi::lifecycle::LIFECYCLE_ABI_MAJOR,
+    min_minor: 0,
+    min_size: size_of::<andromeda_abi::lifecycle::AnLifecycleV1>() as u32
+  });
+}
+
+#[test]
+fn pending_lifecycle_consumer_is_fenced_before_entry_after_owner_replacement() {
+  let _lock = TEST_LOCK.lock().unwrap();
+  reset_test_state();
+  let mut bound = mock_candidate("mock.bound.lifecycle", 0x73);
+  bound.module.entry = EntryAddress(mock_entry_lifecycle_b as *const () as usize);
+  require_lifecycle(&mut bound);
+  lock_manager().pending.push_back(bound);
+  draw_lifecycle_frame(&egui::Context::default());
+  let previous = lifecycle_render_thread_id();
+  assert_eq!(MOCK_STARTS.load(Ordering::Acquire), 1);
+
+  let mut pending = mock_candidate("mock.pending.lifecycle", 0x74);
+  require_lifecycle(&mut pending);
+  let pending_session = pending.session.clone();
+  lock_manager().pending.push_back(pending);
+  let replacement = std::thread::current().id();
+  notify_render_owner_change(previous, replacement);
+  let starts_before = MOCK_STARTS.load(Ordering::Acquire);
+  let frames_before = MOCK_FRAMES.load(Ordering::Acquire);
+  draw_real_frame(&egui::Context::default());
+
+  assert_eq!(MOCK_STARTS.load(Ordering::Acquire), starts_before);
+  assert_eq!(MOCK_FRAMES.load(Ordering::Acquire), frames_before);
+  assert_eq!(MOCK_STOPS.load(Ordering::Acquire), 0);
+  assert!(pending_session.is_revoked());
+  let manager = lock_manager();
+  let record = manager
+    .plugins
+    .get("mock.pending.lifecycle")
+    .expect("fenced pending record");
+  assert_eq!(record.lifecycle, Lifecycle::Quarantined);
+  assert!(record.restart_required);
+  assert_eq!(record.frame_calls, 0);
+  assert_eq!(record.stop_calls, 0);
+}
+
+#[test]
+fn pending_optional_lifecycle_consumer_is_fenced_across_restart_latch() {
+  let _lock = TEST_LOCK.lock().unwrap();
+  reset_test_state();
+  let mut bound = mock_candidate("mock.bound.optional.lifecycle", 0x76);
+  bound.module.entry = EntryAddress(mock_entry_lifecycle_b as *const () as usize);
+  assert!(bound.manifest.required_interfaces.is_empty());
+  lock_manager().pending.push_back(bound);
+  draw_lifecycle_frame(&egui::Context::default());
+  let previous = lifecycle_render_thread_id();
+  assert_eq!(MOCK_ENTRIES.load(Ordering::Acquire), 1);
+  assert_eq!(MOCK_STARTS.load(Ordering::Acquire), 1);
+  assert_eq!(LIFECYCLE_B_CALLBACKS.load(Ordering::Acquire), 1);
+
+  let mut pending = mock_candidate("mock.pending.optional.lifecycle", 0x77);
+  pending.module.entry = EntryAddress(mock_entry_lifecycle_b as *const () as usize);
+  assert!(pending.manifest.required_interfaces.is_empty());
+  let pending_session = pending.session.clone();
+  lock_manager().pending.push_back(pending);
+  notify_render_owner_change(previous, std::thread::current().id());
+
+  let entries_before = MOCK_ENTRIES.load(Ordering::Acquire);
+  let starts_before = MOCK_STARTS.load(Ordering::Acquire);
+  let frames_before = MOCK_FRAMES.load(Ordering::Acquire);
+  let callbacks_before = LIFECYCLE_B_CALLBACKS.load(Ordering::Acquire);
+  let stops_before = MOCK_STOPS.load(Ordering::Acquire);
+  draw_real_frame(&egui::Context::default());
+  assert_eq!(MOCK_ENTRIES.load(Ordering::Acquire), entries_before);
+  assert_eq!(MOCK_STARTS.load(Ordering::Acquire), starts_before);
+  assert_eq!(MOCK_FRAMES.load(Ordering::Acquire), frames_before);
+  assert_eq!(LIFECYCLE_B_CALLBACKS.load(Ordering::Acquire), callbacks_before);
+  assert_eq!(MOCK_STOPS.load(Ordering::Acquire), stops_before);
+  assert!(pending_session.is_revoked());
+  {
+    let manager = lock_manager();
+    let record = manager
+      .plugins
+      .get("mock.pending.optional.lifecycle")
+      .expect("optional fenced pending record");
+    assert_eq!(record.lifecycle, Lifecycle::Quarantined);
+    assert!(record.restart_required);
+    assert_eq!(record.frame_calls, 0);
+    assert_eq!(record.stop_calls, 0);
+    assert!(manager.render_owner_restart_latched);
+  }
+
+  let mut later = mock_candidate("mock.later.optional.lifecycle", 0x78);
+  later.module.entry = EntryAddress(mock_entry_lifecycle_b as *const () as usize);
+  assert!(later.manifest.required_interfaces.is_empty());
+  let later_session = later.session.clone();
+  lock_manager().pending.push_back(later);
+  draw_real_frame(&egui::Context::default());
+  assert_eq!(MOCK_ENTRIES.load(Ordering::Acquire), entries_before);
+  assert_eq!(MOCK_STARTS.load(Ordering::Acquire), starts_before);
+  assert_eq!(MOCK_FRAMES.load(Ordering::Acquire), frames_before);
+  assert_eq!(LIFECYCLE_B_CALLBACKS.load(Ordering::Acquire), callbacks_before);
+  assert_eq!(MOCK_STOPS.load(Ordering::Acquire), stops_before);
+  assert!(later_session.is_revoked());
+  let manager = lock_manager();
+  let record = manager
+    .plugins
+    .get("mock.later.optional.lifecycle")
+    .expect("later optional fenced pending record");
+  assert_eq!(record.lifecycle, Lifecycle::Quarantined);
+  assert!(record.restart_required);
+  assert_eq!(record.frame_calls, 0);
+  assert_eq!(record.stop_calls, 0);
+}
+
+#[cfg(windows)]
+fn run_phase2_child(filter: &str, variable: Option<&str>) -> std::process::Output {
+  let executable = std::env::current_exe().expect("current test executable");
+  println!("PHASE2_CHILD_COMMAND={:?} {:?} --exact --nocapture", executable, filter);
+  let mut command = std::process::Command::new(&executable);
+  command
+    .arg(filter)
+    .arg("--exact")
+    .arg("--nocapture")
+    .env_remove("ANDROMEDA_PHASE2_PREINIT_CHILD")
+    .env_remove("ANDROMEDA_PHASE2_PUBLICATION_CHILD");
+  if let Some(variable) = variable {
+    command.env(variable, "1");
+  }
+  command.output().expect("spawn phase2 child")
+}
+
+#[cfg(windows)]
+fn phase2_child_proof(output: &std::process::Output, body_marker: &str) -> Result<(), String> {
+  let stdout = String::from_utf8_lossy(&output.stdout);
+  let stderr = String::from_utf8_lossy(&output.stderr);
+  let combined = format!("{stdout}{stderr}");
+  if !output.status.success() {
+    return Err(format!("child exited unsuccessfully: {}", output.status));
+  }
+  if !combined.contains("running 1 test") {
+    return Err("child did not run exactly one test".to_string());
+  }
+  if !combined.contains("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured;") {
+    return Err("child did not report one passing test".to_string());
+  }
+  if combined.matches(body_marker).count() != 1 {
+    return Err("child body completion marker was not unique".to_string());
+  }
+  Ok(())
+}
+
+#[cfg(windows)]
+fn print_phase2_child_capture(output: &std::process::Output) {
+  println!("PHASE2_CHILD_STDOUT_BEGIN");
+  print!("{}", String::from_utf8_lossy(&output.stdout));
+  println!("PHASE2_CHILD_STDOUT_END");
+  println!("PHASE2_CHILD_STDERR_BEGIN");
+  print!("{}", String::from_utf8_lossy(&output.stderr));
+  println!("PHASE2_CHILD_STDERR_END");
+}
+
+#[cfg(windows)]
+fn require_phase2_child_proof(output: &std::process::Output, body_marker: &str, done_marker: &str) {
+  print_phase2_child_capture(output);
+  phase2_child_proof(output, body_marker).unwrap_or_else(|error| panic!("invalid child proof: {error}"));
+  println!("{done_marker}");
+}
+
+#[cfg(windows)]
+#[test]
+fn phase2_completion_before_host_init_is_retained_only_in_a_fresh_child() {
+  if std::env::var_os("ANDROMEDA_PHASE2_PREINIT_CHILD").is_some() {
+    let session = LifecycleRuntime::new()
+      .open_session(0xfeed_0001)
+      .expect("pre-init lifecycle session");
+    crate::ui::report_frame_completion(crate::ui::FrameCompletion::Skipped);
+    crate::ui::report_frame_completion(crate::ui::FrameCompletion::Error);
+    assert_eq!(session.snapshot().unwrap().readiness_bits, 0);
+
+    let mut candidate = mock_candidate("mock.preinit.lifecycle", 0x75);
+    candidate.module.entry = EntryAddress(mock_entry_lifecycle_b as *const () as usize);
+    require_lifecycle(&mut candidate);
+    lock_manager().pending.push_back(candidate);
+    crate::ui::report_frame_completion(crate::ui::FrameCompletion::Completed);
+    let before_init = session.snapshot().expect("render fact before host init");
+    assert_eq!(
+      before_init.readiness_bits,
+      andromeda_abi::lifecycle::AN_LIFECYCLE_RENDER_AVAILABLE
+    );
+    draw_lifecycle_frame(&egui::Context::default());
+    assert_eq!(MOCK_STARTS.load(Ordering::Acquire), 0);
+    assert_eq!(LIFECYCLE_B_CALLBACKS.load(Ordering::Acquire), 0);
+    assert_eq!(lock_manager().pending.len(), 1);
+
+    super::initialize_test_host();
+    let after_init = session.snapshot().expect("host init after retained render fact");
+    assert_eq!(
+      after_init.readiness_bits,
+      andromeda_abi::lifecycle::AN_LIFECYCLE_HOST_INIT_COMPLETE |
+        andromeda_abi::lifecycle::AN_LIFECYCLE_RENDER_AVAILABLE
+    );
+    draw_lifecycle_frame(&egui::Context::default());
+    assert_eq!(MOCK_STARTS.load(Ordering::Acquire), 1);
+    assert_eq!(LIFECYCLE_B_CALLBACKS.load(Ordering::Acquire), 1);
+    assert_eq!(lock_manager().pending.len(), 0);
+    println!("PHASE2_CHILD_BODY_DONE=preinit");
+    return;
+  }
+
+  let output = run_phase2_child(
+    "plugins::loader::tests::phase2_completion_before_host_init_is_retained_only_in_a_fresh_child",
+    Some("ANDROMEDA_PHASE2_PREINIT_CHILD")
+  );
+  require_phase2_child_proof(&output, "PHASE2_CHILD_BODY_DONE=preinit", "PHASE2_CHILD_DONE=preinit");
+}
+
+#[cfg(windows)]
+#[test]
+fn phase2_publication_coordinator_concurrent_child_retains_latest_bits_and_revision() {
+  if std::env::var_os("ANDROMEDA_PHASE2_PUBLICATION_CHILD").is_some() {
+    let coordinator = Arc::new(crate::host_publication::new_test_coordinator());
+    let barrier = Arc::new(std::sync::Barrier::new(8));
+    let workers = (0..8)
+      .map(|_| {
+        let coordinator = coordinator.clone();
+        let barrier = barrier.clone();
+        std::thread::spawn(move || {
+          barrier.wait();
+          coordinator
+            .publish_capability_change()
+            .expect("concurrent capability publication")
+        })
+      })
+      .collect::<Vec<_>>();
+    let mut revisions = workers
+      .into_iter()
+      .map(|worker| worker.join().unwrap())
+      .collect::<Vec<_>>();
+    revisions.sort_unstable();
+    assert_eq!(revisions, (1..=8).collect::<Vec<_>>());
+
+    let milestone_barrier = Arc::new(std::sync::Barrier::new(8));
+    let milestone_workers = (0..8)
+      .map(|_| {
+        let coordinator = coordinator.clone();
+        let barrier = milestone_barrier.clone();
+        std::thread::spawn(move || {
+          barrier.wait();
+          assert_eq!(
+            coordinator.publish_milestone(
+              andromeda_abi::lifecycle::AN_LIFECYCLE_HOST_INIT_COMPLETE |
+                andromeda_abi::lifecycle::AN_LIFECYCLE_RENDER_AVAILABLE
+            ),
+            AN_OK
+          );
+        })
+      })
+      .collect::<Vec<_>>();
+    for worker in milestone_workers {
+      worker.join().unwrap();
+    }
+
+    let session = LifecycleRuntime::new()
+      .open_session(0xfeed_0002)
+      .expect("publication snapshot session");
+    let before_noop = session.snapshot().expect("publication snapshot");
+    assert_eq!(before_noop.capability_revision, 8);
+    assert_eq!(
+      before_noop.readiness_bits,
+      andromeda_abi::lifecycle::AN_LIFECYCLE_HOST_INIT_COMPLETE |
+        andromeda_abi::lifecycle::AN_LIFECYCLE_RENDER_AVAILABLE
+    );
+    assert_eq!(
+      coordinator.publish_milestone(andromeda_abi::lifecycle::AN_LIFECYCLE_RENDER_AVAILABLE),
+      AN_OK
+    );
+    let after_noop = session.snapshot().expect("no-op publication snapshot");
+    assert_eq!(after_noop.sequence, before_noop.sequence);
+    assert_eq!(after_noop.capability_revision, before_noop.capability_revision);
+
+    assert_eq!(coordinator.publish_capability_change().unwrap(), 9);
+    let latest = session.snapshot().expect("latest publication snapshot");
+    assert_eq!(latest.capability_revision, 9);
+    assert_eq!(
+      latest.readiness_bits,
+      andromeda_abi::lifecycle::AN_LIFECYCLE_HOST_INIT_COMPLETE |
+        andromeda_abi::lifecycle::AN_LIFECYCLE_RENDER_AVAILABLE
+    );
+    println!("PHASE2_CHILD_BODY_DONE=publication");
+    return;
+  }
+
+  let output = run_phase2_child(
+    "plugins::loader::tests::phase2_publication_coordinator_concurrent_child_retains_latest_bits_and_revision",
+    Some("ANDROMEDA_PHASE2_PUBLICATION_CHILD")
+  );
+  require_phase2_child_proof(
+    &output,
+    "PHASE2_CHILD_BODY_DONE=publication",
+    "PHASE2_CHILD_DONE=publication"
+  );
+}
+
+#[cfg(windows)]
+#[test]
+fn phase2_child_proof_rejects_zero_test_negative_control() {
+  let output = run_phase2_child(
+    "plugins::loader::tests::phase2_child_proof_filter_that_does_not_exist",
+    None
+  );
+  print_phase2_child_capture(&output);
+  assert!(
+    phase2_child_proof(&output, "PHASE2_CHILD_BODY_DONE=negative").is_err(),
+    "zero-test child output must not satisfy the positive proof helper"
+  );
+  let combined = format!(
+    "{}{}",
+    String::from_utf8_lossy(&output.stdout),
+    String::from_utf8_lossy(&output.stderr)
+  );
+  assert!(combined.contains("running 0 tests"));
+  assert!(combined.contains("test result: ok. 0 passed;"));
+  println!("PHASE2_CHILD_ZERO_TEST_REJECTED=1");
 }
 
 #[test]
@@ -646,7 +1264,7 @@ fn same_render_owner_notification_preserves_dispatch() {
 fn common_tables_operate_on_real_process_memory_and_module_image() {
   let _lock = TEST_LOCK.lock().unwrap();
   reset_test_state();
-  let session = create_session();
+  let session = create_session().expect("session creation");
   let mut memory_ptr = ptr::null();
   assert_eq!(
     unsafe {
@@ -960,6 +1578,204 @@ fn staged_example_dlls_negotiate_through_real_egui_frames() {
       "{id} must not frame after disable"
     );
   }
+}
+
+#[cfg(windows)]
+#[test]
+fn phase2_standard_c_fixture_runs_lifecycle_through_manager() {
+  let _lock = TEST_LOCK.lock().unwrap();
+  reset_test_state();
+  let Ok(directory) = std::env::var("ANDROMEDA_PHASE2_PLUGIN_DIR") else {
+    return;
+  };
+  load_worker(PathBuf::from(directory));
+  let context = egui::Context::default();
+  draw_lifecycle_frame(&context);
+  crate::ui::report_frame_completion(crate::ui::FrameCompletion::Skipped);
+  crate::ui::report_frame_completion(crate::ui::FrameCompletion::Error);
+  draw_lifecycle_frame(&context);
+  crate::ui::report_frame_completion(crate::ui::FrameCompletion::Completed);
+  draw_lifecycle_frame(&context);
+  {
+    let manager = lock_manager();
+    let record = manager
+      .plugins
+      .get("andromeda.phase2.lifecycle.c")
+      .expect("phase2 fixture record");
+    assert_eq!(record.lifecycle, Lifecycle::Active);
+    assert_eq!(record.frame_calls, 3);
+    let callbacks: unsafe extern "C" fn() -> u32 = unsafe { fixture_getter(record, b"phase2_fixture_callbacks\0") };
+    let readiness: unsafe extern "C" fn() -> u64 = unsafe { fixture_getter(record, b"phase2_fixture_readiness\0") };
+    let ui_violation: unsafe extern "C" fn() -> u32 =
+      unsafe { fixture_getter(record, b"phase2_fixture_ui_violation\0") };
+    let cached_ui_status: unsafe extern "C" fn() -> AnStatus =
+      unsafe { fixture_getter(record, b"phase2_fixture_cached_ui_status\0") };
+    let ui_callback_entries: unsafe extern "C" fn() -> u32 =
+      unsafe { fixture_getter(record, b"phase2_fixture_ui_callback_entries\0") };
+    let entry_calls: unsafe extern "C" fn() -> u32 = unsafe { fixture_getter(record, b"phase2_fixture_entry_calls\0") };
+    let start_calls: unsafe extern "C" fn() -> u32 = unsafe { fixture_getter(record, b"phase2_fixture_start_calls\0") };
+    let callback_entries: unsafe extern "C" fn() -> u32 =
+      unsafe { fixture_getter(record, b"phase2_fixture_callback_entries\0") };
+    let forbidden_entries: unsafe extern "C" fn() -> u32 =
+      unsafe { fixture_getter(record, b"phase2_fixture_forbidden_callback_entries\0") };
+    let forbidden_start_entries: unsafe extern "C" fn() -> u32 =
+      unsafe { fixture_getter(record, b"phase2_fixture_forbidden_start_entries\0") };
+    let event_before_frame: unsafe extern "C" fn() -> u32 =
+      unsafe { fixture_getter(record, b"phase2_fixture_event_before_frame\0") };
+    let entry_status: unsafe extern "C" fn() -> AnStatus =
+      unsafe { fixture_getter(record, b"phase2_fixture_entry_lifecycle_status\0") };
+    let start_status: unsafe extern "C" fn() -> AnStatus =
+      unsafe { fixture_getter(record, b"phase2_fixture_start_subscription_status\0") };
+    let entry_thread: unsafe extern "C" fn() -> u32 =
+      unsafe { fixture_getter(record, b"phase2_fixture_entry_thread\0") };
+    let start_thread: unsafe extern "C" fn() -> u32 =
+      unsafe { fixture_getter(record, b"phase2_fixture_start_thread\0") };
+    let entry_order: unsafe extern "C" fn() -> u32 = unsafe { fixture_getter(record, b"phase2_fixture_entry_order\0") };
+    let start_order: unsafe extern "C" fn() -> u32 = unsafe { fixture_getter(record, b"phase2_fixture_start_order\0") };
+    let event_order: unsafe extern "C" fn() -> u32 = unsafe { fixture_getter(record, b"phase2_fixture_event_order\0") };
+    let first_frame_order: unsafe extern "C" fn() -> u32 =
+      unsafe { fixture_getter(record, b"phase2_fixture_first_frame_order\0") };
+    let callback_thread: unsafe extern "C" fn() -> u32 =
+      unsafe { fixture_getter(record, b"phase2_fixture_callback_thread\0") };
+    let frame_thread: unsafe extern "C" fn() -> u32 =
+      unsafe { fixture_getter(record, b"phase2_fixture_frame_thread\0") };
+    assert_eq!(unsafe { callbacks() }, 2);
+    assert_eq!(unsafe { callback_entries() }, 2);
+    assert_eq!(unsafe { entry_calls() }, 1);
+    assert_eq!(unsafe { start_calls() }, 1);
+    assert_eq!(unsafe { entry_status() }, AN_OK);
+    assert_eq!(unsafe { start_status() }, AN_OK);
+    assert_eq!(unsafe { event_before_frame() }, 1);
+    assert_eq!(unsafe { forbidden_entries() }, 0);
+    assert_eq!(unsafe { forbidden_start_entries() }, 0);
+    assert_eq!(unsafe { entry_thread() }, unsafe { start_thread() });
+    assert!(unsafe { entry_order() } < unsafe { start_order() });
+    assert!(unsafe { start_order() } < unsafe { event_order() });
+    assert!(unsafe { event_order() } < unsafe { first_frame_order() });
+    assert_eq!(unsafe { readiness() }, 3);
+    assert_eq!(unsafe { cached_ui_status() }, AN_STATUS_STALE);
+    assert_eq!(unsafe { ui_violation() }, 0);
+    assert_eq!(unsafe { callback_thread() }, unsafe { frame_thread() });
+    assert_eq!(unsafe { ui_callback_entries() }, 0);
+  }
+  {
+    let manager = lock_manager();
+    let record = manager
+      .plugins
+      .get("andromeda.phase2.failed.c")
+      .expect("failed-start fixture record");
+    assert_eq!(record.lifecycle, Lifecycle::Quarantined);
+    assert_eq!(record.frame_calls, 0);
+    assert_eq!(record.stop_calls, 0);
+    let callbacks: unsafe extern "C" fn() -> u32 = unsafe { fixture_getter(record, b"phase2_fixture_callbacks\0") };
+    assert_eq!(unsafe { callbacks() }, 0);
+  }
+  {
+    let manager = lock_manager();
+    let record = manager
+      .plugins
+      .get("andromeda.phase2.callback-fail.c")
+      .expect("callback-failure fixture record");
+    assert_eq!(record.lifecycle, Lifecycle::Quarantined);
+    assert!(record.session.is_revoked());
+    assert_eq!(record.frame_calls, 0);
+    assert_eq!(record.stop_calls, 0);
+    let callbacks: unsafe extern "C" fn() -> u32 = unsafe { fixture_getter(record, b"phase2_fixture_callbacks\0") };
+    let callback_entries: unsafe extern "C" fn() -> u32 =
+      unsafe { fixture_getter(record, b"phase2_fixture_callback_entries\0") };
+    let forbidden_entries: unsafe extern "C" fn() -> u32 =
+      unsafe { fixture_getter(record, b"phase2_fixture_forbidden_callback_entries\0") };
+    let forbidden_start_entries: unsafe extern "C" fn() -> u32 =
+      unsafe { fixture_getter(record, b"phase2_fixture_forbidden_start_entries\0") };
+    assert_eq!(unsafe { callbacks() }, 1);
+    assert_eq!(unsafe { callback_entries() }, 1);
+    assert_eq!(unsafe { forbidden_entries() }, 0);
+    assert_eq!(unsafe { forbidden_start_entries() }, 0);
+  }
+  {
+    let manager = lock_manager();
+    let record = manager
+      .plugins
+      .get("andromeda.phase2.control.c")
+      .expect("healthy control fixture record");
+    assert_eq!(record.lifecycle, Lifecycle::Active);
+    assert_eq!(record.frame_calls, 3);
+    let callbacks: unsafe extern "C" fn() -> u32 = unsafe { fixture_getter(record, b"phase2_fixture_callbacks\0") };
+    assert_eq!(unsafe { callbacks() }, 2);
+  }
+  let capability_revision = crate::host_publication::publish_test_capability_change().expect("capability revision");
+  assert!(capability_revision > 0);
+  draw_lifecycle_frame(&context);
+  {
+    let manager = lock_manager();
+    let record = manager
+      .plugins
+      .get("andromeda.phase2.lifecycle.c")
+      .expect("healthy fixture after capability update");
+    let callbacks: unsafe extern "C" fn() -> u32 = unsafe { fixture_getter(record, b"phase2_fixture_callbacks\0") };
+    assert_eq!(unsafe { callbacks() }, 3);
+    let failed = manager
+      .plugins
+      .get("andromeda.phase2.failed.c")
+      .expect("failed fixture after capability update");
+    let failed_callbacks: unsafe extern "C" fn() -> u32 =
+      unsafe { fixture_getter(failed, b"phase2_fixture_callbacks\0") };
+    assert_eq!(unsafe { failed_callbacks() }, 0);
+    assert_eq!(failed.frame_calls, 0);
+    let failed_callback_entries: unsafe extern "C" fn() -> u32 =
+      unsafe { fixture_getter(failed, b"phase2_fixture_callback_entries\0") };
+    assert_eq!(unsafe { failed_callback_entries() }, 0);
+    let callback_fail = manager
+      .plugins
+      .get("andromeda.phase2.callback-fail.c")
+      .expect("failed callback fixture after capability update");
+    let callback_fail_callbacks: unsafe extern "C" fn() -> u32 =
+      unsafe { fixture_getter(callback_fail, b"phase2_fixture_callbacks\0") };
+    assert_eq!(unsafe { callback_fail_callbacks() }, 1);
+    assert_eq!(callback_fail.frame_calls, 0);
+    let control = manager
+      .plugins
+      .get("andromeda.phase2.control.c")
+      .expect("healthy control after capability update");
+    assert_eq!(control.lifecycle, Lifecycle::Active);
+    assert_eq!(control.frame_calls, 4);
+    let control_callbacks: unsafe extern "C" fn() -> u32 =
+      unsafe { fixture_getter(control, b"phase2_fixture_callbacks\0") };
+    assert_eq!(unsafe { control_callbacks() }, 3);
+  }
+  request_disable("andromeda.phase2.lifecycle.c");
+  let post_stop_revision =
+    crate::host_publication::publish_test_capability_change().expect("post-stop capability revision");
+  assert!(post_stop_revision > capability_revision);
+  draw_lifecycle_frame(&context);
+  draw_lifecycle_frame(&context);
+  let manager = lock_manager();
+  let record = manager
+    .plugins
+    .get("andromeda.phase2.lifecycle.c")
+    .expect("stopped fixture record");
+  assert_eq!(record.lifecycle, Lifecycle::Disabled);
+  assert_eq!(record.stop_calls, 1);
+  let stop_unsubscribe: unsafe extern "C" fn() -> AnStatus =
+    unsafe { fixture_getter(record, b"phase2_fixture_stop_unsubscribe_status\0") };
+  let stop_quiescence: unsafe extern "C" fn() -> AnStatus =
+    unsafe { fixture_getter(record, b"phase2_fixture_stop_quiescence_status\0") };
+  let stop_release: unsafe extern "C" fn() -> AnStatus =
+    unsafe { fixture_getter(record, b"phase2_fixture_stop_release_status\0") };
+  let stop_flags: unsafe extern "C" fn() -> u32 = unsafe { fixture_getter(record, b"phase2_fixture_stop_flags\0") };
+  assert_eq!(unsafe { stop_unsubscribe() }, AN_OK);
+  assert_eq!(unsafe { stop_quiescence() }, AN_OK);
+  assert_eq!(unsafe { stop_release() }, AN_OK);
+  assert_eq!(unsafe { stop_flags() }, 3);
+  let control = manager
+    .plugins
+    .get("andromeda.phase2.control.c")
+    .expect("active healthy control after stop");
+  assert_eq!(control.lifecycle, Lifecycle::Active);
+  assert_eq!(control.frame_calls, 6);
+  let control_callbacks: unsafe extern "C" fn() -> u32 =
+    unsafe { fixture_getter(control, b"phase2_fixture_callbacks\0") };
+  assert_eq!(unsafe { control_callbacks() }, 4);
 }
 
 #[path = "adapter_tests.rs"]

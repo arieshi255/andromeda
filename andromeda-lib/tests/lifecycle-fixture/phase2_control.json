@@ -1,0 +1,9 @@
+{
+  "id": "andromeda.phase2.control.c",
+  "name": "Phase 2 healthy control C fixture",
+  "binary": "phase2_control.dll",
+  "abi_major": 1,
+  "required_interfaces": [
+    { "name": "common.lifecycle", "major": 1, "min_minor": 0, "min_size": 56 }
+  ]
+}

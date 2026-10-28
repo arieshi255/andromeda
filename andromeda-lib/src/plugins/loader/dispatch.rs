@@ -1,3 +1,4 @@
+use std::time::Instant;
 use std::{
   ffi::c_void,
   mem::{MaybeUninit, size_of},
@@ -9,6 +10,7 @@ use std::{
 
 use andromeda_abi::{ABI_MAJOR, AN_OK, AN_STATUS_NOT_READY, AnHeader, AnStatus, AnStr};
 use andromeda_common::adapters::GameRequirement;
+use andromeda_common::lifecycle::{LifecycleDispatchOutcome, LifecycleRuntime};
 
 use crate::ui::plugin_api::with_scope;
 
@@ -17,7 +19,10 @@ use super::{catalog::*, discovery::*, interfaces::*, model::*, parser::parse_plu
 
 thread_local! {
   static DISPATCHING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+  static LIFECYCLE_EVENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
+
+static HOST_INIT_COMPLETE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 struct DispatchGuard;
 
@@ -60,6 +65,45 @@ pub(super) fn take_restart_notice() -> bool {
   pending
 }
 
+pub(crate) fn lifecycle_event_active() -> bool {
+  LIFECYCLE_EVENT.with(std::cell::Cell::get)
+}
+
+fn with_lifecycle_event<T>(operation: impl FnOnce() -> T) -> T {
+  LIFECYCLE_EVENT.with(|active| {
+    let previous = active.replace(true);
+    let result = operation();
+    active.set(previous);
+    result
+  })
+}
+
+pub(crate) fn publish_host_init_complete() {
+  if HOST_INIT_COMPLETE.load(std::sync::atomic::Ordering::Acquire) {
+    return;
+  }
+  if crate::host_publication::production().publish_milestone(andromeda_abi::lifecycle::AN_LIFECYCLE_HOST_INIT_COMPLETE) ==
+    AN_OK
+  {
+    HOST_INIT_COMPLETE.store(true, std::sync::atomic::Ordering::Release);
+  } else {
+    log_message("HOST_INIT_COMPLETE publication failed; host remains gated");
+  }
+}
+
+pub(crate) fn publish_render_available() {
+  let status =
+    crate::host_publication::production().publish_milestone(andromeda_abi::lifecycle::AN_LIFECYCLE_RENDER_AVAILABLE);
+  if status != AN_OK {
+    log_message(format!("RENDER_AVAILABLE publication failed: status {status}"));
+  }
+}
+
+#[cfg(test)]
+pub(crate) fn initialize_test_host() {
+  publish_host_init_complete();
+}
+
 pub fn draw_plugins(ctx: &egui::Context) {
   if !owns_render_thread() {
     return;
@@ -78,10 +122,22 @@ pub fn draw_plugins(ctx: &egui::Context) {
     pending
   };
   for candidate in pending {
-    activate_candidate(candidate);
+    if render_owner_restart_latched() ||
+      (candidate_requires_lifecycle(&candidate.manifest) && LifecycleRuntime::new().bind_selected_thread() != AN_OK)
+    {
+      reject_pending_candidate(
+        candidate,
+        "lifecycle render owner is incompatible; restart required".to_string()
+      );
+    } else {
+      activate_candidate(candidate);
+    }
   }
 
   stop_requested_plugins();
+  if !dispatch_lifecycle_events() {
+    return;
+  }
   let active = take_active_plugins();
   for mut record in active {
     if record.session.is_revoked() {
@@ -89,6 +145,10 @@ pub fn draw_plugins(ctx: &egui::Context) {
       record.restart_required = true;
       record.detail = Some("session revoked; restart required".to_string());
       insert_record(record);
+      continue;
+    }
+    if consume_disable_request(&record.id) {
+      normal_stop(record);
       continue;
     }
     let status = with_scope(ctx, record.session.id, |frame_token, scope_token| unsafe {
@@ -109,6 +169,159 @@ pub fn draw_plugins(ctx: &egui::Context) {
       lock_manager().plugins.insert(record.id.clone(), record);
     }
   }
+}
+
+fn lifecycle_interest_present() -> bool {
+  lock_manager()
+    .plugins
+    .values()
+    .any(|record| record.lifecycle == Lifecycle::Active && record.session.lifecycle_interest())
+}
+
+fn candidate_requires_lifecycle(manifest: &PluginManifest) -> bool {
+  manifest
+    .required_interfaces
+    .iter()
+    .any(|interface| interface.name == "common.lifecycle")
+}
+
+fn render_owner_restart_latched() -> bool {
+  lock_manager().render_owner_restart_latched
+}
+
+fn reject_pending_candidate(candidate: LoadedCandidate, reason: String) {
+  let id = candidate.manifest.id.clone();
+  let inventory_key = candidate.inventory_key.clone();
+  if !lock_manager().inventory.contains_key(&inventory_key) {
+    let name = candidate
+      .manifest
+      .name
+      .clone()
+      .filter(|name| !name.is_empty())
+      .unwrap_or_else(|| id.clone());
+    add_inventory(
+      inventory_key.clone(),
+      discovery_view(
+        Path::new("mock.dll"),
+        id.clone(),
+        name,
+        PluginState::RestartRequired,
+        Some(reason.clone())
+      )
+    );
+  }
+  candidate.session.revoke();
+  insert_record(PluginRecord {
+    id,
+    inventory_key,
+    module: candidate.module,
+    session: candidate.session,
+    descriptor: None,
+    lifecycle: Lifecycle::Quarantined,
+    frame_calls: 0,
+    stop_calls: 0,
+    restart_required: true,
+    detail: Some(reason),
+    inventory_state: Some(PluginState::RestartRequired)
+  });
+}
+
+fn dispatch_lifecycle_events() -> bool {
+  if !HOST_INIT_COMPLETE.load(std::sync::atomic::Ordering::Acquire) {
+    return true;
+  }
+  if !lifecycle_interest_present() {
+    return true;
+  }
+  let runtime = LifecycleRuntime::new();
+  let mut pass = match runtime.begin_pass() {
+    Ok(pass) => pass,
+    Err(error) => {
+      if error.0 != andromeda_abi::AN_STATUS_NOT_READY {
+        log_message(format!("lifecycle pass could not begin: status {}", error.0));
+      } else {
+        log_message("lifecycle dispatch rejected on an incompatible render owner thread");
+      }
+      return false;
+    }
+  };
+  loop {
+    let started = Instant::now();
+    let outcome = with_lifecycle_event(|| pass.step());
+    match outcome {
+      Ok(Some(outcome)) => {
+        log_message(format!(
+          "lifecycle step session={} slot={} sequence={} status={} elapsed_us={} (callback plus host handoff)",
+          outcome.session_generation,
+          outcome.subscription.slot,
+          outcome.sequence,
+          outcome.status,
+          started.elapsed().as_micros().min(u128::from(u64::MAX))
+        ));
+        process_lifecycle_outcome(outcome);
+        process_all_pending_disables();
+      }
+      Ok(None) => break,
+      Err(error) => {
+        log_message(format!(
+          "lifecycle step failed status={} elapsed_us={} (step plus host handoff)",
+          error.0,
+          started.elapsed().as_micros().min(u128::from(u64::MAX))
+        ));
+        return false;
+      }
+    }
+  }
+  true
+}
+
+fn process_lifecycle_outcome(outcome: LifecycleDispatchOutcome) {
+  let record_id = {
+    let manager = lock_manager();
+    manager
+      .plugins
+      .values()
+      .find(|record| record.session.id == outcome.session_generation)
+      .map(|record| record.id.clone())
+  };
+  let Some(record_id) = record_id else {
+    return;
+  };
+  if outcome.status != AN_OK {
+    if let Some(record) = take_plugin(&record_id) {
+      quarantine(record, format!("lifecycle callback returned status {}", outcome.status));
+    }
+    return;
+  }
+}
+
+fn process_all_pending_disables() {
+  loop {
+    let requests = {
+      let mut manager = lock_manager();
+      if manager.disable_requests.is_empty() {
+        break;
+      }
+      manager.disable_requests.drain(..).collect::<Vec<_>>()
+    };
+    for id in requests {
+      if let Some(record) = take_plugin(&id) {
+        if record.lifecycle == Lifecycle::Active || record.lifecycle == Lifecycle::Negotiated {
+          normal_stop(record);
+        } else {
+          record.session.revoke();
+          insert_record(PluginRecord {
+            lifecycle: Lifecycle::Disabled,
+            ..record
+          });
+        }
+      }
+    }
+  }
+}
+
+fn take_plugin(id: &str) -> Option<PluginRecord> {
+  lock_manager().plugins.remove(id)
 }
 
 pub(super) unsafe fn call_frame(record: &PluginRecord, frame_token: u64, scope_token: u64) -> AnStatus {
@@ -134,24 +347,7 @@ pub(super) fn take_active_plugins() -> Vec<PluginRecord> {
 }
 
 pub(super) fn stop_requested_plugins() {
-  let requests = {
-    let mut manager = lock_manager();
-    manager.disable_requests.drain(..).collect::<Vec<_>>()
-  };
-  for id in requests {
-    let record = lock_manager().plugins.remove(&id);
-    if let Some(record) = record {
-      if record.lifecycle == Lifecycle::Active || record.lifecycle == Lifecycle::Negotiated {
-        normal_stop(record);
-      } else {
-        record.session.revoke();
-        insert_record(PluginRecord {
-          lifecycle: Lifecycle::Disabled,
-          ..record
-        });
-      }
-    }
-  }
+  process_all_pending_disables();
 }
 
 pub(super) fn consume_disable_request(id: &str) -> bool {
@@ -166,6 +362,7 @@ pub(super) fn consume_disable_request(id: &str) -> bool {
 
 pub(super) fn normal_stop(mut record: PluginRecord) {
   record.lifecycle = Lifecycle::Draining;
+  record.session.lifecycle.drain();
   if let Some(descriptor) = record.descriptor {
     record.stop_calls = record.stop_calls.saturating_add(1);
     let status = unsafe { (descriptor.stop)(descriptor.context as *mut c_void, 0) };
@@ -208,6 +405,14 @@ pub(super) fn insert_record(record: PluginRecord) {
 
 pub(super) fn activate_candidate(candidate: LoadedCandidate) {
   let id = candidate.manifest.id.clone();
+  if render_owner_restart_latched() {
+    reject_pending_candidate(candidate, "render owner changed; restart required".to_string());
+    return;
+  }
+  if !HOST_INIT_COMPLETE.load(std::sync::atomic::Ordering::Acquire) {
+    lock_manager().pending.push_back(candidate);
+    return;
+  }
   let inventory_key = candidate.inventory_key.clone();
   if !lock_manager().inventory.contains_key(&inventory_key) {
     let name = candidate
@@ -288,6 +493,15 @@ pub(super) fn activate_candidate(candidate: LoadedCandidate) {
   if status != AN_OK {
     record.inventory_state = Some(PluginState::Failed);
     quarantine(record, format!("start returned status {status}"));
+    return;
+  }
+  let lifecycle_status = record.session.lifecycle.activate();
+  if lifecycle_status != AN_OK {
+    record.inventory_state = Some(PluginState::Failed);
+    quarantine(
+      record,
+      format!("lifecycle activation returned status {lifecycle_status}")
+    );
     return;
   }
   record.lifecycle = Lifecycle::Active;

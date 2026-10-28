@@ -19,6 +19,19 @@ pub(crate) mod input;
 pub(crate) mod main_window;
 pub(crate) mod plugin_api;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum FrameCompletion {
+  Completed,
+  Skipped,
+  Error
+}
+
+pub(crate) fn report_frame_completion(completion: FrameCompletion) {
+  if completion == FrameCompletion::Completed {
+    crate::plugins::publish_render_available();
+  }
+}
+
 pub(crate) struct UiHost {
   pub hwnd: HWND,
   pub swapchain_key: usize,
@@ -65,12 +78,17 @@ impl UiHost {
     self.graphics.ensure_target(swapchain)
   }
 
-  pub(crate) fn frame<F>(&mut self, raw_input: RawInput, mut rtv: Option<ID3D11RenderTargetView>, draw: F) -> Result<()>
+  pub(crate) fn frame<F>(
+    &mut self,
+    raw_input: RawInput,
+    mut rtv: Option<ID3D11RenderTargetView>,
+    draw: F
+  ) -> Result<FrameCompletion>
   where
     F: FnOnce(&Context)
   {
     if self.in_frame {
-      return Ok(());
+      return Ok(FrameCompletion::Skipped);
     }
     // Capture the HWND lifecycle origin before plugin/UI code runs.  The
     // resulting platform output must never be retagged with a later window
@@ -110,7 +128,7 @@ impl UiHost {
       }
     }
     let _ = rtv.take();
-    Ok(())
+    Ok(FrameCompletion::Completed)
   }
 }
 
