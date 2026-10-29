@@ -15,7 +15,7 @@ internal static class CallableEmitter
     private const string Support = "crate::native::support";
     private static readonly Regex BaseOffset = new(@"(?:BaseOffset|ParentOffset)\s*[:=]\s*(-?\d+)", RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
-    public static string? Emit(MemberRecord member, string ownerRustPath, Func<string, string, string?> lowerType, out string? rejection, Func<string, string, bool>? isScalar = null, AbiProjectionContext? abiProjection = null)
+    public static string? Emit(MemberRecord member, string ownerRustPath, Func<string, string, string?> lowerType, out string? rejection, Func<string, string, bool>? isScalar = null, AbiProjectionContext? abiProjection = null, string bindingModule = "crate::native::binding_metadata")
     {
         rejection = null;
         if (member.BindingKind is not ("member" or "virtual" or "static-address"))
@@ -31,7 +31,7 @@ internal static class CallableEmitter
         if (!TryMethodName(member, out string methodName, out rejection)) return null;
 
         if (member.BindingKind == "static-address")
-            return EmitStatic(member, ownerRustPath, methodName, pattern, mask, lowerType, out rejection);
+            return EmitStatic(member, ownerRustPath, methodName, pattern, mask, lowerType, bindingModule, out rejection);
 
         if (!TryReturnType(member, lowerType, isScalar, abiProjection, out string returnType, out AbiValueProjection? returnProjection, out rejection)) return null;
         var parameters = new List<ParameterEmission>(member.Parameters.Count);
@@ -74,7 +74,7 @@ internal static class CallableEmitter
         source.Append("    context: &").Append(Support).AppendLine("::NativeExecutionContext<'_, P>,");
         foreach (ParameterEmission parameter in parameters)
             source.Append("    ").Append(parameter.Name).Append(": ").Append(parameter.RustType).AppendLine(",");
-        source.Append("  ) -> Result<").Append(returnType).Append(", ").Append(Support).AppendLine("::CallError> {");
+        source.Append("  ) -> core::result::Result<").Append(returnType).Append(", ").Append(Support).AppendLine("::CallError> {");
         source.AppendLine("    #[cfg(not(all(target_arch = \"x86_64\", target_os = \"windows\")))]");
         source.AppendLine("    {");
         source.AppendLine("      let _ = context;");
@@ -119,7 +119,7 @@ internal static class CallableEmitter
         // only its compiled ABI and asks the selected profile for the route;
         // there is intentionally no signature, vtable, or fallback address in
         // this body.
-        string binding = BindingType(member);
+        string binding = BindingType(member, bindingModule);
         source.Append("      let __andromeda_prepared = context.prepare::<").Append(binding).Append(">(")
             .Append(hasReceiver ? "__andromeda_receiver as u64" : "0")
             .AppendLine(")?;");
@@ -149,13 +149,13 @@ internal static class CallableEmitter
         return source.ToString();
     }
 
-    private static string? EmitStatic(MemberRecord member, string ownerRustPath, string methodName, string pattern, string mask, Func<string, string, string?> lowerType, out string? rejection)
+    private static string? EmitStatic(MemberRecord member, string ownerRustPath, string methodName, string pattern, string mask, Func<string, string, string?> lowerType, string bindingModule, out string? rejection)
     {
         rejection = null;
         if (member.Parameters.Count != 0)
             return Reject(member, "static-address-has-arguments", out rejection);
 
-        string sourceReturn = $"Option<{Support}::ValidatedDataAddress>";
+        string sourceReturn = $"core::option::Option<{Support}::ValidatedDataAddress>";
         var source = new StringBuilder();
         source.AppendLine($"impl {ownerRustPath} {{");
         source.Append("  /// Generated static data accessor for ").Append(member.Signature.Replace("\n", " ", StringComparison.Ordinal)).AppendLine(".");
@@ -163,8 +163,8 @@ internal static class CallableEmitter
         source.AppendLine("  /// The caller must keep the returned foreign data address and its backing module alive.");
         source.Append("  pub unsafe fn ").Append(methodName).Append("<P: ").Append(Support).AppendLine("::NativeProvider>(");
         source.Append("    context: &").Append(Support).AppendLine("::NativeExecutionContext<'_, P>,");
-        source.Append("  ) -> Result<").Append(sourceReturn).Append(", ").Append(Support).AppendLine("::ContextError> {");
-        source.Append("    let prepared = context.prepare_data::<").Append(BindingType(member)).AppendLine(">()?;" );
+        source.Append("  ) -> core::result::Result<").Append(sourceReturn).Append(", ").Append(Support).AppendLine("::ContextError> {");
+        source.Append("    let prepared = context.prepare_data::<").Append(BindingType(member, bindingModule)).AppendLine(">()?;" );
         source.AppendLine("    let _ = prepared.revalidate(context)?;");
         source.AppendLine("    Ok(Some(prepared.data()))");
         source.AppendLine("  }");
@@ -172,8 +172,8 @@ internal static class CallableEmitter
         return source.ToString();
     }
 
-    private static string BindingType(MemberRecord member)
-        => "crate::native::binding_metadata::Binding_" + Repository.Sha(member.Id)[..12];
+    private static string BindingType(MemberRecord member, string bindingModule)
+        => bindingModule + "::Binding_" + Repository.Sha(member.Id)[..12];
 
     private static bool TryReturnType(MemberRecord member, Func<string, string, string?> lowerType, Func<string, string, bool>? isScalar, AbiProjectionContext? abiProjection, out string rustType, out AbiValueProjection? projection, out string? rejection)
     {
@@ -231,18 +231,19 @@ internal static class CallableEmitter
     private static bool TryLower(MemberRecord member, string display, string shape, Func<string, string, string?> lowerType, AbiProjectionContext? abiProjection, out string lowered, out string? rejection)
     {
         lowered = ""; rejection = null;
+        string? loweringRejection = null;
         if (abiProjection is not null && shape.StartsWith("function-pointer(", StringComparison.Ordinal))
         {
-            lowered = FunctionPointerLowering.Lower(display, shape, lowerType, out rejection, abiProjection) ?? "";
+            lowered = FunctionPointerLowering.Lower(display, shape, lowerType, out loweringRejection, abiProjection) ?? "";
             if (lowered.Length != 0) return true;
         }
         else
         {
             try { lowered = lowerType(display, shape) ?? ""; }
-            catch (Exception) { lowered = ""; }
+            catch (Exception exception) { loweringRejection = "lowerer-threw:" + exception.GetType().Name; lowered = ""; }
             if (lowered.Length != 0) return true;
         }
-        rejection = $"{member.Id}: type-lowering-rejected:{display}";
+        rejection = $"{member.Id}: type-lowering-rejected:{display}" + (string.IsNullOrEmpty(loweringRejection) ? "" : ":" + loweringRejection);
         return false;
     }
 

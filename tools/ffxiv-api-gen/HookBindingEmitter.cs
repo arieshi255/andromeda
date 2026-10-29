@@ -129,6 +129,46 @@ internal static class HookBindingEmitter
         ExpectFailure(() => ValidateRows([], "omission", requireFullCoverage: true), "hook omission");
     }
 
+    /// Candidate-only hook associations. This intentionally does not touch the
+    /// frozen hook tree or its count guards; the returned source is written only
+    /// below the isolated candidate metadata output root.
+    internal static string EmitCandidateOnly(IReadOnlyList<CandidateBindingRecord> records)
+    {
+        var builder = new StringBuilder("//! Isolated candidate hook associations; not registered in the frozen profile.\n#![allow(non_camel_case_types, dead_code)]\n\n");
+        foreach (CandidateBindingRecord record in records.Where(record => record.BindingKind != "static-address"))
+        {
+            string suffix = record.Marker["Binding_".Length..];
+            string parameters = string.Join(", ", new[] { "*mut " + record.OwnerRustPath }.Concat(record.Abi.Arguments.Select(CandidateCarrier)));
+            string raw = $"unsafe extern \"win64\" fn({parameters}) -> {CandidateResult(record.Abi.Result)}";
+            builder.AppendLine($"pub type {record.Marker}Fn = {raw};");
+            builder.AppendLine($"unsafe impl andromeda_native::support::HookBinding for crate::native::candidate_metadata::{record.Marker} {{ type Function = {record.Marker}Fn; }}");
+            builder.AppendLine($"pub const {record.Marker}_SOURCE_ID: &str = \"{record.Id.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal)}\";");
+            builder.AppendLine($"pub const {record.Marker}_SPEC_MARKER: &str = \"{record.Marker}\";");
+            builder.AppendLine();
+        }
+        builder.AppendLine("pub const CANDIDATE_HOOK_BINDING_COUNT: usize = " + records.Count(record => record.BindingKind != "static-address") + ";");
+        builder.AppendLine("pub const CANDIDATE_STATIC_DATA_COUNT: usize = " + records.Count(record => record.BindingKind == "static-address") + ";");
+        return builder.ToString();
+    }
+
+    private static string CandidateParameters(IReadOnlyList<AbiCarrier> arguments)
+        => string.Join(", ", arguments.Select(CandidateCarrier));
+
+    private static string CandidateResult(AbiCarrier carrier) => CandidateCarrier(carrier);
+
+    private static string CandidateCarrier(AbiCarrier carrier) => carrier.Kind switch
+    {
+        "void" => "()",
+        "pointer" => "*mut core::ffi::c_void",
+        "integer" when carrier.Width == 8 => "u8",
+        "integer" when carrier.Width == 16 => "u16",
+        "integer" when carrier.Width == 32 => "u32",
+        "integer" when carrier.Width == 64 => "u64",
+        "float" when carrier.Width == 32 => "f32",
+        "float" when carrier.Width == 64 => "f64",
+        _ => throw new InvalidOperationException("unsupported candidate hook carrier")
+    };
+
     private static void ValidateRows(IReadOnlyList<HookBindingRow> rows, string reason, bool requireFullCoverage = false)
     {
         if (rows.Select(row => row.RawAlias).Where(alias => alias.Length != 0).Distinct(StringComparer.Ordinal).Count() != rows.Count(row => row.RawAlias.Length != 0))

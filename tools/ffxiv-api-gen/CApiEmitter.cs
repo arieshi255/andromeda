@@ -271,13 +271,13 @@ internal static class CApiEmitter
         b.AppendLine("fn value(kind: u32, bits: u64) -> Value { Value { kind, reserved: 0, bits } }");
         b.AppendLine("fn status(error: crate::native::support::CallError) -> AnStatus { match error { crate::native::support::CallError::UnsupportedPlatform => AN_STATUS_UNSUPPORTED, crate::native::support::CallError::Context(error) => context_status(error) } }");
          b.AppendLine("fn context_status(error: crate::native::support::ContextError) -> AnStatus { match error { crate::native::support::ContextError::StaleGeneration | crate::native::support::ContextError::IdentityChanged => AN_STATUS_STALE, crate::native::support::ContextError::InvalidVirtualObject | crate::native::support::ContextError::NullAddress => AN_STATUS_INVALID_ARGUMENT, crate::native::support::ContextError::Provider(crate::native::support::ProviderError::NotReady | crate::native::support::ProviderError::Unavailable) => AN_STATUS_NOT_READY, crate::native::support::ContextError::Binding(crate::native::support::BindingError::ProfileNotReady | crate::native::support::BindingError::MissingProfileEntry | crate::native::support::BindingError::MissingEntry) => AN_STATUS_NOT_READY, crate::native::support::ContextError::Binding(crate::native::support::BindingError::WrongRoute | crate::native::support::BindingError::ContractMismatch | crate::native::support::BindingError::ProfileMismatch) => AN_STATUS_VERSION, _ => AN_STATUS_FAULT } }");
-         b.AppendLine("fn check(args: &[Value], index: usize, kind: u32, width: u32) -> Result<u64, AnStatus> { let Some(value) = args.get(index) else { return Err(AN_STATUS_INVALID_ARGUMENT); }; if value.reserved != 0 || value.kind != kind || (width < 64 && value.bits >> width != 0) { return Err(AN_STATUS_INVALID_ARGUMENT); } Ok(value.bits) }");
-         b.AppendLine("fn check_bool(args: &[Value], index: usize) -> Result<u64, AnStatus> { let bits = check(args, index, VALUE_U8, 8)?; if bits > 1 { Err(AN_STATUS_INVALID_ARGUMENT) } else { Ok(bits) } }");
-         b.AppendLine("fn bool_result(bits: u64) -> Result<Value, AnStatus> { if bits <= 1 { Ok(value(VALUE_U8, bits)) } else { Err(AN_STATUS_FAULT) } }");
-        b.AppendLine("pub fn describe(binding: Binding) -> Result<Info, AnStatus> {");
+         b.AppendLine("fn check(args: &[Value], index: usize, kind: u32, width: u32) -> core::result::Result<u64, AnStatus> { let Some(value) = args.get(index) else { return Err(AN_STATUS_INVALID_ARGUMENT); }; if value.reserved != 0 || value.kind != kind || (width < 64 && value.bits >> width != 0) { return Err(AN_STATUS_INVALID_ARGUMENT); } Ok(value.bits) }");
+         b.AppendLine("fn check_bool(args: &[Value], index: usize) -> core::result::Result<u64, AnStatus> { let bits = check(args, index, VALUE_U8, 8)?; if bits > 1 { Err(AN_STATUS_INVALID_ARGUMENT) } else { Ok(bits) } }");
+         b.AppendLine("fn bool_result(bits: u64) -> core::result::Result<Value, AnStatus> { if bits <= 1 { Ok(value(VALUE_U8, bits)) } else { Err(AN_STATUS_FAULT) } }");
+        b.AppendLine("pub fn describe(binding: Binding) -> core::result::Result<Info, AnStatus> {");
         foreach (string shard in shards) b.AppendLine($"  if let Some((_, info)) = {shard}::metadata(binding) {{ return Ok(info); }}");
         b.AppendLine("  Err(AN_STATUS_NOT_FOUND)\n}");
-        b.AppendLine("pub unsafe fn invoke<P: NativeProvider>(context: &NativeExecutionContext<'_, P>, binding: Binding, receiver: u64, args: &[Value]) -> Result<Value, AnStatus> {");
+        b.AppendLine("pub unsafe fn invoke<P: NativeProvider>(context: &NativeExecutionContext<'_, P>, binding: Binding, receiver: u64, args: &[Value]) -> core::result::Result<Value, AnStatus> {");
         foreach (string shard in shards) b.AppendLine($"  if let Some((index, _)) = {shard}::metadata(binding) {{ return match index {{ _ => {shard}::invoke(context, index, receiver, args) }}; }}");
         b.AppendLine("  Err(AN_STATUS_NOT_FOUND)\n}");
         foreach (string shard in shards) b.AppendLine($"mod {shard};");
@@ -291,7 +291,7 @@ internal static class CApiEmitter
         foreach ((CApiRow row, int local) in rows.Select((row, index) => (row, index)))
             b.AppendLine($"  [{string.Join(", ", BindingId(row.Entry.LogicalId).Select(value => $"0x{value:x2}"))}] => Some(({offset + local}, Info {{ header: andromeda_abi::AnHeader {{ struct_size: core::mem::size_of::<Info>() as u32, major: andromeda_abi::ABI_MAJOR, minor: andromeda_abi::ABI_MINOR }}, binding, wire_contract: AnNativeHash {{ bytes: [{string.Join(", ", ContractHash(row.Entry).Select(value => $"0x{value:x2}"))}] }}, argument_count: {row.Entry.Arguments.Count}, result_kind: {ResultKind(row)}, flags: {(row.Callback ? CallbackFlag : 0)}, reason: {(row.Callback ? CallbackReason : 0)}, marshal_status: {(row.Callback ? "AN_STATUS_UNSUPPORTED" : "andromeda_abi::AN_OK")}, reserved: 0 }})),");
         b.AppendLine("  _ => None, } }\n");
-        b.AppendLine("pub(super) unsafe fn invoke<P: NativeProvider>(context: &NativeExecutionContext<'_, P>, index: usize, receiver: u64, args: &[Value]) -> Result<Value, AnStatus> { match index {");
+        b.AppendLine("pub(super) unsafe fn invoke<P: NativeProvider>(context: &NativeExecutionContext<'_, P>, index: usize, receiver: u64, args: &[Value]) -> core::result::Result<Value, AnStatus> { match index {");
         foreach ((CApiRow row, int local) in rows.Select((row, index) => (row, index)))
             b.AppendLine($"  {offset + local} => {EmitCase(row)},");
         b.AppendLine("  _ => Err(AN_STATUS_NOT_FOUND), } }");

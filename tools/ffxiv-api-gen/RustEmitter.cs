@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Diagnostics;
 
 namespace Andromeda.FfxivApiGen;
 
@@ -10,6 +11,137 @@ public sealed class EmissionResult
     public int EmittedTypes { get; init; }
     public int RejectedTypes { get; init; }
     public int EmittedMembers { get; init; }
+}
+
+internal sealed class GeneratorDiagnostics
+{
+    private sealed class StageRecord
+    {
+        public string Name { get; init; } = "";
+        public double StartElapsedMs { get; set; }
+        public double DurationMs { get; set; }
+        public double ElapsedMs { get; set; }
+        public long AllocatedBytes { get; set; }
+        public long PeakWorkingSetBytes { get; set; }
+        public object? Details { get; set; }
+    }
+
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly string _output;
+    private readonly List<StageRecord> _stages = [];
+    private readonly Dictionary<string, long> _counters = new(StringComparer.Ordinal);
+    private StageRecord? _current;
+    private string _currentStage = "";
+    private string _currentOwner = "";
+    private int _ownerCompleted;
+    private int _ownerTotal;
+    private double _ownerStartElapsedMs;
+
+    public int? OwnerLimit { get; }
+
+    public GeneratorDiagnostics(string output, int? ownerLimit)
+    {
+        _output = output;
+        OwnerLimit = ownerLimit;
+        Console.Error.WriteLine($"DIAGNOSTIC_BEGIN ownerLimit={(ownerLimit?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "all")}");
+        Console.Error.Flush();
+    }
+
+    public void Start(string name)
+    {
+        if (_current is not null) throw new InvalidOperationException("diagnostic stage already active: " + _currentStage);
+        _currentStage = name;
+        _currentOwner = "";
+        _ownerCompleted = 0;
+        _ownerTotal = 0;
+        _ownerStartElapsedMs = 0;
+        _current = new StageRecord { Name = name, StartElapsedMs = _clock.Elapsed.TotalMilliseconds };
+        Console.Error.WriteLine($"DIAGNOSTIC_STAGE_START name={name} elapsedMs={_clock.Elapsed.TotalMilliseconds:F3}");
+        Console.Error.Flush();
+    }
+
+    public void End(string name, object? details = null)
+    {
+        if (_current is null || !string.Equals(_current.Name, name, StringComparison.Ordinal)) throw new InvalidOperationException("diagnostic stage mismatch: " + name);
+        _current.ElapsedMs = _clock.Elapsed.TotalMilliseconds;
+        _current.DurationMs = _current.ElapsedMs - _current.StartElapsedMs;
+        _current.AllocatedBytes = GC.GetTotalAllocatedBytes(true);
+        _current.PeakWorkingSetBytes = Process.GetCurrentProcess().PeakWorkingSet64;
+        _current.Details = details;
+        _stages.Add(_current);
+        Console.Error.WriteLine($"DIAGNOSTIC_STAGE_END name={name} startElapsedMs={_current.StartElapsedMs:F3} durationMs={_current.DurationMs:F3} endElapsedMs={_current.ElapsedMs:F3} allocatedBytes={_current.AllocatedBytes} peakWorkingSetBytes={_current.PeakWorkingSetBytes} lastOwner={(_currentOwner.Length == 0 ? "-" : _currentOwner)}");
+        Console.Error.Flush();
+        _current = null;
+        _currentStage = "";
+        _currentOwner = "";
+    }
+
+    public void OwnerBegin(string stage, string owner, int completed, int total, int members)
+    {
+        if (_current is null || !string.Equals(_current.Name, stage, StringComparison.Ordinal)) throw new InvalidOperationException("diagnostic owner stage mismatch: " + stage);
+        _currentStage = stage;
+        _currentOwner = owner;
+        _ownerCompleted = completed;
+        _ownerTotal = total;
+        _ownerStartElapsedMs = _clock.Elapsed.TotalMilliseconds;
+        Console.Error.WriteLine($"DIAGNOSTIC_OWNER_BEGIN stage={stage} completed={completed} total={total} members={members} owner={owner} elapsedMs={_ownerStartElapsedMs:F3}");
+        Console.Error.Flush();
+    }
+
+    public void OwnerEnd(string stage, string owner, int completed, int total, int members)
+    {
+        if (_current is null || !string.Equals(_current.Name, stage, StringComparison.Ordinal)) throw new InvalidOperationException("diagnostic owner stage mismatch: " + stage);
+        double elapsedMs = _clock.Elapsed.TotalMilliseconds;
+        _currentStage = stage;
+        _currentOwner = owner;
+        _ownerCompleted = completed;
+        _ownerTotal = total;
+        Console.Error.WriteLine($"DIAGNOSTIC_OWNER_END stage={stage} completed={completed} total={total} members={members} owner={owner} durationMs={elapsedMs - _ownerStartElapsedMs:F3} elapsedMs={elapsedMs:F3}");
+        Console.Error.Flush();
+    }
+
+    public void OwnerProgress(string stage, string owner, int completed, int total, int members)
+    {
+        _currentStage = stage;
+        _currentOwner = owner;
+        _ownerCompleted = completed;
+        _ownerTotal = total;
+        AddCounter("ownersVisited");
+        AddCounter("membersInVisitedOwners", members);
+        if (completed == 1 || completed == total || completed % 64 == 0)
+        {
+            Console.Error.WriteLine($"DIAGNOSTIC_OWNER stage={stage} completed={completed} total={total} members={members} owner={owner}");
+            Console.Error.Flush();
+        }
+    }
+
+    public void AddCounter(string name, long value = 1)
+        => _counters[name] = _counters.TryGetValue(name, out long current) ? current + value : value;
+
+    public void Complete(bool incomplete, object? details = null)
+    {
+        if (_current is not null)
+        {
+            Console.Error.WriteLine($"DIAGNOSTIC_STAGE_UNCLOSED name={_currentStage} lastOwner={(_currentOwner.Length == 0 ? "-" : _currentOwner)}");
+            Console.Error.Flush();
+        }
+        Directory.CreateDirectory(_output);
+        var document = new
+        {
+            schemaVersion = 1,
+            incomplete,
+            elapsedMs = _clock.Elapsed.TotalMilliseconds,
+            ownerLimit = OwnerLimit,
+            lastStage = _currentStage,
+            lastOwner = _currentOwner,
+            ownerCompleted = _ownerCompleted,
+            ownerTotal = _ownerTotal,
+            stages = _stages,
+            counters = _counters,
+            details
+        };
+        File.WriteAllText(Path.Combine(_output, "diagnostic-measurement.json"), JsonSerializer.Serialize(document, new JsonSerializerOptions { WriteIndented = true }) + "\n");
+    }
 }
 
 internal sealed class RustTypeInfo
@@ -43,68 +175,130 @@ public static class RustEmitter
     private static readonly string[] Domains = ["client", "common", "component", "havok", "std", "interop", "sqex", "application", "shader"];
 
     public static EmissionResult Emit(IrDocument ir, string output, string? helperMapPath = null, string? supportPath = null)
+        => Emit(ir, output, helperMapPath, supportPath, null, null);
+
+    internal static EmissionResult EmitCandidate(IrDocument ir, string output, IReadOnlySet<string> selectedCallableIds, string? helperMapPath = null, string? supportPath = null)
+        => Emit(ir, output, helperMapPath, supportPath, null, selectedCallableIds);
+
+    internal static EmissionResult Emit(IrDocument ir, string output, string? helperMapPath, string? supportPath, GeneratorDiagnostics? diagnostics)
+        => Emit(ir, output, helperMapPath, supportPath, diagnostics, null);
+
+    internal static EmissionResult Emit(IrDocument ir, string output, string? helperMapPath, string? supportPath, GeneratorDiagnostics? diagnostics, IReadOnlySet<string>? selectedCallableIds)
     {
         string root = Path.Combine(output, "rust");
         Directory.CreateDirectory(root);
         Directory.CreateDirectory(Path.Combine(root, "src", "native"));
         HashSet<string> existingSignatures = ir.Types.Select(type => type.Signature).ToHashSet(StringComparer.Ordinal);
+        diagnostics?.Start("framework-discovery");
         var frameworkTypes = FrameworkLayouts.ReachableTypes(ir).Where(type => !existingSignatures.Contains(type.Signature)).ToList();
+        diagnostics?.End("framework-discovery", new { types = frameworkTypes.Count });
+        diagnostics?.Start("indexing");
         var nativeTypes = ir.Types.Where(IsNativeDeclaration).Concat(frameworkTypes).OrderBy(static x => x.Id, StringComparer.Ordinal).ToList();
         var infos = CreateTypeInfos(nativeTypes);
         var bySignature = infos.Values.ToDictionary(static x => x.Record.Signature, static x => x, StringComparer.Ordinal);
+        var typeIndex = new EmissionTypeIndex(bySignature);
         var frameworkMembers = FrameworkLayouts.MembersFor(frameworkTypes).ToList();
         var emissionMembers = ir.Members.Concat(frameworkMembers).ToList();
         var membersByOwner = emissionMembers.GroupBy(static x => x.ContainingTypeId).ToDictionary(static x => x.Key, static x => x.ToList(), StringComparer.Ordinal);
         var allTypesById = ir.Types.Concat(frameworkTypes).ToDictionary(static x => x.Id, StringComparer.Ordinal);
-        foreach (RustTypeInfo info in infos.Values)
+        diagnostics?.End("indexing", new { types = infos.Count, members = emissionMembers.Count, owners = membersByOwner.Count });
+        IReadOnlyList<RustTypeInfo> plannedInfos = diagnostics?.OwnerLimit is int ownerLimit
+            ? infos.Values.OrderBy(static x => x.RustPath, StringComparer.Ordinal).Take(ownerLimit).ToList()
+            : infos.Values.OrderBy(static x => x.RustPath, StringComparer.Ordinal).ToList();
+        HashSet<string>? plannedOwnerIds = diagnostics is null ? null : plannedInfos.Select(static x => x.Record.Id).ToHashSet(StringComparer.Ordinal);
+        diagnostics?.AddCounter("plannedOwners", plannedInfos.Count);
+        diagnostics?.Start("source-planning");
+        int plannedIndex = 0;
+        foreach (RustTypeInfo info in plannedInfos)
         {
-            if (SourceLayoutViews.TryCreate(info.Record, bySignature, membersByOwner, allTypesById, out SourceLayoutViews.Plan sourcePlan, out _))
+            plannedIndex++;
+            int ownerMembers = membersByOwner.TryGetValue(info.Record.Id, out List<MemberRecord>? sourceOwnerMembers) ? sourceOwnerMembers.Count : 0;
+            diagnostics?.OwnerBegin("source-planning", info.RustPath, plannedIndex, plannedInfos.Count, ownerMembers);
+            if (SourceLayoutViews.TryCreate(info.Record, typeIndex, membersByOwner, allTypesById, out SourceLayoutViews.Plan sourcePlan, out _))
             {
                 info.SourceLayoutView = true;
                 info.SourceExtent = sourcePlan.Extent;
             }
+            diagnostics?.OwnerProgress("source-planning", info.RustPath, plannedIndex, plannedInfos.Count, ownerMembers);
+            diagnostics?.OwnerEnd("source-planning", info.RustPath, plannedIndex, plannedInfos.Count, ownerMembers);
         }
+        diagnostics?.End("source-planning", new { plannedOwners = plannedInfos.Count });
         var coverageTypes = new List<CoverageRecord>();
         var coverageMembers = new List<CoverageRecord>();
         var domainRoots = Domains.ToDictionary(static x => x, static x => new NamespaceNode(x), StringComparer.Ordinal);
         var emittedFields = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         int emittedTypes = 0;
-        Dictionary<string, string?> readiness = ComputeReadiness(infos, bySignature, membersByOwner);
-        foreach (RustTypeInfo info in infos.Values.OrderBy(static x => x.RustPath, StringComparer.Ordinal))
+        diagnostics?.Start("readiness");
+        Dictionary<string, string?> readiness = ComputeReadiness(infos, typeIndex, membersByOwner, plannedOwnerIds, diagnostics);
+        diagnostics?.End("readiness", new { entries = readiness.Count });
+        diagnostics?.Start("type-emission");
+        int emissionIndex = 0;
+        foreach (RustTypeInfo info in plannedInfos)
         {
-            if (!domainRoots.TryGetValue(info.Domain, out NamespaceNode? domain)) { info.Rejection = "unclassified-native-domain"; coverageTypes.Add(TypeCoverage(info, "rejected", info.Rejection)); continue; }
-            string? readinessReason = readiness.TryGetValue(info.Record.Id, out string? knownReason) ? knownReason : null;
-            string? rejection = null;
-            string text = readinessReason is null ? EmitType(ir, info, bySignature, emittedFields, membersByOwner, allTypesById, out rejection) : "";
-            string? finalReason = readinessReason ?? rejection;
-            if (finalReason is null)
+            emissionIndex++;
+            int ownerMembers = membersByOwner.TryGetValue(info.Record.Id, out List<MemberRecord>? typeOwnerMembers) ? typeOwnerMembers.Count : 0;
+            diagnostics?.OwnerBegin("type-emission", info.RustPath, emissionIndex, plannedInfos.Count, ownerMembers);
+            if (!domainRoots.TryGetValue(info.Domain, out NamespaceNode? domain))
             {
-                info.Emitted = true;
-                AddDefinition(domain, info.ModulePath, SourceFileName(info.Record), text);
-                string evidence;
-                string status = "emitted";
-                if (info.SourceLayoutView && SourceLayoutViews.TryCreate(info.Record, bySignature, membersByOwner, allTypesById, out SourceLayoutViews.Plan sourcePlan, out _))
+                info.Rejection = "unclassified-native-domain";
+                coverageTypes.Add(TypeCoverage(info, "rejected", info.Rejection));
+            }
+            else
+            {
+                string? readinessReason = readiness.TryGetValue(info.Record.Id, out string? knownReason) ? knownReason : null;
+                string? rejection = null;
+                string text = readinessReason is null ? EmitType(ir, info, typeIndex, emittedFields, membersByOwner, allTypesById, out rejection) : "";
+                string? finalReason = readinessReason ?? rejection;
+                if (finalReason is null)
                 {
-                    evidence = SourceLayoutViews.CoverageReason(info.Record, sourcePlan);
-                    if (sourcePlan.Fields.Any(field => !field.Typed)) status = "partial";
+                    info.Emitted = true;
+                    AddDefinition(domain, info.ModulePath, SourceFileName(info.Record), text);
+                    string evidence;
+                    string status = "emitted";
+                    if (info.SourceLayoutView && SourceLayoutViews.TryCreate(info.Record, typeIndex, membersByOwner, allTypesById, out SourceLayoutViews.Plan sourcePlan, out _))
+                    {
+                        evidence = SourceLayoutViews.CoverageReason(info.Record, sourcePlan);
+                        if (sourcePlan.Fields.Any(field => !field.Typed)) status = "partial";
+                    }
+                    else
+                        evidence = info.Carrier ? "overlap-carrier-with-complete-typed-accessors" : membersByOwner.TryGetValue(info.Record.Id, out List<MemberRecord>? evidenceOwnerMembers) && evidenceOwnerMembers.Any(static x => x.FixedLength is > 0) ? "sequential-fixed-array" : membersByOwner.TryGetValue(info.Record.Id, out List<MemberRecord>? allOwnerMembers) && !allOwnerMembers.Any(member => member.Kind == "Field" && !member.IsStatic && member.ConstantValue is null) ? "source-opaque-extent" : "closed-layout";
+                    if (status == "emitted") emittedTypes++;
+                    coverageTypes.Add(TypeCoverage(info, status, evidence));
                 }
                 else
-                    evidence = info.Carrier ? "overlap-carrier-with-complete-typed-accessors" : membersByOwner.TryGetValue(info.Record.Id, out List<MemberRecord>? ownerMembers) && ownerMembers.Any(static x => x.FixedLength is > 0) ? "sequential-fixed-array" : membersByOwner.TryGetValue(info.Record.Id, out List<MemberRecord>? allOwnerMembers) && !allOwnerMembers.Any(member => member.Kind == "Field" && !member.IsStatic && member.ConstantValue is null) ? "source-opaque-extent" : "closed-layout";
-                if (status == "emitted") emittedTypes++;
-                coverageTypes.Add(TypeCoverage(info, status, evidence));
+                {
+                    info.Rejection = finalReason;
+                    AddDefinition(domain, info.ModulePath, SourceFileName(info.Record), $"// rejected {Escape(info.Record.Id)}: {Escape(finalReason)}\n{UnwitnessedDeclaration(info, membersByOwner, typeIndex)}");
+                    coverageTypes.Add(TypeCoverage(info, "rejected", finalReason));
+                }
             }
-            else { info.Rejection = finalReason; AddDefinition(domain, info.ModulePath, SourceFileName(info.Record), $"// rejected {Escape(info.Record.Id)}: {Escape(finalReason)}\n{UnwitnessedDeclaration(info, membersByOwner, bySignature)}"); coverageTypes.Add(TypeCoverage(info, "rejected", finalReason)); }
+            diagnostics?.OwnerProgress("type-emission", info.RustPath, emissionIndex, plannedInfos.Count, ownerMembers);
+            diagnostics?.OwnerEnd("type-emission", info.RustPath, emissionIndex, plannedInfos.Count, ownerMembers);
         }
-        foreach (TypeRecord generated in ir.Types.Where(type => !infos.ContainsKey(type.Id)).OrderBy(static x => x.Id, StringComparer.Ordinal))
+        diagnostics?.End("type-emission", new { plannedOwners = plannedInfos.Count, emittedTypes });
+        foreach (TypeRecord generated in ir.Types.Where(type => !infos.ContainsKey(type.Id) && (plannedOwnerIds is null || plannedOwnerIds.Contains(type.Id))).OrderBy(static x => x.Id, StringComparer.Ordinal))
         {
             string status = IsDelegateConvenience(generated) ? "delegate-convenience" : generated.Origin == "source" && IsManagedHelper(generated) ? "managed-helper" : "generated-infrastructure";
             coverageTypes.Add(new CoverageRecord { Id = generated.Id, SourcePath = generated.SourcePath, Namespace = generated.Namespace, Classification = CoverageClassification(generated), Status = status, Reason = GeneratedHelperReason(generated) });
         }
 
-        int emittedMembers = EmitBindingsAndCoverage(ir, infos, bySignature, allTypesById, membersByOwner, emittedFields, readiness, domainRoots, coverageMembers, helperMapPath);
+        diagnostics?.Start("member-emission");
+        int emittedMembers = EmitBindingsAndCoverage(ir, infos, typeIndex, allTypesById, membersByOwner, emittedFields, readiness, domainRoots, coverageMembers, helperMapPath, plannedOwnerIds, selectedCallableIds, diagnostics);
+        diagnostics?.End("member-emission", new { emittedMembers, coverageMembers = coverageMembers.Count });
+        diagnostics?.Start("writing");
         WriteNativeFiles(root, domainRoots, supportPath);
         WriteLayoutAssertions(root, ir, infos, emittedFields, membersByOwner, allTypesById);
+        diagnostics?.End("writing");
+        diagnostics?.Start("formatting");
         RustFormatting.FormatAndSplit(root);
+        diagnostics?.End("formatting");
+
+        diagnostics?.Start("coverage-partitions");
+        CoveragePartition sourceRequired = BuildPartition(ir, coverageTypes, coverageMembers, source: true);
+        CoveragePartition generatedScaffolding = BuildPartition(ir, coverageTypes, coverageMembers, source: false);
+        diagnostics?.End("coverage-partitions", new { sourceTypes = sourceRequired.Types, generatedTypes = generatedScaffolding.Types });
+
+        diagnostics?.Start("coverage-assembly");
         var coverage = new CoverageDocument
         {
             Types = coverageTypes.OrderBy(static x => x.Id, StringComparer.Ordinal).ToList(),
@@ -116,10 +310,14 @@ public static class RustEmitter
             ClosedGenericLayouts = ir.ClosedGenericLayouts,
             DelegateMappings = DelegateMappings(ir),
             GeneratedHelperMappings = GeneratedHelperMappings(ir),
-            SourceRequired = BuildPartition(ir, coverageTypes, coverageMembers, source: true),
-            GeneratedScaffolding = BuildPartition(ir, coverageTypes, coverageMembers, source: false)
+            SourceRequired = sourceRequired,
+            GeneratedScaffolding = generatedScaffolding
         };
+        diagnostics?.End("coverage-assembly", new { types = coverage.Types.Count, members = coverage.Members.Count });
+
+        diagnostics?.Start("coverage-json-writing");
         WriteJson(Path.Combine(output, "coverage.json"), coverage);
+        diagnostics?.End("coverage-json-writing");
         WriteHarness(root);
         return new EmissionResult { RustRoot = root, Coverage = coverage, EmittedTypes = emittedTypes, RejectedTypes = coverage.RejectedTypes, EmittedMembers = emittedMembers };
     }
@@ -156,13 +354,26 @@ public static class RustEmitter
     private static string CoverageClassification(TypeRecord type) => IsDelegateConvenience(type) || IsGeneratedRuntimeHelper(type) ? "generated-runtime-helper" : type.Classification;
     private static string GeneratedHelperReason(TypeRecord type) => IsDelegateConvenience(type) ? "delegate convenience mapped to canonical native function-pointer signature" : IsGeneratedRuntimeHelper(type) ? "generated binding helper mapped to shared native runtime" : IsManagedHelper(type) ? "managed helper has no native object storage" : "compiler/build/CLR-only declaration is accounted for but not a native public declaration";
 
-    private static List<DelegateMappingRecord> DelegateMappings(IrDocument ir) => ir.Types.Where(IsDelegateConvenience).Select(type => new DelegateMappingRecord
+    private static List<DelegateMappingRecord> DelegateMappings(IrDocument ir)
     {
-        Id = type.Id,
-        NativeOwnerId = ir.Types.FirstOrDefault(owner => owner.Signature == type.ContainingType)?.Id ?? type.ContainingType,
-        Name = type.Name,
-        CanonicalSignature = CanonicalDelegateSignature(type, ir.Members)
-    }).OrderBy(static mapping => mapping.Id, StringComparer.Ordinal).ToList();
+        var ownerIdsBySignature = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (TypeRecord owner in ir.Types)
+            ownerIdsBySignature.TryAdd(owner.Signature, owner.Id);
+
+        var invokeByOwner = new Dictionary<string, MemberRecord>(StringComparer.Ordinal);
+        foreach (MemberRecord member in ir.Members.Where(static member => member.Name == "Invoke"))
+            invokeByOwner.TryAdd(member.ContainingTypeId, member);
+
+        return ir.Types.Where(IsDelegateConvenience).Select(type => new DelegateMappingRecord
+        {
+            Id = type.Id,
+            NativeOwnerId = ownerIdsBySignature.TryGetValue(type.ContainingType, out string? ownerId) ? ownerId : type.ContainingType,
+            Name = type.Name,
+            CanonicalSignature = CanonicalDelegateSignature(type, invokeByOwner)
+        }).OrderBy(static mapping => mapping.Id, StringComparer.Ordinal).ToList();
+    }
+
+    internal static List<DelegateMappingRecord> DelegateMappingsForRegression(IrDocument ir) => DelegateMappings(ir);
 
     private static List<GeneratedHelperMappingRecord> GeneratedHelperMappings(IrDocument ir) => ir.Types.Where(IsGeneratedRuntimeHelper).Select(type => new GeneratedHelperMappingRecord
     {
@@ -172,10 +383,10 @@ public static class RustEmitter
         Kind = type.Kind
     }).OrderBy(static mapping => mapping.Id, StringComparer.Ordinal).ToList();
 
-    private static string CanonicalDelegateSignature(TypeRecord type, IEnumerable<MemberRecord> members)
+    private static string CanonicalDelegateSignature(TypeRecord type, IReadOnlyDictionary<string, MemberRecord> invokeByOwner)
     {
-        MemberRecord? invoke = members.FirstOrDefault(member => member.ContainingTypeId == type.Id && member.Name == "Invoke");
-        return invoke is null ? "unavailable" : $"({string.Join(", ", invoke.Parameters.Select(parameter => parameter.Type))}) -> {invoke.ReturnType}";
+        if (!invokeByOwner.TryGetValue(type.Id, out MemberRecord? invoke)) return "unavailable";
+        return $"({string.Join(", ", invoke.Parameters.Select(parameter => parameter.Type))}) -> {invoke.ReturnType}";
     }
 
     private static CoveragePartition BuildPartition(IrDocument ir, IEnumerable<CoverageRecord> typeCoverage, IEnumerable<CoverageRecord> memberCoverage, bool source)
@@ -197,7 +408,7 @@ public static class RustEmitter
         };
     }
 
-    private static Dictionary<string, string?> ComputeReadiness(IReadOnlyDictionary<string, RustTypeInfo> infos, IReadOnlyDictionary<string, RustTypeInfo> bySignature, IReadOnlyDictionary<string, List<MemberRecord>> membersByOwner)
+    private static Dictionary<string, string?> ComputeReadiness(IReadOnlyDictionary<string, RustTypeInfo> infos, IReadOnlyDictionary<string, RustTypeInfo> bySignature, IReadOnlyDictionary<string, List<MemberRecord>> membersByOwner, IReadOnlySet<string>? plannedOwnerIds, GeneratorDiagnostics? diagnostics)
     {
         var result = new Dictionary<string, string?>(StringComparer.Ordinal);
         var active = new HashSet<string>(StringComparer.Ordinal);
@@ -230,7 +441,6 @@ public static class RustEmitter
                 foreach (MemberRecord field in fields.Where(field => field.Kind == "Field" && !field.IsStatic && field.ConstantValue is null))
                 {
                     if (!TryStorageField(field, bySignature, info.Record, out string rustType, out int fieldSize, out string fieldReason)) { reason ??= fieldReason + ":" + field.Id; continue; }
-                    if (!info.AddressCopy && IsAddressCopyTarget(rustType, bySignature) && !RustLowering.IsPointerLike(field.TypeShape) && !RustLowering.IsPointerLike(field.Type)) { reason ??= "by-value-address-copy-type:" + field.Id; continue; }
                     if (fieldSize <= 0) { reason ??= "field-size-unresolved:" + field.Id; continue; }
                     if (RustLowering.IsPointerLike(field.TypeShape) || RustLowering.IsPointerLike(field.Type)) continue;
                     if (bySignature.Values.FirstOrDefault(target => target.RustPath == rustType) is RustTypeInfo targetInfo)
@@ -244,7 +454,22 @@ public static class RustEmitter
             result[info.Record.Id] = reason;
             return reason;
         }
-        foreach (RustTypeInfo info in infos.Values) Visit(info);
+        IEnumerable<RustTypeInfo> readinessInfos = infos.Values.Where(info => plannedOwnerIds is null || plannedOwnerIds.Contains(info.Record.Id));
+        int readinessTotal = diagnostics is null ? 0 : readinessInfos.Count();
+        int readinessIndex = 0;
+        foreach (RustTypeInfo info in readinessInfos)
+        {
+            readinessIndex++;
+            if (diagnostics is not null)
+            {
+                int members = membersByOwner.TryGetValue(info.Record.Id, out List<MemberRecord>? ownerMembers) ? ownerMembers.Count : 0;
+                diagnostics.OwnerBegin("readiness", info.RustPath, readinessIndex, readinessTotal, members);
+                Visit(info);
+                diagnostics.OwnerEnd("readiness", info.RustPath, readinessIndex, readinessTotal, members);
+            }
+            else
+                Visit(info);
+        }
         return result;
     }
 
@@ -279,7 +504,6 @@ public static class RustEmitter
         {
             if (!field.FieldOffsetVerified || field.FieldOffset is null) return Reject("field-offset-not-oracle-verified:" + field.Id, out rejection);
             if (!TryStorageField(field, types, type, out string rustType, out _, out string reason)) return Reject(reason + ":" + field.Id, out rejection);
-            if (IsAddressCopyTarget(rustType, types) && !RustLowering.IsPointerLike(field.TypeShape) && !RustLowering.IsPointerLike(field.Type)) return Reject("by-value-address-copy-type:" + field.Id, out rejection);
             if (!RustLowering.TrySizeOf(rustType, field, types, out _)) return Reject("field-size-unresolved:" + field.Id, out rejection);
             lowered.Add((field, rustType));
         }
@@ -383,9 +607,6 @@ public static class RustEmitter
         return b.ToString();
     }
 
-    private static bool IsAddressCopyTarget(string rustType, IReadOnlyDictionary<string, RustTypeInfo> types)
-        => types.Values.Any(info => info.AddressCopy && info.RustPath == rustType);
-
     private static bool TryStorageField(MemberRecord field, IReadOnlyDictionary<string, RustTypeInfo> types, TypeRecord owner, out string rustType, out int size, out string reason)
     {
         rustType = "";
@@ -393,6 +614,11 @@ public static class RustEmitter
         if (!RustLowering.TryField(field, types, owner, out string lowered, out reason)) return false;
         try
         {
+            if (!RustLowering.IsPointerLike(field.TypeShape) && TrySourceValueStorage(lowered, types, out rustType, out size))
+            {
+                reason = "";
+                return true;
+            }
             if (DescriptorTransport.TryMapField(field, lowered, types, out rustType, out size))
             {
                 reason = "";
@@ -416,12 +642,23 @@ public static class RustEmitter
         }
     }
 
+    private static bool TrySourceValueStorage(string lowered, IReadOnlyDictionary<string, RustTypeInfo> types, out string rustType, out int size)
+    {
+        rustType = "";
+        size = 0;
+        RustTypeInfo? target = types.Values.FirstOrDefault(info => info.RustPath == lowered && info.SourceLayoutView);
+        if (target is null || target.SourceExtent is not int extent || extent <= 0 || !SourceLayoutViews.HasOwnedTransport(target)) return false;
+        rustType = SourceLayoutViews.TransportRustPath(target, types);
+        size = extent;
+        return true;
+    }
+
     private static string MapByteTransportType(string rustType, IReadOnlyDictionary<string, RustTypeInfo> types)
     {
         rustType = rustType.Trim();
         if (rustType.StartsWith("[", StringComparison.Ordinal) && rustType.LastIndexOf(';') is int separator)
             return "[" + MapByteTransportType(rustType[1..separator].Trim(), types) + rustType[separator..];
-        RustTypeInfo? target = types.Values.FirstOrDefault(info => info.RustPath == rustType && info.AddressCopy);
+        RustTypeInfo? target = types.Values.FirstOrDefault(info => info.RustPath == rustType && info.AddressCopy && info.Emitted);
         return target is null ? rustType : target.RustPath + "Bytes";
     }
 
@@ -467,7 +704,7 @@ public static class RustEmitter
         b.AppendLine($"impl {info.Name}Bytes {{");
         b.AppendLine($"    pub const SOURCE_EXTENT: usize = {type.EffectiveSize.Value};");
         b.AppendLine($"    pub const SOURCE_STRIDE: usize = {type.EffectiveStride ?? type.EffectiveSize.Value};");
-        b.AppendLine("    pub fn from_slice(bytes: &[u8]) -> Option<Self> { let source = bytes.get(..Self::SOURCE_EXTENT)?; let mut value = Self { __storage: [0; Self::SOURCE_EXTENT] }; value.__storage.copy_from_slice(source); Some(value) }");
+        b.AppendLine("    pub fn from_slice(bytes: &[u8]) -> core::option::Option<Self> { let source = bytes.get(..Self::SOURCE_EXTENT)?; let mut value = Self { __storage: [0; Self::SOURCE_EXTENT] }; value.__storage.copy_from_slice(source); Some(value) }");
         b.AppendLine("    pub fn as_bytes(&self) -> &[u8] { &self.__storage }");
         b.AppendLine("    pub fn as_bytes_mut(&mut self) -> &mut [u8] { &mut self.__storage }");
         b.AppendLine("    pub fn element_at(bytes: &[u8], index: usize) -> Option<Self> { let start = index.checked_mul(Self::SOURCE_STRIDE)?; Self::from_slice(bytes.get(start..)?) }");
@@ -488,7 +725,7 @@ public static class RustEmitter
         b.AppendLine($"    {RustFormatting.SourceNameAttribute(fieldName)}");
         b.AppendLine($"    pub const {RustFormatting.UpperSnakeCase(fieldName)}_OFFSET: usize = {offset};");
         b.AppendLine($"    {RustFormatting.SourceNameAttribute(fieldName)}");
-        b.AppendLine($"    pub fn {name}(&self) -> Option<{rustType}> {{ let bytes = self.__storage.get(Self::{RustFormatting.UpperSnakeCase(fieldName)}_OFFSET..Self::{RustFormatting.UpperSnakeCase(fieldName)}_OFFSET + {size})?; Some(unsafe {{ core::ptr::read_unaligned(bytes.as_ptr().cast()) }}) }}");
+        b.AppendLine($"    pub fn {name}(&self) -> core::option::Option<{rustType}> {{ let bytes = self.__storage.get(Self::{RustFormatting.UpperSnakeCase(fieldName)}_OFFSET..Self::{RustFormatting.UpperSnakeCase(fieldName)}_OFFSET + {size})?; Some(unsafe {{ core::ptr::read_unaligned(bytes.as_ptr().cast()) }}) }}");
         b.AppendLine($"    {RustFormatting.SourceNameAttribute(fieldName)}");
         b.AppendLine($"    pub fn set_{name}(&mut self, value: {rustType}) -> bool {{ let Some(bytes) = self.__storage.get_mut(Self::{RustFormatting.UpperSnakeCase(fieldName)}_OFFSET..Self::{RustFormatting.UpperSnakeCase(fieldName)}_OFFSET + {size}) else {{ return false; }}; unsafe {{ core::ptr::write_unaligned(bytes.as_mut_ptr().cast(), value); }} true }}");
         b.AppendLine("}");
@@ -580,7 +817,7 @@ public static class RustEmitter
         b.AppendLine($"    pub const fn from_raw(value: {underlying}) -> Self {{ Self(value) }}"); b.AppendLine($"    pub const fn raw(self) -> {underlying} {{ self.0 }}"); b.AppendLine("}"); rejection = null; return b.ToString();
     }
 
-    private static int EmitBindingsAndCoverage(IrDocument ir, IReadOnlyDictionary<string, RustTypeInfo> infos, IReadOnlyDictionary<string, RustTypeInfo> types, IReadOnlyDictionary<string, TypeRecord> typeRecords, IReadOnlyDictionary<string, List<MemberRecord>> membersByOwner, IReadOnlyDictionary<string, HashSet<string>> emittedFields, IReadOnlyDictionary<string, string?> readiness, IReadOnlyDictionary<string, NamespaceNode> roots, List<CoverageRecord> coverage, string? helperMapPath)
+    private static int EmitBindingsAndCoverage(IrDocument ir, IReadOnlyDictionary<string, RustTypeInfo> infos, IReadOnlyDictionary<string, RustTypeInfo> types, IReadOnlyDictionary<string, TypeRecord> typeRecords, IReadOnlyDictionary<string, List<MemberRecord>> membersByOwner, IReadOnlyDictionary<string, HashSet<string>> emittedFields, IReadOnlyDictionary<string, string?> readiness, IReadOnlyDictionary<string, NamespaceNode> roots, List<CoverageRecord> coverage, string? helperMapPath, IReadOnlySet<string>? plannedOwnerIds, IReadOnlySet<string>? selectedCallableIds, GeneratorDiagnostics? diagnostics)
     {
         var helperMap = LoadHelperMap(helperMapPath);
         IReadOnlyDictionary<string, string> rustPaths = infos.ToDictionary(pair => pair.Key, pair => pair.Value.RustPath, StringComparer.Ordinal);
@@ -588,6 +825,8 @@ public static class RustEmitter
         int emitted = 0;
         foreach (MemberRecord member in ir.Members.OrderBy(static x => x.Id, StringComparer.Ordinal))
         {
+            if (plannedOwnerIds is not null && !plannedOwnerIds.Contains(member.ContainingTypeId)) continue;
+            diagnostics?.AddCounter("membersVisited");
             infos.TryGetValue(member.ContainingTypeId, out RustTypeInfo? owner);
             if (owner is null)
             {
@@ -607,8 +846,13 @@ public static class RustEmitter
             }
             else if (member.BindingKind != "none")
             {
-                if (!owner.Emitted) { status = "rejected"; reason = owner.Rejection ?? "containing-type-rejected"; }
-                else if (CallableIntegration.TryEmit(member, owner.RustPath, (display, shape) => LowerCallableType(display, shape, types, readiness, owner.Record), abiProjection, out string code, out reason))
+                if (selectedCallableIds is not null && !selectedCallableIds.Contains(member.Id))
+                {
+                    status = "candidate-excluded";
+                    reason = "not-selected-candidate-callable";
+                }
+                else if (!owner.Emitted) { status = "rejected"; reason = owner.Rejection ?? "containing-type-rejected"; }
+                else if (CallableIntegration.TryEmit(member, owner.RustPath, (display, shape) => LowerCallableType(display, shape, types, readiness, owner.Record), abiProjection, selectedCallableIds is null ? "crate::native::binding_metadata" : "crate::native::candidate_metadata", out string code, out reason))
                 {
                     code = AddCallableSourceName(code, member.Name);
                     if (roots.TryGetValue(owner.Domain, out NamespaceNode? root)) AddDefinition(root, owner.ModulePath, SourceFileName(owner.Record), code);
@@ -788,13 +1032,13 @@ public static class RustEmitter
                 int offset = field.FieldOffset!.Value;
                 bool borrowedTransport = SourceLayoutViews.RequiresBorrowedTransport(rustType, types);
                 if (!borrowedTransport && DescriptorTransport.TryMapField(field, rustType, types, out string transportType, out int transportSize))
-                    b.AppendLine($"impl<'a> {viewName}<'a> {{ pub fn {name}(&self) -> Option<{transportType}> {{ let bytes = self.bytes.get({offset}..{offset} + {transportSize})?; Some(unsafe {{ core::ptr::read_unaligned(bytes.as_ptr().cast()) }}) }} }}");
+                    b.AppendLine($"impl<'a> {viewName}<'a> {{ pub fn {name}(&self) -> core::option::Option<{transportType}> {{ let bytes = self.bytes.get({offset}..{offset} + {transportSize})?; Some(unsafe {{ core::ptr::read_unaligned(bytes.as_ptr().cast()) }}) }} }}");
                 else if (borrowedTransport && DescriptorTransport.TryMapField(field, rustType, types, out _, out int borrowedSize))
-                    b.AppendLine($"impl<'a> {viewName}<'a> {{ pub fn {name}_bytes(&self) -> Option<&'a [u8]> {{ self.bytes.get({offset}..{offset} + {borrowedSize}) }} }}");
+                    b.AppendLine($"impl<'a> {viewName}<'a> {{ pub fn {name}_bytes(&self) -> core::option::Option<&'a [u8]> {{ self.bytes.get({offset}..{offset} + {borrowedSize}) }} }}");
                 else if (DescriptorTransport.ContainsDescriptor(rustType, types))
                     b.AppendLine("// getter omitted: verified descriptor transport is unavailable; pending metadata is retained");
                 else if (RustLowering.TrySizeOf(rustType, field, types, out int size))
-                    b.AppendLine($"impl<'a> {viewName}<'a> {{ pub fn {name}(&self) -> Option<{rustType}> {{ let bytes = self.bytes.get({offset}..{offset} + {size})?; Some(unsafe {{ core::ptr::read_unaligned(bytes.as_ptr().cast()) }}) }} }}");
+                    b.AppendLine($"impl<'a> {viewName}<'a> {{ pub fn {name}(&self) -> core::option::Option<{rustType}> {{ let bytes = self.bytes.get({offset}..{offset} + {size})?; Some(unsafe {{ core::ptr::read_unaligned(bytes.as_ptr().cast()) }}) }} }}");
             }
         }
         return b.ToString();

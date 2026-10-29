@@ -21,12 +21,15 @@ internal static class CallableIntegration
     public static bool TryEmit(MemberRecord member, string ownerRustPath, Func<string, string, string?> lowerType, AbiProjectionContext projection, out string code, out string reason)
         => TryEmit(member, ownerRustPath, lowerType, out code, out reason, projection);
 
-    private static bool TryEmit(MemberRecord member, string ownerRustPath, Func<string, string, string?> lowerType, out string code, out string reason, AbiProjectionContext? projection)
+    public static bool TryEmit(MemberRecord member, string ownerRustPath, Func<string, string, string?> lowerType, AbiProjectionContext projection, string bindingModule, out string code, out string reason)
+        => TryEmit(member, ownerRustPath, lowerType, out code, out reason, projection, bindingModule);
+
+    private static bool TryEmit(MemberRecord member, string ownerRustPath, Func<string, string, string?> lowerType, out string code, out string reason, AbiProjectionContext? projection, string bindingModule = "crate::native::binding_metadata")
     {
         code = "";
         try
         {
-            code = CallableEmitter.Emit(member, ownerRustPath, lowerType, out string? rejection, abiProjection: projection) ?? "";
+            code = CallableEmitter.Emit(member, ownerRustPath, lowerType, out string? rejection, abiProjection: projection, bindingModule: bindingModule) ?? "";
             // The standalone callable emitter predates the complete Rust
             // keyword set. Normalize source parameter names at this final
             // integration boundary without changing its owned generator.

@@ -25,6 +25,7 @@ public static class Program
             string? supportPath = Value(args, "--support");
              bool emitCApi = args.Contains("--emit-c-api", StringComparer.Ordinal);
              bool emitHookBindings = args.Contains("--emit-hook-bindings", StringComparer.Ordinal);
+             bool emitCandidateMetadata = args.Contains("--emit-candidate-metadata", StringComparer.Ordinal);
              string? cApiRoot = Value(args, "--c-api-root");
              string? cApiInventory = Value(args, "--c-api-inventory");
              string? hookRoot = Value(args, "--hook-bindings-root");
@@ -34,16 +35,29 @@ public static class Program
             supportPath ??= Path.Combine(Directory.GetCurrentDirectory(), "andromeda-ffxiv-api", "src", "native", "support", "mod.rs");
             if (!File.Exists(supportPath)) supportPath = null;
             bool skipRustCheck = args.Contains("--skip-rust-check", StringComparer.Ordinal);
+            bool diagnostic = args.Contains("--diagnostic", StringComparer.Ordinal);
+            int? diagnosticOwnerLimit = Value(args, "--diagnostic-owner-limit") is string ownerLimitText
+                ? int.Parse(ownerLimitText, System.Globalization.CultureInfo.InvariantCulture)
+                : null;
+            if (diagnosticOwnerLimit is <= 0) throw new ArgumentException("--diagnostic-owner-limit must be positive");
+            GeneratorDiagnostics? diagnostics = diagnostic ? new GeneratorDiagnostics(output, diagnosticOwnerLimit) : null;
+            if (emitCandidateMetadata)
+                CandidateBindingMetadataEmitter.ValidateDestination(output, Value(args, "--candidate-rust-root") ?? Path.Combine(output, "rust"));
             Directory.CreateDirectory(output);
             string? irInput = Value(args, "--ir");
             bool emitNoIrCopy = args.Contains("--emit-no-ir-copy", StringComparer.Ordinal);
             bool emitFrozenRouting = args.Contains("--emit-frozen-routing", StringComparer.Ordinal);
             if (irInput is not null)
             {
-                IrDocument? ir = JsonSerializer.Deserialize<IrDocument>(File.ReadAllText(irInput), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                diagnostics?.Start("ir-read");
+                string irText = File.ReadAllText(irInput);
+                diagnostics?.End("ir-read", new { bytes = irText.Length });
+                diagnostics?.Start("ir-deserialization");
+                IrDocument? ir = JsonSerializer.Deserialize<IrDocument>(irText, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                diagnostics?.End("ir-deserialization", ir is null ? null : new { types = ir.Types.Count, members = ir.Members.Count, unsupported = ir.Unsupported.Count });
                 if (ir is null || ir.SchemaVersion != IrDocument.CurrentSchema) throw new InvalidOperationException("--ir must contain the current schema");
                 if (!emit) throw new ArgumentException("--ir requires --emit");
-                if (emitFrozenRouting)
+                 if (emitFrozenRouting)
                 {
                     string frozenCoverage = Value(args, "--frozen-coverage") ?? Path.Combine(Path.GetDirectoryName(irInput)!, "coverage.json");
                     if (!File.Exists(frozenCoverage)) throw new FileNotFoundException("--frozen-coverage is required for --emit-frozen-routing", frozenCoverage);
@@ -55,15 +69,42 @@ public static class Program
                          EmitCApi(ir, frozenRoutingPath ?? Path.Combine(output, "frozen-routing.v1.json"), cApiRoot, cApiInventory, rustSourceRoot, Sha256(irInput));
                      if (emitHookBindings)
                          EmitHookBindings(ir, frozenRoutingPath ?? Path.Combine(output, "frozen-routing.v1.json"), hookRoot, hookInventory, rustSourceRoot, Sha256(irInput));
+                      return 0;
+                 }
+                 if (emitCandidateMetadata)
+                 {
+                     string candidateCoveragePath = Value(args, "--candidate-coverage") ?? throw new ArgumentException("--candidate-coverage is required for candidate metadata");
+                     string selectionPath = Value(args, "--candidate-selection") ?? throw new ArgumentException("--candidate-selection is required for candidate metadata");
+                     string baselineRouting = Value(args, "--candidate-baseline-routing") ?? throw new ArgumentException("--candidate-baseline-routing is required for candidate metadata");
+                     string baselineSemantic = Value(args, "--candidate-baseline-semantic") ?? throw new ArgumentException("--candidate-baseline-semantic is required for candidate metadata");
+                     string baselineMetadata = Value(args, "--candidate-baseline-metadata") ?? throw new ArgumentException("--candidate-baseline-metadata is required for candidate metadata");
+                     string? candidateRustRoot = Value(args, "--candidate-rust-root");
+                     CoverageDocument candidateCoverage = JsonSerializer.Deserialize<CoverageDocument>(File.ReadAllText(candidateCoveragePath), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+                         ?? throw new InvalidOperationException("--candidate-coverage is not a coverage document");
+                     CandidateSelectionIds selected = ReadCandidateSelection(selectionPath);
+                     EmissionResult candidateReplay = candidateRustRoot is null
+                         ? RustEmitter.EmitCandidate(ir, output, selected.Ids.ToHashSet(StringComparer.Ordinal), helperMap, supportPath)
+                         : new EmissionResult { RustRoot = Path.GetFullPath(candidateRustRoot), Coverage = candidateCoverage, EmittedTypes = candidateCoverage.EmittedTypes, RejectedTypes = candidateCoverage.RejectedTypes, EmittedMembers = candidateCoverage.EmittedMembers };
+                     CandidateEmissionResult candidate = CandidateBindingMetadataEmitter.Emit(ir, candidateCoverage, output, irInput, candidateCoveragePath, selectionPath, baselineRouting, baselineSemantic, baselineMetadata, candidateReplay.RustRoot);
+                     File.WriteAllText(Path.Combine(output, "candidate-emission-summary.json"), JsonSerializer.Serialize(new { selected = candidate.Records.Count, emittedTypes = candidateReplay.EmittedTypes, emittedMembers = candidateReplay.EmittedMembers, rustRoot = candidateReplay.RustRoot }, new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase }) + "\n");
+                     Console.WriteLine($"candidate-metadata selected={candidate.Records.Count} output={candidate.Output}");
                      return 0;
-                }
-                EmissionResult replay = RustEmitter.Emit(ir, output, helperMap, supportPath);
+                 }
+                 EmissionResult replay = RustEmitter.Emit(ir, output, helperMap, supportPath, diagnostics);
                 string replayIr = Path.Combine(output, $"ir.v{IrDocument.CurrentSchema}.json");
                 if (!emitNoIrCopy) CopyAndBindIr(irInput, replayIr);
                 string provenanceIr = File.Exists(replayIr) ? replayIr : irInput;
+                diagnostics?.Start("coverage-provenance");
                 WriteCoverageProvenance(output, provenanceIr, ir);
+                diagnostics?.End("coverage-provenance");
                 bool replayRust = skipRustCheck || VerifyRust(replay.RustRoot, output);
                 File.WriteAllText(Path.Combine(output, "emission-summary.json"), JsonSerializer.Serialize(new { emittedTypes = replay.EmittedTypes, rejectedTypes = replay.RejectedTypes, emittedMembers = replay.EmittedMembers, unsupportedMembers = replay.Coverage.UnsupportedMembers, rustCompile = skipRustCheck ? (bool?)null : replayRust }, new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase }) + "\n");
+                if (diagnostics is not null)
+                {
+                    diagnostics.Complete(incomplete: true, new { emittedTypes = replay.EmittedTypes, emittedMembers = replay.EmittedMembers });
+                    Console.Error.WriteLine("DIAGNOSTIC_INCOMPLETE: measurement output is not a candidate or profile");
+                    return 4;
+                }
                 return skipRustCheck || replayRust ? 0 : 3;
             }
             if (emitCApi || emitHookBindings)
@@ -119,6 +160,18 @@ public static class Program
     {
         int index = Array.IndexOf(args, name); return index >= 0 && index + 1 < args.Length ? args[index + 1] : null;
     }
+
+    private static CandidateSelectionIds ReadCandidateSelection(string path)
+    {
+        using JsonDocument document = JsonDocument.Parse(File.ReadAllText(path));
+        JsonElement root = document.RootElement;
+        if (root.GetProperty("schemaVersion").GetInt32() != 1 || root.GetProperty("discriminator").GetString() != "andromeda.candidate-binding-metadata.v1")
+            throw new InvalidOperationException("candidate selection discriminator/schema mismatch");
+        List<string> ids = root.GetProperty("selectedIds").EnumerateArray().Select(element => element.GetString() ?? "").ToList();
+        return new CandidateSelectionIds(ids);
+    }
+
+    private sealed record CandidateSelectionIds(IReadOnlyList<string> Ids);
 
     private static bool VerifyRust(string rustRoot, string output)
     {

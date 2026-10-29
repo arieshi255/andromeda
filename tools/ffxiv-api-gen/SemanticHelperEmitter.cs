@@ -92,7 +92,7 @@ public sealed class SemanticHelperEmitter
             var output = new StringBuilder();
             output.AppendLine("// semantic-helper: exact Roslyn operation consumer");
             output.AppendLine("// receiver is a copied byte view or an explicitly unsafe raw address; no Rust reference is fabricated.");
-            output.AppendLine($"#[inline] fn {helperId}_read<T: Copy>(bytes: &[u8], offset: usize) -> Option<T> {{");
+            output.AppendLine($"#[inline] fn {helperId}_read<T: Copy>(bytes: &[u8], offset: usize) -> core::option::Option<T> {{");
             output.AppendLine("  let end = offset.checked_add(core::mem::size_of::<T>())?;");
             output.AppendLine("  if end > bytes.len() { return None; }");
             output.AppendLine("  Some(unsafe { core::ptr::read_unaligned(bytes.as_ptr().add(offset).cast::<T>()) })");
@@ -110,7 +110,7 @@ public sealed class SemanticHelperEmitter
             {
                 output.AppendLine(RustFormatting.BoundaryMarker);
                 output.AppendLine($"impl {context.OwnerRustType} {{");
-                string safeReturn = setter ? "Option<()>" : $"Option<{returnType}>";
+                string safeReturn = setter ? "core::option::Option<()>" : $"core::option::Option<{returnType}>";
                 output.AppendLine($"  pub fn {safeName}(bytes: {(setter ? "&mut [u8]" : "&[u8]")}{ParameterList(parameters)}) -> {safeReturn} {{");
                 readBytes = "bytes"; writeBytes = "bytes"; receiver = "bytes.as_ptr()";
                 output.Append(Indent(RenderBody("safe", setter, returnType), 4));

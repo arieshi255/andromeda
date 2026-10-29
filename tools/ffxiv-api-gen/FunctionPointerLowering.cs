@@ -62,7 +62,7 @@ internal static class FunctionPointerLowering
             rejection = $"function-pointer-return-type-rejected:{rejection}";
             return null;
         }
-        if (abiProjection is not null)
+        if (abiProjection is not null && !IsVoid(displayArguments[^1]))
         {
             if (!abiProjection.TryReturn(displayArguments[^1], function.ReturnShape, returnType, false, out AbiValueProjection projectedReturn, out rejection))
             {
@@ -77,7 +77,7 @@ internal static class FunctionPointerLowering
             else
                 returnType = projectedReturn.AbiType;
         }
-        return $"Option<unsafe extern \"win64\" fn({string.Join(", ", parameters)}) -> {returnType}>";
+        return $"core::option::Option<unsafe extern \"win64\" fn({string.Join(", ", parameters)}) -> {returnType}>";
     }
 
     private static bool TryLowerType(string display, string shape, Func<string, string, string?> lowerType, out string lowered, out string? rejection)
