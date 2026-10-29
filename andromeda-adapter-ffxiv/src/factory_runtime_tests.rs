@@ -59,7 +59,9 @@ fn real_factory_composes_runtime_from_injected_test_catalog_and_locator() {
   };
   assert_eq!(adapter.identity().game_id.as_str(), "game.ffxiv");
   let publications = adapter.interfaces();
-  assert_eq!(publications.len(), 1);
+  assert_eq!(publications.len(), 2);
+  assert_eq!(publications[1].namespace, "ffxiv.client_state");
+  assert_eq!(publications[1].major, 1);
   assert_eq!(publications[0].namespace, "game.ffxiv.native");
   assert_eq!(publications[0].major, 1);
   let table = publications[0]

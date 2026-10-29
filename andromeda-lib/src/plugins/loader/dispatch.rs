@@ -78,6 +78,12 @@ fn with_lifecycle_event<T>(operation: impl FnOnce() -> T) -> T {
   })
 }
 
+fn with_event_scope<T>(adapter: bool, operation: impl FnOnce() -> T) -> T {
+  // Typed callbacks may discover other interfaces. Drawing still requires an
+  // active frame; common.lifecycle keeps its established callback policy.
+  if adapter { operation() } else { with_lifecycle_event(operation) }
+}
+
 pub(crate) fn publish_host_init_complete() {
   if HOST_INIT_COMPLETE.load(std::sync::atomic::Ordering::Acquire) {
     return;
@@ -230,11 +236,24 @@ fn dispatch_lifecycle_events() -> bool {
   if !HOST_INIT_COMPLETE.load(std::sync::atomic::Ordering::Acquire) {
     return true;
   }
-  if !lifecycle_interest_present() {
+  let common_interest = lifecycle_interest_present();
+  let drains = {
+    let manager = lock_manager();
+    let mut drains: Vec<andromeda_common::adapters::SharedEventDrain> = Vec::new();
+    for record in manager.plugins.values().filter(|r| r.lifecycle == Lifecycle::Active) {
+      if let Some(drain) = &record.session.event_drain {
+        if !drains.iter().any(|old| Arc::ptr_eq(old, drain)) {
+          drains.push(drain.clone());
+        }
+      }
+    }
+    drains
+  };
+  if !common_interest && drains.is_empty() {
     return true;
   }
   let runtime = LifecycleRuntime::new();
-  let mut pass = match runtime.begin_pass() {
+  let mut common = match common_interest.then(|| runtime.begin_pass()).transpose() {
     Ok(pass) => pass,
     Err(error) => {
       if error.0 != andromeda_abi::AN_STATUS_NOT_READY {
@@ -245,32 +264,83 @@ fn dispatch_lifecycle_events() -> bool {
       return false;
     }
   };
-  loop {
-    let started = Instant::now();
-    let outcome = with_lifecycle_event(|| pass.step());
-    match outcome {
-      Ok(Some(outcome)) => {
-        log_message(format!(
-          "lifecycle step session={} slot={} sequence={} status={} elapsed_us={} (callback plus host handoff)",
-          outcome.session_generation,
-          outcome.subscription.slot,
-          outcome.sequence,
-          outcome.status,
-          started.elapsed().as_micros().min(u128::from(u64::MAX))
-        ));
-        process_lifecycle_outcome(outcome);
-        process_all_pending_disables();
-      }
-      Ok(None) => break,
-      Err(error) => {
-        log_message(format!(
-          "lifecycle step failed status={} elapsed_us={} (step plus host handoff)",
-          error.0,
-          started.elapsed().as_micros().min(u128::from(u64::MAX))
-        ));
+  let mut adapters = Vec::new();
+  for drain in &drains {
+    match drain.begin_pass() {
+      Ok(pass) => adapters.push((pass, false)),
+      Err(status) => {
+        log_message(format!("adapter event pass failed: status {status}"));
         return false;
       }
     }
+  }
+  static ADAPTER_FIRST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+  let first = ADAPTER_FIRST.fetch_xor(true, std::sync::atomic::Ordering::Relaxed);
+  let mut cursor = 0;
+  let result = super::event_budget::dispatch(
+    first,
+    |adapter| {
+      let started = Instant::now();
+      let outcome = with_event_scope(adapter, || {
+        if !adapter {
+          return common.as_mut().map_or(Ok(None), |pass| {
+            pass
+              .step()
+              .map(|outcome| {
+                outcome.map(|outcome| andromeda_common::adapters::AdapterEventOutcome {
+                  session_generation: outcome.session_generation,
+                  slot: outcome.subscription.slot,
+                  generation: outcome.subscription.generation,
+                  sequence: outcome.sequence,
+                  status: outcome.status
+                })
+              })
+              .map_err(|error| error.0)
+          });
+        }
+        for _ in 0..adapters.len() {
+          let index = cursor % adapters.len();
+          cursor = (index + 1) % adapters.len();
+          let (pass, done) = &mut adapters[index];
+          if *done {
+            continue;
+          }
+          match pass.step()? {
+            Some(outcome) => return Ok(Some(outcome)),
+            None => *done = true
+          }
+        }
+        Ok(None)
+      });
+      if let Ok(Some(outcome)) = &outcome {
+        log_message(format!(
+          "event step adapter={adapter} session={} slot={} sequence={} status={} elapsed_us={}",
+          outcome.session_generation,
+          outcome.slot,
+          outcome.sequence,
+          outcome.status,
+          started.elapsed().as_micros()
+        ));
+      }
+      outcome
+    },
+    |outcome| {
+      process_lifecycle_outcome(LifecycleDispatchOutcome {
+        session_generation: outcome.session_generation,
+        subscription: andromeda_abi::lifecycle::AnSubscription {
+          session_generation: outcome.session_generation,
+          slot: outcome.slot,
+          generation: outcome.generation
+        },
+        sequence: outcome.sequence,
+        status: outcome.status
+      });
+      process_all_pending_disables();
+    }
+  );
+  if let Err(status) = result {
+    log_message(format!("event dispatch failed: status {status}"));
+    return false;
   }
   true
 }
@@ -363,6 +433,7 @@ pub(super) fn consume_disable_request(id: &str) -> bool {
 pub(super) fn normal_stop(mut record: PluginRecord) {
   record.lifecycle = Lifecycle::Draining;
   record.session.lifecycle.drain();
+  record.session.close_adapter_events();
   if let Some(descriptor) = record.descriptor {
     record.stop_calls = record.stop_calls.saturating_add(1);
     let status = unsafe { (descriptor.stop)(descriptor.context as *mut c_void, 0) };
@@ -503,6 +574,13 @@ pub(super) fn activate_candidate(candidate: LoadedCandidate) {
       format!("lifecycle activation returned status {lifecycle_status}")
     );
     return;
+  }
+  if let Some(drain) = &record.session.event_drain {
+    let status = drain.activate_session(record.session.id);
+    if status != AN_OK {
+      quarantine(record, format!("adapter event activation returned status {status}"));
+      return;
+    }
   }
   record.lifecycle = Lifecycle::Active;
   log_message(format!("plugin {id} active"));

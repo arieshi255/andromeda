@@ -158,6 +158,7 @@ pub(super) struct Session {
   pub(super) host_addr: usize,
   pub(super) runtime_addr: usize,
   pub(super) lifecycle: LifecycleSession,
+  pub(super) event_drain: Option<andromeda_common::adapters::SharedEventDrain>,
   pub(super) lifecycle_interest: AtomicBool,
   pub(super) owner: Mutex<Option<ThreadId>>
 }
@@ -177,8 +178,15 @@ impl Session {
 
   pub(super) fn revoke(&self) {
     self.revoked.store(true, Ordering::Release);
+    self.close_adapter_events();
     self.lifecycle.revoke();
     crate::plugins::common_api::revoke_session(self.id);
+  }
+
+  pub(super) fn close_adapter_events(&self) {
+    if let Some(drain) = &self.event_drain {
+      drain.close_session(self.id);
+    }
   }
 
   pub(super) fn is_revoked(&self) -> bool {

@@ -31,6 +31,7 @@ pub mod client;
 pub mod common;
 #[path = "generated/component/mod.rs"]
 pub mod component;
+pub mod event_bindings;
 #[path = "generated/havok/mod.rs"]
 pub mod havok;
 #[path = "generated/interop/mod.rs"]

@@ -23,6 +23,7 @@ mod memory;
 mod modules;
 mod native;
 mod pe;
+mod scan_pattern;
 mod scanner;
 mod state;
 

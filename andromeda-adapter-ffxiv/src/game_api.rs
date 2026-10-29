@@ -35,6 +35,8 @@ struct FfxivAdapter {
   registry: Mutex<GameRegistry>,
   runtime: Arc<FfxivNativeRuntime<'static>>,
   native_owner: Arc<NativeInterfaceOwner>,
+  events: Arc<crate::events::Producer>,
+  client_state: Arc<crate::events::delivery::Service>,
   chat_group: HookGroup,
   active: Arc<AtomicBool>,
   ui: Arc<dyn UiRequestSink>
@@ -55,11 +57,19 @@ impl FfxivAdapter {
     let chat_group = HookGroup::new().map_err(|_| andromeda_abi::AN_STATUS_FAULT)?;
     let native_owner = native_interface_owner(Arc::clone(&runtime), services.memory.clone(), services.sessions.clone())
       .map_err(|_| andromeda_abi::AN_STATUS_FAULT)?;
+    let events = crate::events::Producer::new(Arc::clone(&runtime))?;
+    let client_state = crate::events::delivery::Service::new(
+      Arc::clone(&events.stream),
+      events.callbacks.clone(),
+      services.sessions.clone()
+    )?;
     let adapter = Arc::new(Self {
       identity,
       registry: Mutex::new(registry),
       runtime,
       native_owner,
+      events,
+      client_state,
       chat_group,
       active: Arc::new(AtomicBool::new(true)),
       ui: services.ui.clone()
@@ -93,10 +103,22 @@ impl ActiveAdapter for FfxivAdapter {
   }
 
   fn interfaces(&self) -> Vec<InterfacePublication> {
-    vec![self.native_owner.publication("game.ffxiv.native", 1)]
+    vec![
+      self.native_owner.publication("game.ffxiv.native", 1),
+      InterfacePublication {
+        namespace: andromeda_ffxiv_api::client_state::CLIENT_STATE_NAMESPACE.to_owned(),
+        major: 1,
+        provider: self.client_state.clone()
+      },
+    ]
+  }
+
+  fn event_drain(&self) -> Option<andromeda_common::adapters::SharedEventDrain> {
+    Some(self.client_state.clone())
   }
 
   fn deactivate(&self) {
+    self.events.deactivate();
     self.chat_group.cancel();
     self.active.store(false, Ordering::Release);
     // Retire the published C owner before closing the factory runtime. Both
@@ -145,7 +167,8 @@ impl ActiveAdapter for FfxivAdapter {
     target.revalidate()?;
     chat::try_install_verified_chat_hook(Ok(target), self.ui.clone(), self.chat_group.clone())
       .map(|_| ())
-      .map_err(|_| andromeda_abi::AN_STATUS_FAULT)
+      .map_err(|_| andromeda_abi::AN_STATUS_FAULT)?;
+    self.events.start()
   }
 }
 

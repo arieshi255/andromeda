@@ -21,6 +21,8 @@ use windows::Win32::System::LibraryLoader::GetProcAddress;
 use windows::core::PCSTR;
 
 static MOCK_STARTS: AtomicU64 = AtomicU64::new(0);
+#[path = "event_tests.rs"]
+mod event_tests;
 static MOCK_ENTRIES: AtomicU64 = AtomicU64::new(0);
 static MOCK_FRAMES: AtomicU64 = AtomicU64::new(0);
 static MOCK_STOPS: AtomicU64 = AtomicU64::new(0);

@@ -577,6 +577,13 @@ pub(crate) fn selected_version() -> Option<String> {
     .and_then(|adapter| adapter_identity(&adapter).ok().map(|identity| identity.version))
 }
 
+pub(crate) fn event_drain() -> Option<andromeda_common::adapters::SharedEventDrain> {
+  GLOBAL
+    .get()
+    .and_then(|registry| registry.selected())
+    .and_then(|adapter| adapter.event_drain())
+}
+
 pub(crate) fn matches_requirements(fingerprint: Option<&str>, requirements: Option<&[GameRequirement]>) -> bool {
   GLOBAL.get().map_or(
     fingerprint.is_none() && requirements.map_or(true, |items| items.is_empty()),

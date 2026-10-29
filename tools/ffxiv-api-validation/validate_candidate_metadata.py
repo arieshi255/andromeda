@@ -213,6 +213,8 @@ def validate_inputs(manifest: dict, paths: dict[str, Path], clone: Path) -> tupl
         mask = bytes(0 if t == "??" else 255 for t in tokens)
         if base64.b64decode(route["bytes"], validate=True) != data or base64.b64decode(route["mask"], validate=True) != mask or route["receiverAdjustment"] != 0:
             fail(identifier + ": route bytes/mask/declared receiver adjustment")
+        if route["staticLength"] != (owner["effectiveSize"] if member["bindingKind"] == "static-address" else 0):
+            fail(identifier + ": returned static object's readable span")
     return types, members
 
 
@@ -275,7 +277,7 @@ def validate(root: Path, paths: dict[str, Path], clone: Path) -> dict:
             fail(identifier + ": parsed Rust layout")
         expected_route = record["route"]
         for key, value in native["route"].items():
-            expected = 0x4646585f4d41494e if key == "moduleId" else 8 if key == "length" else expected_route[key]
+            expected = 0x4646585f4d41494e if key == "moduleId" else record["layout"]["pointeeSize"] if key == "length" else expected_route[key]
             if key in ("bytes", "mask"):
                 expected = list(base64.b64decode(expected, validate=True))
             if value != expected:

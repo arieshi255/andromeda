@@ -120,7 +120,12 @@ impl<'profile> FfxivNativeRuntime<'profile> {
     // selection, digest equality, and retained-module validation above. The
     // only non-production capability is the cfg(test)-only fixture hook.
     let authorization = unsafe { VerifiedNativeIdentity::from_verified_build(identity) };
-    let provider = services.native_provider(session_id, module.clone(), authorization, generic.bindings)?;
+    let bindings = if selected.test_only {
+      generic.bindings
+    } else {
+      crate::events::binding_profile()
+    };
+    let provider = services.native_provider(session_id, module.clone(), authorization, bindings)?;
     Ok(Self {
       selected,
       provider,

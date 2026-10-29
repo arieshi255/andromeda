@@ -80,7 +80,7 @@ class CandidateMetadataTests(unittest.TestCase):
             ('hidden return', 'candidate-metadata.rs', 'HiddenReturn::None', 'HiddenReturn::MemberThisFirst'),
             ('module ID', 'candidate-metadata.rs', '0x4646_585f_4d41_494e', '0x4646_585f_4d41_494f'),
             ('receiver adjustment', 'candidate-metadata.rs', 'receiver_adjustment: 0i64', 'receiver_adjustment: 8i64'),
-            ('static length', 'candidate-metadata.rs', 'length: 8u64', 'length: 16u64'),
+            ('static length', 'candidate-metadata.rs', 'length: 13784u64', 'length: 8u64'),
             ('hook ABI', 'candidate-hooks.rs', '-> u8', '-> u16'),
             ('hook linkage', 'candidate-hooks.rs', 'type Function = Binding_bd062a609896Fn;', 'type Function = Binding_21b1ff199ed6Fn;'),
         ]

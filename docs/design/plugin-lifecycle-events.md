@@ -101,10 +101,10 @@ ignored by clients. The Phase 2 registry publisher changes capability revision
 only on actual availability changes; provider admission closes before downgrade
 publication.
 
-## FFXIV/Dalamud boundary (future Phase 3)
+## FFXIV/Dalamud boundary
 
-No FFXIV event behavior is implemented in this Phase 1/2 handoff, and no new
-example is part of this deliverable. The source basis and qualifications are
+Phase 3 adds an optional FFXIV producer, plugin-facing service and example.
+The source basis and qualifications are
 recorded in
 `.slim/deepwork/plugin-lifecycle-events/dalamud-ffxiv-events.md` and
 `.slim/deepwork/plugin-lifecycle-events/research-qualification.md`; they are
@@ -124,11 +124,10 @@ be documented from the eventual adapter rather than inferred. Login can miss a
 fast login/logout between ticks, has no lossless claim, and a late subscriber
 receives no synthetic Login.
 
-Any future typed producer must use the reviewed exact-source/profile boundary,
-avoid unverified offsets, and define bounded queue overflow and
-resynchronization before claiming delivery semantics. It must not infer Login from Present,
-time zero, or unverified polling. The optional `ffxiv_login`/`ffxiv_logout`
-producer and its example remain Phase 3 work.
+The typed producer uses the existing exact-source/profile boundary,
+avoids unverified offsets, and defines bounded queue overflow and
+resynchronization explicitly. It does not infer Login from Present,
+time zero, or unverified polling.
 
 ### Native receiver lifetime policy
 
@@ -139,6 +138,8 @@ pointer and reacquire related objects when needed. Logout copies `Type`/`Code`
 while its parameters are borrowed, then forwards the original receiver and
 parameters to the original callback. Do not retain game-object pointers in the
 queued plugin events, or retain a receiver for a later callback.
+This describes the producer's borrowed receivers, not a blanket prohibition on
+plugins using native pointers through other interfaces under their own rules.
 
 The pinned FFXIVClientStructs declarations are authoritative for the existing
 version-specific API. No additional per-binding/layout/profile approval process
@@ -150,8 +151,126 @@ lifetime. Readability alone is not an object-ownership or thread-affinity proof.
 generated wrappers against separately compiled Win64 C callees. It checks
 original receiver addresses, the generated lobby Logout-base conversion at 48,
 argument/result carriers, static-pointer reacquisition and null handling. Its
-callback-owned object lifetimes are a controlled model, not live-game evidence
-or proof that the unimplemented producer already obeys this policy.
+callback-owned object lifetimes are a controlled model, not live-game evidence.
+Installed producer behavior has separate integration evidence below.
+
+### Native producer integration
+
+`andromeda-adapter-ffxiv/src/events/` owns the Framework/Logout hooks and a
+preallocated 256-record ingress FIFO. It is composed only by the optional FFXIV
+adapter. Startup may wait for the Framework singleton on a worker, but that
+worker performs only static-data/vtable resolution and hook installation: UI
+and agent getters execute only from the actual Framework callback. That callback
+uses its original receiver to acquire UIModule, AgentModule and the lobby's
+Logout subobject; it retains no game-object receiver after callback return.
+
+The first reliable lobby state is a baseline, not a Login. The producer samples
+all 112 condition flags and local-player presence on Framework callbacks; native
+Logout rearms the latch. A Logout epoch rejects a stale sample that raced the
+callback. Logout copies its two signed parameter values before calling the
+original exactly once. Observation errors, reentry and cancellation never
+replace the native original. Fatal context/read failures close producer
+readiness while retaining hook/trampoline owners.
+
+Ingress stores only copied values, sequence numbers and observed state. Full
+retention overwrites the oldest record; a lagging cursor receives an explicit
+resynchronization result rather than silently skipping transitions. No plugin
+callback, UI operation or subscriber enumeration runs from these native hooks.
+The plugin-facing service drains copied records on the host render owner.
+
+The exact-build runtime internally composes the three additive event bindings
+from `native::event_bindings` with all 2,831 frozen entries. The existing frozen
+metadata, C table, executable digest selection and generic feature-off graph
+remain unchanged. No other generated additions or legacy-layout rewrites are
+included. Fixture catalogs must explicitly supply their own event bindings.
+
+`scripts/check-ffxiv-event-producer.py` builds an independent C DLL and executes
+the actual installed MinHook producer bodies under Wine. It covers delayed
+singleton bootstrap, framework-thread receiver acquisition, original chaining,
+copy-before-original, late baseline/no synthetic Login, all condition flags,
+overflow/resynchronization and inactive-runtime fallback. This is controlled
+fixture evidence, not native Windows or live FFXIV execution.
+
+### Plugin-facing delivery and example
+
+The independently versioned namespace is **`ffxiv.client_state`, major 1/minor 0**.
+Its canonical Rust declarations are in `andromeda-ffxiv-api/src/client_state.rs`;
+the C header is `andromeda-ffxiv-api/include/andromeda_ffxiv_client_state.h`.
+The typed subscription handle is 32 bytes, snapshot 48, event 64 and table 56
+(Windows x64 C ABI). It is not interchangeable with `AnSubscription`.
+
+`snapshot` copies cached observations only, with UNKNOWN/LOGGED_OUT/LOGGED_IN
+and producer-ready/state-known flags. `subscribe` returns a handle and initial
+snapshot, starts after the captured head and never replays prior transitions or
+manufactures Login. Each event includes its sequence and copied Type/Code only
+when the corresponding valid flag is set. The packet pointer is borrowed until
+callback return; its entire value may be copied and retained.
+
+Each subscriber has a FIFO cursor. Overrun replaces its entire pending interval
+through the current head with one RESYNC containing lost-count/cumulative-loss
+and a replacement state baseline. Ordinary transitions are not coalesced.
+Dropping a pass or exhausting the host budget does not consume undelivered work.
+There are 128 outstanding typed subscriptions per session, separately from the
+existing 128 common-lifecycle registrations; closed/unreleased entries count.
+Handles carry interface, owner, session and slot-generation identity. Cleanup
+recognizes retained owned contexts even after revocation: unsubscribe closes
+admission, quiescence reports physical activity, and release requires closed
+and quiescent. Self-unsubscribe is valid; self-release waits until callback return.
+
+The game-neutral `AdapterEventDrain` seam binds the session before entry,
+activates only after successful start, and closes before stop or quarantine.
+Its owner remains retained by the session after adapter retirement. Host render
+dispatch alternates common-lifecycle and adapter sources under **one budget of
+64 actual callbacks**, persists first-source priority, rotates sessions/slots,
+and performs failure/disable handoff between invocations. A failing session
+cannot suppress a healthy session, and no callbacks occur after completed stop.
+
+Typed event callbacks may discover and use other interfaces; there is no event-
+specific ban on game APIs or native interop. Those APIs retain their own thread,
+scope and lifetime requirements. Delivery is on the render owner and does not
+confer game-thread affinity. UI interface discovery is allowed, but drawing still
+needs active frame/scope tokens; cached tokens are stale in event callbacks.
+The accepted `common.lifecycle` callback restrictions remain unchanged.
+
+`examples/plugins/ffxiv-events/` is a separate standard C plugin. It subscribes
+during start, copies values in its callback, polls cached state during frames
+(a baseline can become ready without an event), renders counters and closes/
+releases on stop. Copy-only is an example choice, not a restriction on clients.
+Its optional-game manifest requires this namespace and the normal UI interface.
+Building it does not stage or deploy it.
+
+`scripts/check-ffxiv-event-delivery.py` verifies the C/Rust ABI, typed cleanup/
+quiescence, FIFO/resync, the actual C example with installed native producers,
+and the real host manager's neutral scheduling/stop/failure path. The example
+fixture uses a controlled frame-only UI sink; the separate host test exercises
+the actual UI token and render-owner machinery. These are distinct evidence
+paths, not a live-game or complete real-DX11-rendering claim.
+
+### Startup scan cost
+
+The event bootstrap worker prepares the three signatures needed by the first
+framework tick **before enabling the Tick hook**: AgentModule's direct
+GetAgentByInternalId code target, Conditions static data and GameObjectManager
+static data. It performs no UI/agent calls and retains no prepared game receiver.
+The framework callback still reacquires its UI/agent/lobby objects, reads current
+static slots and revalidates targets through the ordinary generated wrappers.
+Without this warm-up, those three cold full-image scans run synchronously on the
+framework thread. Framework's own singleton signature is also resolved on the
+worker, not by Present.
+
+The generic common scanner searches an exact literal run with a precomputed
+Boyer-Moore-Horspool skip table, then verifies the full masked pattern. It still
+reads the complete requested range to establish uniqueness, preserves overlaps,
+literal zero/wildcard semantics, expected-count errors and unreadable-page
+failure, and adds no unchecked direct process-memory access. Signature caching,
+identity checks and per-call revalidation are unchanged.
+
+The startup regression fixture makes an otherwise unused DLL page unreadable
+after bootstrap. A raw full-image scan must fail, while the first real hooked
+tick must still finish native setup/sampling and chain the original. This is a
+positive no-cold-scan control, not merely a timing threshold. Performance evidence
+and its live-game limitations are recorded in
+`.slim/deepwork/plugin-lifecycle-events/startup-performance.md`.
 
 ## Phase 2 evidence and known limits
 

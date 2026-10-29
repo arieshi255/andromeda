@@ -4,6 +4,7 @@ use super::{
   MAX_SCAN_RANGE, SCAN_CHUNK, ScanError,
   budget::{ScanBudget, reserve_scan_bytes},
   memory::transfer,
+  scan_pattern::ScanPattern,
   state::Inner
 };
 use andromeda_abi::{
@@ -87,6 +88,7 @@ pub(super) fn scan(
 }
 
 fn scan_memory(base: u64, length: u64, pattern: &[u8], mask: &[u8], expected: u32) -> Result<Vec<u64>, ScanError> {
+  let search = ScanPattern::new(pattern, mask);
   let mut matches = Vec::new();
   let mut offset = 0u64;
   let mut previous_end = base;
@@ -108,19 +110,19 @@ fn scan_memory(base: u64, length: u64, pattern: &[u8], mask: &[u8], expected: u3
     let mut combined = tail;
     combined.extend_from_slice(&bytes);
     if combined.len() >= pattern.len() {
-      for index in 0..=combined.len() - pattern.len() {
+      let mut next = 0;
+      while let Some(index) = search.find(&combined, next) {
+        next = index + 1;
         let address = base + offset - tail_len as u64 + index as u64;
         if address + pattern.len() as u64 <= base + offset {
           continue;
         }
-        if matcher(&combined[index..index + pattern.len()], pattern, mask) {
-          matches.push(address);
-          if matches.len() as u32 > expected {
-            return Err(ScanError {
-              status: AN_STATUS_AMBIGUOUS,
-              count: matches.len() as u32
-            });
-          }
+        matches.push(address);
+        if matches.len() as u32 > expected {
+          return Err(ScanError {
+            status: AN_STATUS_AMBIGUOUS,
+            count: matches.len() as u32
+          });
         }
       }
     }
@@ -142,14 +144,6 @@ fn scan_memory(base: u64, length: u64, pattern: &[u8], mask: &[u8], expected: u3
   }
 }
 
-fn matcher(bytes: &[u8], pattern: &[u8], mask: &[u8]) -> bool {
-  bytes
-    .iter()
-    .zip(pattern)
-    .zip(mask)
-    .all(|((byte, wanted), kind)| *kind == 0 || byte == wanted)
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -160,9 +154,9 @@ mod tests {
 
   #[test]
   fn matcher_distinguishes_zero_wildcard_from_one_literal() {
-    assert!(matcher(&[0x90, 0x42], &[0, 0x42], &[0, 1]));
-    assert!(!matcher(&[0x90, 0x41], &[0, 0x42], &[0, 1]));
-    assert!(!matcher(&[0x90, 0x42], &[0, 0x42], &[1, 1]));
+    assert_eq!(ScanPattern::new(&[0, 0x42], &[0, 1]).find(&[0x90, 0x42], 0), Some(0));
+    assert_eq!(ScanPattern::new(&[0, 0x42], &[0, 1]).find(&[0x90, 0x41], 0), None);
+    assert_eq!(ScanPattern::new(&[0, 0x42], &[1, 1]).find(&[0x90, 0x42], 0), None);
   }
 
   #[test]
@@ -197,6 +191,33 @@ mod tests {
     unsafe {
       let _ = VirtualFree(page, 0, MEM_RELEASE);
     }
+  }
+
+  #[test]
+  fn optimized_scan_preserves_long_overlap_and_unreadable_tail_failure() {
+    use windows::Win32::System::Memory::{PAGE_NOACCESS, VirtualProtect};
+    let length = SCAN_CHUNK * 2;
+    let page = unsafe { VirtualAlloc(None, length, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) };
+    assert!(!page.is_null());
+    let _allocation = OwnedScanAllocation(page);
+    let pattern = (0..256).map(|n| n as u8).collect::<Vec<_>>();
+    let mut mask = [1; 256];
+    mask[..4].fill(0);
+    mask[100..150].fill(0);
+    let offset = SCAN_CHUNK - 127;
+    unsafe {
+      std::ptr::copy_nonoverlapping(pattern.as_ptr(), (page as *mut u8).add(offset), pattern.len());
+    }
+    assert_eq!(
+      scan_memory(page as u64, length as u64, &pattern, &mask, 1).unwrap(),
+      vec![page as u64 + offset as u64]
+    );
+    let unreadable = unsafe { (page as *mut u8).add(length - 4096) };
+    let mut previous = PAGE_READWRITE;
+    unsafe { VirtualProtect(unreadable as *const _, 4096, PAGE_NOACCESS, &mut previous) }.unwrap();
+    let error = scan_memory(page as u64, length as u64, &pattern, &mask, 1).unwrap_err();
+    assert_eq!(error.status, AN_STATUS_PARTIAL);
+    println!("SCAN_BOUNDARIES_BODY_DONE overlap=256 unreadable_tail=rejected no_early_unique_return=verified");
   }
 
   struct OwnedScanAllocation(*mut core::ffi::c_void);

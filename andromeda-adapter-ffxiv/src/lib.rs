@@ -1,5 +1,6 @@
 mod c_api;
 mod chat;
+mod events;
 mod game_api;
 mod native_runtime;
 mod profiles;

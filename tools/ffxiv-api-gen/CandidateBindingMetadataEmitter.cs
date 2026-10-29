@@ -133,7 +133,7 @@ internal static class CandidateBindingMetadataEmitter
         if (member.BindingKind == "static-address" && (!member.StaticIndirection.HasValue || member.RelativeFollowOffsets.Count == 0))
             throw new InvalidOperationException("static candidate route is incomplete: " + member.Id);
         CandidateLayout layout = BuildLayout(owner, types, allMembers);
-        CandidateRoute route = BuildRoute(member);
+        CandidateRoute route = BuildRoute(member, layout);
         string marker = "Binding_" + Sha256Text(member.Id)[..12];
         string hash = ContractHash(member.Id, receiver, "none", arguments, result);
         string namespaceName = owner.Signature.Replace("global::", "", StringComparison.Ordinal);
@@ -231,6 +231,9 @@ internal static class CandidateBindingMetadataEmitter
         MemberRecord field = new() { Id = "F:candidate-array-owner.Path", Name = "Path", Kind = "Field", ContainingTypeId = owner.Id, Type = array.Signature, TypeShape = array.Signature, FieldOffset = 8, FieldOffsetVerified = true, FixedLength = 260 };
         var types = new Dictionary<string, TypeRecord>(StringComparer.Ordinal) { [owner.Id] = owner, [array.Id] = array };
         CandidateLayout actual = BuildLayout(owner, types, [field]);
+        CandidateRoute staticRoute = BuildRoute(new MemberRecord { Id = "M:candidate-array-owner.Instance", BindingKind = "static-address", BindingAddress = "48 ??", StaticIndirection = true }, actual);
+        if (staticRoute.StaticLength != 528 || !RustRoute(staticRoute).Contains("length: 528u64", StringComparison.Ordinal))
+            throw new InvalidOperationException("candidate static span regression: validate the returned object, not only its pointer slot");
         CandidateField path = actual.Fields.Single();
         if (path.Offset != 8 || path.Width != 520 || path.Alignment != 1 || path.Stride != 520 || path.Kind != "bytes")
             throw new InvalidOperationException("candidate inline-array regression: complete measured storage must be counted once");
@@ -246,7 +249,7 @@ internal static class CandidateBindingMetadataEmitter
         if (!rejected) throw new InvalidOperationException("candidate missing inline-array evidence regression was not rejected");
     }
 
-    private static CandidateRoute BuildRoute(MemberRecord member)
+    private static CandidateRoute BuildRoute(MemberRecord member, CandidateLayout layout)
     {
         string? address = member.BindingAddress;
         if (member.BindingKind != "virtual" && string.IsNullOrWhiteSpace(address)) throw new InvalidOperationException("candidate route signature is missing: " + member.Id);
@@ -261,6 +264,7 @@ internal static class CandidateBindingMetadataEmitter
             StaticIndirection = member.StaticIndirection,
             RelativeFollowOffsets = member.RelativeFollowOffsets.ToArray(),
             AutoRelativeFollow = member.AutoRelativeFollow,
+            StaticLength = member.BindingKind == "static-address" ? checked((ulong)layout.PointeeSize) : 0,
             Domain = "MainExecutable",
             ReceiverAdjustment = 0
         };
@@ -345,7 +349,7 @@ internal static class CandidateBindingMetadataEmitter
         string signature = $"Signature::new(&{RustBytes(route.Bytes)}, &{RustBytes(route.Mask)})";
         if (route.AutoRelativeFollow) signature += ".with_follow(RelativeFollow::Auto)";
         else if (route.RelativeFollowOffsets.Count != 0) signature += ".with_follow(RelativeFollow::Explicit { offsets: &[" + string.Join(", ", route.RelativeFollowOffsets.Select(value => value + "u16")) + "] })";
-        if (route.BindingKind == "static-address") return $"BindingRoute::Static(StaticRoute {{ module_id: 0x4646_585f_4d41_494e, signature: {signature}, indirection: StaticIndirection::{(route.StaticIndirection == true ? "Pointer" : "Address")}, length: 8u64 }})";
+        if (route.BindingKind == "static-address") return $"BindingRoute::Static(StaticRoute {{ module_id: 0x4646_585f_4d41_494e, signature: {signature}, indirection: StaticIndirection::{(route.StaticIndirection == true ? "Pointer" : "Address")}, length: {route.StaticLength}u64 }})";
         return $"BindingRoute::Direct(DirectRoute {{ module_id: 0x4646_585f_4d41_494e, signature: {signature}, domain: TargetDomain::MainExecutable }})";
     }
 
@@ -383,5 +387,5 @@ internal sealed class CandidateAbi { public string Convention { get; init; } = "
 internal sealed class AbiCarrier { public AbiCarrier() { } public AbiCarrier(string kind, int? width, int? alignment) { Kind = kind; Width = width; Alignment = alignment; } public string Kind { get; init; } = ""; public int? Width { get; init; } public int? Alignment { get; init; } }
 internal sealed class CandidateLayout { public string OwnerId { get; init; } = ""; public ulong SchemaId { get; init; } public int PointeeSize { get; init; } public int PointeeAlignment { get; init; } public int Stride { get; init; } public IReadOnlyList<CandidateField> Fields { get; init; } = []; }
 internal sealed class CandidateField { public string Name { get; init; } = ""; public int Offset { get; init; } public int Width { get; init; } public int Alignment { get; init; } public int Stride { get; init; } public string Kind { get; init; } = ""; }
-internal sealed class CandidateRoute { public string BindingKind { get; init; } = ""; public string? BindingAddress { get; init; } public byte[] Bytes { get; init; } = []; public byte[] Mask { get; init; } = []; public int? VtableSlot { get; init; } public bool? StaticIndirection { get; init; } public IReadOnlyList<int> RelativeFollowOffsets { get; init; } = []; public bool AutoRelativeFollow { get; init; } public string Domain { get; init; } = ""; public int ReceiverAdjustment { get; init; } }
+internal sealed class CandidateRoute { public string BindingKind { get; init; } = ""; public string? BindingAddress { get; init; } public byte[] Bytes { get; init; } = []; public byte[] Mask { get; init; } = []; public int? VtableSlot { get; init; } public bool? StaticIndirection { get; init; } public IReadOnlyList<int> RelativeFollowOffsets { get; init; } = []; public bool AutoRelativeFollow { get; init; } public ulong StaticLength { get; init; } public string Domain { get; init; } = ""; public int ReceiverAdjustment { get; init; } }
 internal sealed class CandidateSource { public string Path { get; init; } = ""; public int Line { get; init; } public string Sha256 { get; init; } = ""; }

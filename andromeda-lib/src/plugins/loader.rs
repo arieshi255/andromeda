@@ -4,6 +4,7 @@ mod parser;
 mod catalog;
 mod discovery;
 mod dispatch;
+mod event_budget;
 mod interfaces;
 mod model;
 mod native_loader;

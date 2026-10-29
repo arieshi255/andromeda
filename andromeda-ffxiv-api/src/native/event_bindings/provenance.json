@@ -1,0 +1,17 @@
+{
+  "schema": "andromeda.event-binding-export.v1",
+  "sourceCommit": "cbc865fb8a24b434db4437daa565e024e4285f7b",
+  "irSha256": "f4f1d15b0f676004f1b71a141c487337fe2d0e9abf565e2d3defdf22bb3841d9",
+  "exporterSha256": "55822eda3bdcefb2a455a5500dc7cfdb445f20e926a29ecffd19057bfe57e647",
+  "selectedMarkers": [
+    "5798e28e9281",
+    "bd062a609896",
+    "21b1ff199ed6"
+  ],
+  "inputFiles": {
+    "/home/mimi/Documents/Projects/andromeda/target/plugin-lifecycle/phase3-generator/event-native/candidate/rust/src/native/candidate_metadata.rs": "2b849e6f19d7bbf3f1054fe3af5811c189312d4dbfa880807d10e7fbd4f1f7b6",
+    "/home/mimi/Documents/Projects/andromeda/target/plugin-lifecycle/phase3-generator/event-native/candidate/rust/src/native/candidate_hooks.rs": "60dde791fd558c85754f793d2e290afe7eec6304fac969e0cab9d8331b5f0408",
+    "/home/mimi/Documents/Projects/andromeda/target/plugin-lifecycle/phase3-generator/event-native/candidate/rust/src/native/client/system/framework/framework.rs": "d3d2a0b1bee22a17cea83956783ddcfc4b62bd7435060a67f37b1d940b25ce11",
+    "/home/mimi/Documents/Projects/andromeda/target/plugin-lifecycle/phase3-generator/event-native/candidate/rust/src/native/client/ui/agent/agent_module__part_0001.rs": "e48fbfa827c7954a6917291e9f070fc75eb4f860d590d6e952bf6543b711a70f"
+  }
+}

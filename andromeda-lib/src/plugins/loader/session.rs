@@ -75,6 +75,13 @@ pub(super) fn create_session() -> Result<Arc<Session>, AnStatus> {
   let lifecycle = LifecycleRuntime::new()
     .open_session_with_context(id, context as *mut SessionContext as *mut c_void)
     .map_err(|error| error.0)?;
+  let event_drain = crate::adapters::event_drain();
+  if let Some(drain) = &event_drain {
+    if let Err(status) = drain.bind_session(id, context as *mut SessionContext as usize) {
+      lifecycle.revoke();
+      return Err(status);
+    }
+  }
   let session = Arc::new(Session {
     id,
     revoked: AtomicBool::new(false),
@@ -82,6 +89,7 @@ pub(super) fn create_session() -> Result<Arc<Session>, AnStatus> {
     host_addr: host as *mut AnHostV1 as usize,
     runtime_addr: runtime as *mut AnRuntimeV1 as usize,
     lifecycle,
+    event_drain,
     lifecycle_interest: AtomicBool::new(false),
     owner: Mutex::new(None)
   });

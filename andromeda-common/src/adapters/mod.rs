@@ -12,6 +12,8 @@ use std::sync::Arc;
 use andromeda_abi::{AN_STATUS_INVALID_ARGUMENT, AnHeader, AnStatus};
 
 use crate::services::CommonServices;
+mod events;
+pub use events::{AdapterEventDrain, AdapterEventOutcome, AdapterEventPass, SharedEventDrain};
 
 pub use andromeda_native::{GameId, GameIdError};
 
@@ -147,6 +149,10 @@ pub trait ActiveAdapter: Send + Sync {
   fn identity(&self) -> &BuildIdentity;
   fn matches_requirement(&self, requirement: &GameRequirement) -> bool;
   fn interfaces(&self) -> Vec<InterfacePublication>;
+
+  fn event_drain(&self) -> Option<SharedEventDrain> {
+    None
+  }
 
   /// Revokes availability for new and cached calls. It must not drop or unload
   /// native hook owners; those remain resident until process exit.
