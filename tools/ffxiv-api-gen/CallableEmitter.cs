@@ -165,8 +165,7 @@ internal static class CallableEmitter
         source.Append("    context: &").Append(Support).AppendLine("::NativeExecutionContext<'_, P>,");
         source.Append("  ) -> core::result::Result<").Append(sourceReturn).Append(", ").Append(Support).AppendLine("::ContextError> {");
         source.Append("    let prepared = context.prepare_data::<").Append(BindingType(member, bindingModule)).AppendLine(">()?;" );
-        source.AppendLine("    let _ = prepared.revalidate(context)?;");
-        source.AppendLine("    Ok(Some(prepared.data()))");
+        source.AppendLine("    prepared.revalidate(context)");
         source.AppendLine("  }");
         source.AppendLine("}");
         return source.ToString();

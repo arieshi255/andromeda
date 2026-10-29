@@ -829,6 +829,9 @@ internal static class RegressionTests
         string generated = string.Join("\n", Directory.GetFiles(result.RustRoot, "*.rs", SearchOption.AllDirectories).Select(File.ReadAllText));
         foreach (string id in new[] { instance.Id, tick.Id, getAgentModule.Id, getAgent.Id })
             Check(result.Coverage.Members.Single(member => member.Id == id).Status == "callable-emitted", "required route emitted: " + id);
+        Check(generated.Replace("\r\n", "\n", StringComparison.Ordinal).Contains("    prepared.revalidate(context)\n", StringComparison.Ordinal) &&
+            !generated.Contains("Ok(Some(prepared.data()))", StringComparison.Ordinal),
+            "static accessors return the revalidated optional pointer rather than a cached value or null panic");
         int receiverMarker = generated.IndexOf("source-name: GetAgentModule", StringComparison.Ordinal);
         Check(receiverMarker >= 0 && generated.IndexOf("__andromeda_receiver: *mut Self", receiverMarker, StringComparison.Ordinal) >= 0, "UIModule interface route is receiver-first");
         Check(receiverMarker >= 0 && generated.IndexOf("revalidate(context)", receiverMarker, StringComparison.Ordinal) >= 0 && generated.IndexOf("adjusted_receiver()", receiverMarker, StringComparison.Ordinal) >= 0, "virtual receiver route revalidates context and preserves base adjustment");

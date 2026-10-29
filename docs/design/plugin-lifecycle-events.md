@@ -130,6 +130,29 @@ resynchronization before claiming delivery semantics. It must not infer Login fr
 time zero, or unverified polling. The optional `ffxiv_login`/`ffxiv_logout`
 producer and its example remain Phase 3 work.
 
+### Native receiver lifetime policy
+
+Use the same native-caller lifetime assumptions as Dalamud, not a separate
+object-lifetime tracking system. Framework observations and deferred setup run
+synchronously on the native framework callback; use its original `this`
+pointer and reacquire related objects when needed. Logout copies `Type`/`Code`
+while its parameters are borrowed, then forwards the original receiver and
+parameters to the original callback. Do not retain game-object pointers in the
+queued plugin events, or retain a receiver for a later callback.
+
+The pinned FFXIVClientStructs declarations are authoritative for the existing
+version-specific API. No additional per-binding/layout/profile approval process
+is introduced here; existing executable identity and session checks remain.
+Those checks protect module/session validity, not arbitrary native-object
+lifetime. Readability alone is not an object-ownership or thread-affinity proof.
+
+`scripts/ffxiv-api-fixtures/run-event-native.py` executes the actual selected
+generated wrappers against separately compiled Win64 C callees. It checks
+original receiver addresses, the generated lobby Logout-base conversion at 48,
+argument/result carriers, static-pointer reacquisition and null handling. Its
+callback-owned object lifetimes are a controlled model, not live-game evidence
+or proof that the unimplemented producer already obeys this policy.
+
 ## Phase 2 evidence and known limits
 
 Phase 2 host evidence and bounded remediation are recorded in
