@@ -7,6 +7,7 @@ internal static class RegressionTests
 {
     public static void Run()
     {
+        RustCheckConfiguration();
         var globalCompilation = CSharpCompilation.Create("global-layout-name",
             syntaxTrees: [CSharpSyntaxTree.ParseText("struct GlobalLayoutFixture { public int Value; }")]);
         var globalType = globalCompilation.Assembly.GlobalNamespace.GetTypeMembers("GlobalLayoutFixture").Single();
@@ -76,6 +77,16 @@ internal static class RegressionTests
         SourceExplicitLayoutViewFixture();
         CApiEmitter.RunRegressionTests();
         HookBindingEmitter.RunRegressionTests();
+    }
+
+    private static void RustCheckConfiguration()
+    {
+        string root = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "candidate check with spaces"));
+        var psi = Program.CreateRustCheckStartInfo(root);
+        Check(psi.FileName == "cargo" && psi.WorkingDirectory == root, "Rust check command and absolute working directory");
+        Check(psi.ArgumentList.SequenceEqual(new[] { "check", "--tests", "--manifest-path", Path.Combine(root, "Cargo.toml"), "--target", "x86_64-pc-windows-gnu", "--offline" }), "Rust check retains Windows test-target layout assertions and a single manifest argument offline");
+        Check(psi.Environment["CARGO_INCREMENTAL"] == "0", "generated candidate check disables incremental bookkeeping");
+        Check(psi.RedirectStandardOutput && psi.RedirectStandardError && !psi.UseShellExecute, "Rust check captures diagnostics without a shell");
     }
 
     private static void GenericWitnessExtraction()

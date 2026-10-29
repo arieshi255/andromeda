@@ -122,9 +122,7 @@ public static class Program
 
     private static bool VerifyRust(string rustRoot, string output)
     {
-        string absoluteRoot = Path.GetFullPath(rustRoot);
-        var psi = new System.Diagnostics.ProcessStartInfo("cargo") { WorkingDirectory = absoluteRoot, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        psi.ArgumentList.Add("check"); psi.ArgumentList.Add("--tests"); psi.ArgumentList.Add("--manifest-path"); psi.ArgumentList.Add(Path.Combine(absoluteRoot, "Cargo.toml"));
+        var psi = CreateRustCheckStartInfo(rustRoot);
         using var process = System.Diagnostics.Process.Start(psi); if (process is null) return false;
         Task<string> stdout = process.StandardOutput.ReadToEndAsync();
         Task<string> stderr = process.StandardError.ReadToEndAsync();
@@ -132,6 +130,19 @@ public static class Program
         Task.WaitAll(stdout, stderr);
         File.WriteAllText(Path.Combine(output, "rust-harness.log"), stdout.Result + stderr.Result);
         return process.ExitCode == 0;
+    }
+
+    internal static System.Diagnostics.ProcessStartInfo CreateRustCheckStartInfo(string rustRoot)
+    {
+        string absoluteRoot = Path.GetFullPath(rustRoot);
+        var psi = new System.Diagnostics.ProcessStartInfo("cargo") { WorkingDirectory = absoluteRoot, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        psi.ArgumentList.Add("check"); psi.ArgumentList.Add("--tests"); psi.ArgumentList.Add("--manifest-path"); psi.ArgumentList.Add(Path.Combine(absoluteRoot, "Cargo.toml"));
+        // One-shot generated crates spend more on incremental bookkeeping than
+        // they can reuse. Keep every declaration and layout assertion enabled.
+        psi.Environment["CARGO_INCREMENTAL"] = "0";
+        psi.ArgumentList.Add("--target"); psi.ArgumentList.Add("x86_64-pc-windows-gnu");
+        psi.ArgumentList.Add("--offline");
+        return psi;
     }
 
     private static void CopyAndBindIr(string input, string output)
