@@ -33,9 +33,9 @@ pub(super) fn update_inventory_from_record(record: &PluginRecord) {
     PluginState::RestartRequired
   } else {
     match record.lifecycle {
-      Lifecycle::Active => PluginState::Loaded,
+      Lifecycle::Active | Lifecycle::Draining => PluginState::Loaded,
       Lifecycle::Quarantined => PluginState::Quarantined,
-      Lifecycle::Disabled | Lifecycle::Draining => PluginState::Unloaded,
+      Lifecycle::Disabled => PluginState::Unloaded,
       Lifecycle::Loaded | Lifecycle::Negotiated => PluginState::Loading
     }
   };

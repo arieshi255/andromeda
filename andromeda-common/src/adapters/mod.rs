@@ -12,7 +12,9 @@ use std::sync::Arc;
 use andromeda_abi::{AN_STATUS_INVALID_ARGUMENT, AnHeader, AnStatus};
 
 use crate::services::CommonServices;
+mod event_group;
 mod events;
+pub use event_group::EventDrainGroup;
 pub use events::{AdapterEventDrain, AdapterEventOutcome, AdapterEventPass, SharedEventDrain};
 
 pub use andromeda_native::{GameId, GameIdError};

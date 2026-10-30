@@ -332,6 +332,12 @@ impl AdapterEventDrain for Service {
       self.close(&session);
     }
   }
+  fn session_quiescent(&self, id: u64) -> bool {
+    self
+      .state
+      .lock()
+      .is_ok_and(|s| s.sessions.get(&id).is_none_or(|s| s.gate.is_quiescent()))
+  }
   fn begin_pass(&self) -> Result<Box<dyn AdapterEventPass + '_>, AnStatus> {
     pass::begin(self)
   }

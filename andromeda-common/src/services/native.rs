@@ -277,6 +277,10 @@ impl<'profile> NativeServicesProvider<'profile> {
 }
 
 impl NativeProvider for NativeServicesProvider<'_> {
+  fn original_virtual_table(&self, observed: u64) -> Result<u64, ProviderError> {
+    self.ensure_current_membership()?;
+    super::virtual_tables::original_table(self, observed)
+  }
   fn identity(&self) -> ModuleIdentity {
     self.identity
   }

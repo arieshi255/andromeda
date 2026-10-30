@@ -23,6 +23,12 @@ use windows::core::PCSTR;
 static MOCK_STARTS: AtomicU64 = AtomicU64::new(0);
 #[path = "event_tests.rs"]
 mod event_tests;
+#[path = "framework_tests.rs"]
+mod framework_tests;
+#[path = "interception_tests.rs"]
+mod interception_tests;
+#[path = "object_lifecycle_tests.rs"]
+mod object_lifecycle_tests;
 static MOCK_ENTRIES: AtomicU64 = AtomicU64::new(0);
 static MOCK_FRAMES: AtomicU64 = AtomicU64::new(0);
 static MOCK_STOPS: AtomicU64 = AtomicU64::new(0);

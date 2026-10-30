@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Andromeda.FfxivApiGen;
 
@@ -12,6 +13,7 @@ namespace Andromeda.FfxivApiGen;
 internal static class CandidateBindingMetadataEmitter
 {
     private const string Discriminator = "andromeda.candidate-binding-metadata.v1";
+    private const string AddonTableId = "P:FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase.StaticVirtualTablePointer";
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     internal static CandidateEmissionResult Emit(
@@ -36,8 +38,24 @@ internal static class CandidateBindingMetadataEmitter
         if (selection.SchemaVersion != 1 || selection.Discriminator != Discriminator)
             throw new InvalidOperationException("candidate selection discriminator/schema mismatch");
         string[] selectedIds = selection.SelectedIds.Distinct(StringComparer.Ordinal).OrderBy(static id => id, StringComparer.Ordinal).ToArray();
-        if (selectedIds.Length != 3 || selection.SelectedIds.Count != selectedIds.Length)
-            throw new InvalidOperationException("candidate selection must contain exactly three unique IDs");
+        if (selection.SelectedIds.Count != selectedIds.Length)
+            throw new InvalidOperationException("candidate selection contains duplicate IDs");
+        if (selection.Purpose == "lifecycle-events-v1")
+        {
+            string[] lifecycleIds = [
+                "M:FFXIVClientStructs.FFXIV.Client.UI.Agent.AgentInterface.OnGameEvent(FFXIVClientStructs.FFXIV.Client.UI.Agent.AgentGameEvent)",
+                "M:FFXIVClientStructs.FFXIV.Component.GUI.AtkEventListener.ReceiveEvent(FFXIVClientStructs.FFXIV.Component.GUI.AtkEventType,System.Int32,FFXIVClientStructs.FFXIV.Component.GUI.AtkEvent*,FFXIVClientStructs.FFXIV.Component.GUI.AtkEventData*)"
+            ];
+            if (!selectedIds.SequenceEqual(lifecycleIds.OrderBy(static id => id, StringComparer.Ordinal)))
+                throw new InvalidOperationException("lifecycle candidate selection must contain the exact two approved enum-bearing IDs");
+        }
+        else if (selection.Purpose == "addon-initialization-v1")
+        {
+            if (selectedIds.Length != 1 || selectedIds[0] != AddonTableId)
+                throw new InvalidOperationException("addon initialization selection must contain only the approved static table");
+        }
+        else if (selection.Purpose.Length != 0 || selectedIds.Length != 3)
+            throw new InvalidOperationException("legacy candidate selection must contain exactly three unique IDs");
 
         Dictionary<string, MemberRecord> members = ir.Members.ToDictionary(static member => member.Id, StringComparer.Ordinal);
         Dictionary<string, TypeRecord> types = ir.Types.ToDictionary(static type => type.Id, StringComparer.Ordinal);
@@ -48,6 +66,13 @@ internal static class CandidateBindingMetadataEmitter
         {
             if (frozenIds.Contains(id)) throw new InvalidOperationException("candidate ID is already in frozen metadata: " + id);
             if (!members.TryGetValue(id, out MemberRecord? member)) throw new InvalidOperationException("candidate ID is absent from IR: " + id);
+            if (selection.Purpose == "addon-initialization-v1")
+            {
+                if (!coverageMembers.TryGetValue(id, out CoverageRecord? dataRow) || dataRow.Status != "rejected" || dataRow.Reason != "helper-body-map-missing")
+                    throw new InvalidOperationException("static-table coverage changed; inspect rather than guessing");
+                records.Add(BuildAddonTable(member, types, ir.Members));
+                continue;
+            }
             if (!coverageMembers.TryGetValue(id, out CoverageRecord? row) || row.Status != "callable-emitted")
                 throw new InvalidOperationException("candidate ID is not callable-emitted in actual coverage: " + id);
             if (member.BindingKind is not ("member" or "virtual" or "static-address"))
@@ -70,7 +95,7 @@ internal static class CandidateBindingMetadataEmitter
             BaselineSemanticSha256 = Sha256(baselineSemanticPath),
             BaselineMetadataSha256 = HashDirectory(baselineMetadataRoot),
             SelectedIds = selectedIds,
-            ExcludedIncidentalCallableCount = Math.Max(0, coverage.Members.Count(member => member.Status == "callable-emitted") - selectedIds.Length - frozenIds.Count),
+            ExcludedIncidentalCallableCount = Math.Max(0, coverage.Members.Count(member => member.Status == "callable-emitted") - selectedIds.Count(id => coverageMembers[id].Status == "callable-emitted") - frozenIds.Count),
             Records = records
         };
 
@@ -88,7 +113,7 @@ internal static class CandidateBindingMetadataEmitter
         {
             schemaVersion = 1,
             selectedIds,
-            selected = records.Select(record => new { record.Id, status = "callable-emitted", record.Marker }),
+            selected = records.Select(record => new { record.Id, status = record.CoverageStatus, record.Marker }),
             excludedIncidentalCallableCount = manifest.ExcludedIncidentalCallableCount,
             actualCoverageSha256 = coverageSha
         }, JsonOptions) + "\n");
@@ -157,6 +182,32 @@ internal static class CandidateBindingMetadataEmitter
             Spec = new CandidateSpec { Id = member.Id, Marker = marker, BindingKind = member.BindingKind, Abi = new CandidateAbi { Convention = "win64", Receiver = receiver ? "first-argument" : "none", HiddenReturn = "none", Arguments = arguments, Result = result, CompiledContractHash = hash }, Layout = layout, Route = route },
             Source = new CandidateSource { Path = member.SourcePath, Line = member.SourceLine, Sha256 = member.SourceSha256 },
             CoverageStatus = coverage.Status
+        };
+    }
+
+    // A generated convenience-property body is not a callable. Derive a data
+    // route from the source VirtualTable declaration, leaving IR/coverage intact.
+    private static CandidateBindingRecord BuildAddonTable(MemberRecord member, IReadOnlyDictionary<string, TypeRecord> types, IReadOnlyList<MemberRecord> members)
+    {
+        if (member.Id != AddonTableId || member.Kind != "Property" || !member.IsStatic || member.BindingKind != "none")
+            throw new InvalidOperationException("unexpected addon table property");
+        TypeRecord source = types[member.ContainingTypeId];
+        TypeRecord table = types["T:FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase.AtkUnitBaseVirtualTable"];
+        Match attribute = Regex.Match(source.Attributes.Single(a => a.StartsWith("InteropGenerator.Runtime.Attributes.VirtualTableAttribute(", StringComparison.Ordinal)),
+            "^InteropGenerator\\.Runtime\\.Attributes\\.VirtualTableAttribute\\(\"([^\"]+)\", (\\d+), (\\d+)\\)$");
+        if (!attribute.Success) throw new InvalidOperationException("unrecognized source table declaration");
+        int offset = int.Parse(attribute.Groups[2].Value), count = int.Parse(attribute.Groups[3].Value);
+        CandidateLayout layout = BuildLayout(table, types, members);
+        if (count != 74 || offset != 3 || layout.PointeeSize != count * 8 || layout.Stride != count * 8 || layout.PointeeAlignment != 8)
+            throw new InvalidOperationException("source table extent disagrees with measured table");
+        string marker = "Binding_" + Sha256Text(member.Id)[..12];
+        CandidateAbi abi = new() { Convention = "win64", Receiver = "none", HiddenReturn = "none", Arguments = [], Result = new("pointer", 8, null), CompiledContractHash = ContractHash(member.Id, false, "none", [], new("pointer", 8, null)) };
+        CandidateRoute route = BuildRoute(new MemberRecord { Id = member.Id, BindingKind = "static-address", BindingAddress = attribute.Groups[1].Value, StaticIndirection = false, RelativeFollowOffsets = [offset] }, layout);
+        return new CandidateBindingRecord {
+            Id = member.Id, Marker = marker, BindingKind = "static-address", Namespace = "FFXIVClientStructs.FFXIV.Component.GUI", TypeName = "AtkUnitBase", MemberName = member.Name, Overload = member.Id,
+            OwnerId = table.Id, OwnerRustPath = "crate::native::component::gui::atk_unit_base_members::AtkUnitBaseVirtualTable", Abi = abi, Layout = layout, Route = route,
+            Spec = new CandidateSpec { Id = member.Id, Marker = marker, BindingKind = "static-address", Abi = abi, Layout = layout, Route = route },
+            Source = new CandidateSource { Path = source.SourcePath, Line = source.SourceLine, Sha256 = source.SourceSha256 }, CoverageStatus = "static-data-emitted"
         };
     }
 
@@ -366,7 +417,7 @@ internal static class CandidateBindingMetadataEmitter
     private static string Sha256Text(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
     private static string HashDirectory(string path) { if (!Directory.Exists(path)) throw new DirectoryNotFoundException(path); StringBuilder value = new(); foreach (string file in Directory.GetFiles(path, "*.rs", SearchOption.AllDirectories).OrderBy(static file => file, StringComparer.Ordinal)) value.Append(Path.GetRelativePath(path, file)).Append(':').Append(Sha256(file)).Append('\n'); return Sha256Text(value.ToString()); }
 
-    private sealed class CandidateSelection { public int SchemaVersion { get; init; } public string Discriminator { get; init; } = ""; public List<string> SelectedIds { get; init; } = []; }
+    private sealed class CandidateSelection { public int SchemaVersion { get; init; } public string Discriminator { get; init; } = ""; public string Purpose { get; init; } = ""; public List<string> SelectedIds { get; init; } = []; }
 }
 
 internal sealed class CandidateEmissionResult

@@ -1,11 +1,28 @@
 //! Optional FFXIV native ingress. No plugin callbacks or native pointers in events.
+#[cfg(all(test, target_arch = "x86_64", target_os = "windows"))]
+mod addon_fixture;
+mod addon_initialization;
+mod addon_routes;
+#[cfg(all(test, target_arch = "x86_64", target_os = "windows"))]
+mod agent_fixture;
+mod agent_routes;
 pub(crate) mod delivery;
 mod dispatch;
 #[cfg(all(test, target_arch = "x86_64", target_os = "windows"))]
 mod example_fixture;
 #[cfg(all(test, target_arch = "x86_64", target_os = "windows"))]
+mod idle_fixture;
+#[cfg(all(test, target_arch = "x86_64", target_os = "windows"))]
 mod integration_tests;
+#[cfg(all(test, target_arch = "x86_64", target_os = "windows"))]
+mod interception_fixture;
+pub(crate) mod lifecycle;
+#[cfg(all(test, target_arch = "x86_64", target_os = "windows"))]
+mod lifecycle_binding_fixture;
+#[cfg(all(test, target_arch = "x86_64", target_os = "windows"))]
+mod lifecycle_fixture;
 mod native;
+mod presentation;
 pub(crate) mod stream;
 
 use crate::native_runtime::FfxivNativeRuntime;
@@ -31,6 +48,8 @@ pub(crate) fn binding_profile() -> &'static BindingProfile {
   static PROFILE: LazyLock<BindingProfile> = LazyLock::new(|| {
     let mut entries = binding_metadata::PINNED_PROFILE_ENTRIES.to_vec();
     entries.extend_from_slice(EVENT_ENTRIES);
+    entries.extend_from_slice(andromeda_ffxiv_api::native::lifecycle_bindings::metadata::LIFECYCLE_ENTRIES);
+    entries.extend_from_slice(andromeda_ffxiv_api::native::addon_initialization::ADDON_INITIALIZATION_ENTRIES);
     BindingProfile::new(
       binding_metadata::PINNED_PROFILE_ID,
       Box::leak(entries.into_boxed_slice())
@@ -60,7 +79,10 @@ pub(crate) struct Producer {
   tick_group: HookGroup,
   logout_group: HookGroup,
   tick_hook: OnceLock<InstalledHook<FrameworkTickFn>>,
-  logout_hook: OnceLock<InstalledHook<LogoutFn>>
+  logout_hook: OnceLock<InstalledHook<LogoutFn>>,
+  framework: OnceLock<Arc<andromeda_common::framework::FrameworkService>>,
+  presentation: OnceLock<Arc<presentation::Presentation>>,
+  lifecycle: OnceLock<Arc<lifecycle::Lifecycle>>
 }
 
 impl Producer {
@@ -75,8 +97,47 @@ impl Producer {
       tick_group: HookGroup::new().map_err(|_| AN_STATUS_FAULT)?,
       logout_group: HookGroup::new().map_err(|_| AN_STATUS_FAULT)?,
       tick_hook: OnceLock::new(),
-      logout_hook: OnceLock::new()
+      logout_hook: OnceLock::new(),
+      framework: OnceLock::new(),
+      presentation: OnceLock::new(),
+      lifecycle: OnceLock::new()
     }))
+  }
+
+  pub fn attach_framework(
+    &self,
+    framework: Arc<andromeda_common::framework::FrameworkService>
+  ) -> Result<(), AnStatus> {
+    if self.started.load(Ordering::Acquire) {
+      return Err(AN_STATUS_FAULT);
+    }
+    self.framework.set(framework).map_err(|_| AN_STATUS_FAULT)
+  }
+
+  pub fn attach_interception(
+    &self,
+    service: Arc<andromeda_common::interception::InterceptionService>
+  ) -> Result<(), AnStatus> {
+    if self.started.load(Ordering::Acquire) {
+      return Err(AN_STATUS_FAULT);
+    }
+    self
+      .presentation
+      .set(presentation::Presentation::new(self.runtime.clone(), service)?)
+      .map_err(|_| AN_STATUS_FAULT)
+  }
+
+  pub fn attach_lifecycle(
+    &self,
+    service: Arc<andromeda_common::object_lifecycle::ObjectLifecycleService>
+  ) -> Result<(), AnStatus> {
+    if self.started.load(Ordering::Acquire) {
+      return Err(AN_STATUS_FAULT);
+    }
+    self
+      .lifecycle
+      .set(lifecycle::Lifecycle::new(self.runtime.clone(), service)?)
+      .map_err(|_| AN_STATUS_FAULT)
   }
 
   pub fn start(self: &Arc<Self>) -> Result<(), AnStatus> {
@@ -140,6 +201,9 @@ impl Producer {
     context
       .prepare_data::<Binding_d5f3462815a7>()
       .map_err(|e| format!("{e:?}"))?;
+    if let Some(lifecycle) = self.lifecycle.get() {
+      lifecycle.install_initialization()?;
+    }
     Ok(())
   }
 
@@ -185,6 +249,7 @@ impl Producer {
       self.deactivate();
       return;
     };
+    let already_setup = self.setup.load(Ordering::Acquire) == 2;
     if self
       .setup
       .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
@@ -194,6 +259,12 @@ impl Producer {
       match unsafe { native::lobby(this, &context) } {
         Ok(Some(lobby)) => {
           let result = (|| {
+            if let Some(lifecycle) = self.lifecycle.get() {
+              unsafe { lifecycle.install(lobby.ui, lobby.agents) }?;
+            }
+            if let Some(presentation) = self.presentation.get() {
+              unsafe { presentation.install(lobby.ui) }?;
+            }
             let prepared = context
               .prepare_hook::<LogoutBinding>(Some(lobby.logout as u64))
               .map_err(|e| format!("{e:?}"))?;
@@ -223,7 +294,7 @@ impl Producer {
             Ok::<(), String>(())
           })();
           if let Err(error) = result {
-            log::warn!("FFXIV logout setup failed: {error}");
+            log::warn!("FFXIV event hook setup failed: {error}");
             self.deactivate();
             return;
           }
@@ -246,6 +317,15 @@ impl Producer {
     }
     if self.setup.load(Ordering::Acquire) != 2 {
       return;
+    }
+    if already_setup {
+      if let Some(lifecycle) = self.lifecycle.get() {
+        if let Err(error) = unsafe { lifecycle.on_tick(this) } {
+          log::warn!("FFXIV agent route refresh failed: {error}");
+          self.deactivate();
+          return;
+        }
+      }
     }
     let Some(epoch) = self.stream.epoch() else { return };
     match unsafe { native::login_sample(&context) } {
@@ -287,6 +367,12 @@ impl Producer {
     self.active.store(false, Ordering::Release);
     self.callbacks.close();
     self.stream.close();
+    if let Some(lifecycle) = self.lifecycle.get() {
+      lifecycle.deactivate();
+    }
+    if let Some(presentation) = self.presentation.get() {
+      presentation.deactivate();
+    }
     self.tick_group.cancel();
     self.logout_group.cancel();
     if let Some(hook) = self.logout_hook.get() {
@@ -308,6 +394,11 @@ unsafe extern "win64" fn tick_detour(this: *mut Framework) -> u8 {
       lease.policy_allowed() && handler.owner.active.load(Ordering::Acquire),
       || {
         handler.owner.framework_tick(this);
+        if let Some(framework) = handler.owner.framework.get() {
+          // The real native Tick caller supplies affinity. This does not depend
+          // on login/lobby readiness and never runs on the bootstrap worker.
+          let _ = framework.tick();
+        }
       }
     )
   }

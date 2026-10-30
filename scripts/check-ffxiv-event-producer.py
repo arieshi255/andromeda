@@ -44,16 +44,17 @@ def main():
     (out / 'environment.json').write_text(json.dumps(overrides, indent=2) + '\n')
     files = []
     for directory in ('andromeda-adapter-ffxiv', 'andromeda-ffxiv-api', 'andromeda-common', 'andromeda-native'):
-        files.extend(p for p in (ROOT / directory).rglob('*') if p.is_file() and p.suffix in ('.rs', '.toml', '.json'))
+        files.extend(p for p in (ROOT / directory).rglob('*') if p.is_file() and p.suffix in ('.rs', '.h', '.toml', '.json'))
     files += [ROOT / 'Cargo.toml', ROOT / 'Cargo.lock', ROOT / 'rust-toolchain.toml', ROOT / '.cargo/config.toml',
-              ROOT / 'scripts/ffxiv-api-fixtures/event_producer.c', Path(__file__).resolve(),
+              ROOT / 'scripts/ffxiv-api-fixtures/event_producer.c', ROOT / 'scripts/ffxiv-api-fixtures/framework_client.c', ROOT / 'scripts/ffxiv-api-fixtures/interception_client.c', ROOT / 'scripts/ffxiv-api-fixtures/object_lifecycle_client.c', ROOT / 'scripts/ffxiv-api-fixtures/agent_lifecycle_client.c', ROOT / 'scripts/ffxiv-api-fixtures/addon_lifecycle_producer.c', ROOT / 'scripts/ffxiv-api-fixtures/addon_lifecycle_client.c', Path(__file__).resolve(),
               ROOT / 'scripts/ffxiv-api-fixtures/run-event-native.py']
+    files += [ROOT/'scripts/ffxiv-api-fixtures/addon_initialization_source.c',ROOT/'scripts/ffxiv-api-fixtures/addon_initialization_client.c']
     before = {str(p.relative_to(ROOT)): sha(p) for p in sorted(files)}
     (out / 'inputs-before.json').write_text(json.dumps(before, indent=2) + '\n')
     ledger = []
     helper.run(['x86_64-w64-mingw32-gcc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-shared', '-static-libgcc',
-                str(ROOT / 'scripts/ffxiv-api-fixtures/event_producer.c'), '-o', str(out / 'event-producer.dll')],
-               'fixture-build', 30, env, out, ledger)
+                '-I'+str(ROOT/'andromeda-abi/include'), '-I'+str(ROOT/'andromeda-ffxiv-api/include'), str(ROOT / 'scripts/ffxiv-api-fixtures/event_producer.c'), str(ROOT / 'scripts/ffxiv-api-fixtures/framework_client.c'), str(ROOT / 'scripts/ffxiv-api-fixtures/interception_client.c'), str(ROOT / 'scripts/ffxiv-api-fixtures/object_lifecycle_client.c'), str(ROOT / 'scripts/ffxiv-api-fixtures/agent_lifecycle_client.c'), str(ROOT / 'scripts/ffxiv-api-fixtures/addon_lifecycle_producer.c'), str(ROOT / 'scripts/ffxiv-api-fixtures/addon_lifecycle_client.c'),str(ROOT/'scripts/ffxiv-api-fixtures/addon_initialization_source.c'),str(ROOT/'scripts/ffxiv-api-fixtures/addon_initialization_client.c'), '-o', str(out / 'event-producer.dll')],
+                'fixture-build', 30, env, out, ledger)
     # Wine path conversion is local; no new prefix or live launcher is involved.
     env['ANDROMEDA_EVENT_PRODUCER_DLL'] = helper.run(['winepath', '-w', str(out / 'event-producer.dll')],
                                                   'fixture-path', 30, env, out, ledger).strip()

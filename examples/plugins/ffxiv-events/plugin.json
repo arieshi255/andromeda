@@ -1,11 +1,12 @@
 {
   "id": "example.ffxiv-events",
-  "name": "FFXIV login/logout events",
+  "name": "FFXIV events and framework updates",
   "binary": "andromeda_ffxiv_events.dll",
   "abi_major": 1,
   "games": [{ "id": "game.ffxiv" }],
   "required_interfaces": [
     { "name": "ffxiv.client_state", "major": 1, "min_minor": 0, "min_size": 56 },
+    { "name": "game.framework", "major": 1, "min_minor": 0, "min_size": 64 },
     { "name": "ui.immediate", "major": 1, "min_minor": 0, "min_size": 56 }
   ]
 }

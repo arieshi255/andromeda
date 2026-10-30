@@ -27,3 +27,41 @@ with incremental compilation disabled, including all five previously failing
 closed `LinkList` layout assertions. This establishes compile-time checks only:
 independent contract/provenance validation, linked/native execution, MSVC and
 runtime-profile authorization remain separate gates.
+
+## Selected lifecycle supplement
+
+`scripts/ffxiv-api-coverage/lifecycle-selection.v1.json` uses the existing isolated
+candidate path with purpose `lifecycle-events-v1`. This purpose accepts exactly
+AgentInterface.OnGameEvent and AtkEventListener.ReceiveEvent; the original
+three-ID event selection is unchanged. No frozen metadata/catalog rewrite occurs.
+
+Reuse verified retained `--ir`, cached MSBuild inputs and absolute scratch paths.
+Pass `--emit --emit-candidate-metadata`, `--output`, `--candidate-coverage`,
+`--candidate-selection`, `--candidate-baseline-routing`,
+`--candidate-baseline-semantic` and `--candidate-baseline-metadata`. The independent
+`tools/ffxiv-api-validation/validate_candidate_metadata.py` consumes that output
+with explicit `--ir`, `--coverage`, `--selection`, `--baseline-routing`,
+`--baseline-semantic`, `--baseline-metadata` and read-only `--clone` inputs.
+Emission/semantic equality is not compilation, native execution or authorization.
+
+Accepted exact inputs/commands and repeat/mutation diagnostics are retained under
+`/tmp/opencode/andromeda-addon-lifecycle/{metadata-gate,metadata-regressions}/`.
+Maintained `native::lifecycle_bindings` metadata was compared semantically with
+the emitted records; its selected genuine wrapper bodies match the retained
+emitter output except metadata namespace, formatting and comments. The existing
+API/adapter Windows target compiles those methods and raw typed hooks, and the
+ignored `actual_selected_wrappers_and_enum_hook_types_call_c_originals` test
+executes the independent `lifecycle_binding_fixture.c` DLL. Its body marker is
+required by `scripts/check-ffxiv-event-delivery.py`; zero-test runs cannot pass.
+See `docs/design/addon-lifecycle.md` for execution/profile/discovery boundaries.
+
+The separate `addon-initialization-v1` purpose accepts only the source-derived
+AtkUnitBase.StaticVirtualTablePointer data entry selected in
+`scripts/ffxiv-api-coverage/addon-initialization-selection.v1.json`. It derives
+the data signature/follow from the source VirtualTable attribute and uses the
+retained measured table geometry; unsupported helper-body coverage is not changed
+to callable. The existing Initialize binding supplies ABI/slot41. No source-slot
+bypass, new callable or frozen-catalog rewrite. Exact emission/validation commands
+and genuine C table→Initialize→Setup execution are under
+`/tmp/opencode/andromeda-addon-initialize/`. The same candidate CLI and independent
+validator consume explicit IR/coverage/baseline/selection inputs; no clone build.

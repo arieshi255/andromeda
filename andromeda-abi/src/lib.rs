@@ -9,8 +9,11 @@ use core::ffi::c_void;
 use core::mem::{offset_of, size_of};
 use core::ptr;
 
+pub mod framework;
+pub mod interception;
 pub mod lifecycle;
 pub mod native;
+pub mod object_lifecycle;
 
 pub const ABI_MAJOR: u32 = 1;
 pub const ABI_MINOR: u32 = 0;

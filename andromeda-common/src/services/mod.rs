@@ -26,6 +26,7 @@ mod pe;
 mod scan_pattern;
 mod scanner;
 mod state;
+pub mod virtual_tables;
 
 const ABI_MAJOR: u32 = 1;
 const ABI_MINOR: u32 = 0;

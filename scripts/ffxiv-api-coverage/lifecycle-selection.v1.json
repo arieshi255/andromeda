@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "discriminator": "andromeda.candidate-binding-metadata.v1",
+  "purpose": "lifecycle-events-v1",
+  "selectedIds": [
+    "M:FFXIVClientStructs.FFXIV.Client.UI.Agent.AgentInterface.OnGameEvent(FFXIVClientStructs.FFXIV.Client.UI.Agent.AgentGameEvent)",
+    "M:FFXIVClientStructs.FFXIV.Component.GUI.AtkEventListener.ReceiveEvent(FFXIVClientStructs.FFXIV.Component.GUI.AtkEventType,System.Int32,FFXIVClientStructs.FFXIV.Component.GUI.AtkEvent*,FFXIVClientStructs.FFXIV.Component.GUI.AtkEventData*)"
+  ]
+}

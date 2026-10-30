@@ -14,6 +14,8 @@ use andromeda_ffxiv_api::native::{
 };
 
 pub(super) struct Lobby {
+  pub ui: *mut UIModuleInterface,
+  pub agents: *mut AgentModule,
   pub logout: *mut LogoutCallbackInterface,
   pub logged_in: bool
 }
@@ -56,6 +58,8 @@ pub(super) unsafe fn lobby<P: NativeProvider>(
     .map_err(ContextError::from)?;
   context.ensure_live()?;
   Ok(Some(Lobby {
+    ui: interface,
+    agents,
     logout: (base + LOBBY_LOGOUT_INTERFACE_OFFSET as u64) as *mut LogoutCallbackInterface,
     logged_in: flag[0] != 0
   }))

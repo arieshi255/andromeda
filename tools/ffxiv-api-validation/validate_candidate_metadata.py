@@ -25,6 +25,18 @@ EXPECTED = {
         "kind": "member", "receiver": "first-argument", "result": ("pointer", 8), "args": [("integer", 32)], "slot": None,
     },
 }
+LIFECYCLE_EXPECTED = {
+    "M:FFXIVClientStructs.FFXIV.Client.UI.Agent.AgentInterface.OnGameEvent(FFXIVClientStructs.FFXIV.Client.UI.Agent.AgentGameEvent)": {
+        "kind": "virtual", "receiver": "first-argument", "result": ("void", None), "args": [("integer", 32)], "slot": 10,
+    },
+    "M:FFXIVClientStructs.FFXIV.Component.GUI.AtkEventListener.ReceiveEvent(FFXIVClientStructs.FFXIV.Component.GUI.AtkEventType,System.Int32,FFXIVClientStructs.FFXIV.Component.GUI.AtkEvent*,FFXIVClientStructs.FFXIV.Component.GUI.AtkEventData*)": {
+        "kind": "virtual", "receiver": "first-argument", "result": ("void", None), "args": [("integer", 8), ("integer", 32), ("pointer", 8), ("pointer", 8)], "slot": 2,
+    },
+}
+ADDON_TABLE_ID = "P:FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase.StaticVirtualTablePointer"
+ADDON_TABLE_EXPECTED = {ADDON_TABLE_ID: {
+    "kind": "static-address", "receiver": "none", "result": ("pointer", 8), "args": [], "slot": None,
+}}
 
 
 def sha(path: Path) -> str:
@@ -97,6 +109,8 @@ def field_geometry(field: dict, types: dict) -> tuple:
 
 def source_carrier(display: str, shape: str, types: dict) -> dict:
     display = normalized(display)
+    if display == "void":
+        return {"kind": "void", "width": None, "alignment": None}
     if shape.startswith("pointer(") or display.endswith("*"):
         return {"kind": "pointer", "width": 8, "alignment": None}
     if display in types and types[display]["kind"] == "enum":
@@ -116,6 +130,8 @@ def validate_hooks(text: str, records: dict) -> None:
             continue
         marker = record["marker"]
         def rust_type(carrier: dict) -> str:
+            if carrier["kind"] == "void":
+                return "()"
             if carrier["kind"] == "pointer":
                 return "*mutcore::ffi::c_void"
             if carrier["kind"] == "integer":
@@ -138,7 +154,8 @@ def validate_hooks(text: str, records: dict) -> None:
             if len(matches) != 1 or json.loads(matches[0]) != expected:
                 fail(marker + ": hook " + suffix)
             remaining = declaration.sub('', remaining)
-    for name, expected in (("CANDIDATE_HOOK_BINDING_COUNT", 2), ("CANDIDATE_STATIC_DATA_COUNT", 1)):
+    static_count = sum(r["bindingKind"] == "static-address" for r in records.values())
+    for name, expected in (("CANDIDATE_HOOK_BINDING_COUNT", len(records) - static_count), ("CANDIDATE_STATIC_DATA_COUNT", static_count)):
         remaining, count = re.subn(r"pub const " + name + r": usize = " + str(expected) + ";", '', remaining)
         if count != 1:
             fail("hook inventory: " + name)
@@ -176,13 +193,21 @@ def validate_inputs(manifest: dict, paths: dict[str, Path], clone: Path) -> tupl
         identifier = record["id"]
         member = members[identifier]
         owner = types[member["containingTypeId"]]
-        if record["ownerId"] != owner["id"] or record["ownerRustPath"] != coverage[identifier]["rustPath"] or coverage[identifier]["status"] != "callable-emitted":
+        table_data = identifier == ADDON_TABLE_ID
+        source_member = owner if table_data else member
+        if table_data:
+            owner = types["T:FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase.AtkUnitBaseVirtualTable"]
+            if member["kind"] != "Property" or not member["isStatic"] or member["bindingKind"] != "none" or coverage[identifier]["status"] != "rejected" or coverage[identifier]["reason"] != "helper-body-map-missing":
+                fail("static table convenience-property evidence")
+            if record["ownerId"] != owner["id"] or record["coverageStatus"] != "static-data-emitted":
+                fail("static table layout owner/coverage")
+        elif record["ownerId"] != owner["id"] or record["ownerRustPath"] != coverage[identifier]["rustPath"] or coverage[identifier]["status"] != "callable-emitted":
             fail(identifier + ": IR owner/coverage")
-        expected_source = {"path": member["sourcePath"], "line": member["sourceLine"], "sha256": member["sourceSha256"]}
-        source = (clone / member["sourcePath"]).resolve()
-        if not source.is_relative_to(clone.resolve()) or record["source"] != expected_source or sha(source) != member["sourceSha256"]:
+        expected_source = {"path": source_member["sourcePath"], "line": source_member["sourceLine"], "sha256": source_member["sourceSha256"]}
+        source = (clone / source_member["sourcePath"]).resolve()
+        if not source.is_relative_to(clone.resolve()) or record["source"] != expected_source or sha(source) != source_member["sourceSha256"]:
             fail(identifier + ": pinned source identity")
-        if record["bindingKind"] != member["bindingKind"] or record["memberName"] != member["name"]:
+        if record["bindingKind"] != ("static-address" if table_data else member["bindingKind"]) or record["memberName"] != member["name"]:
             fail(identifier + ": IR binding identity")
         expected_args = [source_carrier(p["type"], p["typeShape"], normalized_types) for p in member["parameters"]]
         expected_result = source_carrier(member["returnType"], member["typeShape"], normalized_types)
@@ -205,15 +230,26 @@ def validate_inputs(manifest: dict, paths: dict[str, Path], clone: Path) -> tupl
             if not source_field["fieldOffsetVerified"] or contract != expected:
                 fail(source_field["id"] + ": independently derived field contract differs")
         route = record["route"]
+        if table_data:
+            declaration = re.findall(r'\[VirtualTable\("([^"]+)", (\d+), (\d+)\)\]', source.read_text())
+            if len(declaration) != 1:
+                fail("ambiguous source VirtualTable declaration")
+            signature, offset, count = declaration[0]
+            if int(offset) != 3 or int(count) != 74 or layout["pointeeSize"] != int(count)*8 or layout["stride"] != int(count)*8 or layout["pointeeAlignment"] != 8:
+                fail("source table extent/follow")
+            # Do not pretend the unsupported property body was a callable in IR.
+            route_source = {"bindingKind": "static-address", "bindingAddress": signature, "vtableSlot": None, "staticIndirection": False, "relativeFollowOffsets": [int(offset)], "autoRelativeFollow": False}
+        else:
+            route_source = member
         for key in ("bindingKind", "bindingAddress", "vtableSlot", "staticIndirection", "relativeFollowOffsets", "autoRelativeFollow"):
-            if route[key] != member.get(key):
+            if route[key] != route_source.get(key):
                 fail(identifier + ": authoritative route " + key)
-        tokens = member["bindingAddress"].split() if member.get("bindingAddress") else []
+        tokens = route_source["bindingAddress"].split() if route_source.get("bindingAddress") else []
         data = bytes(0 if t == "??" else int(t, 16) for t in tokens)
         mask = bytes(0 if t == "??" else 255 for t in tokens)
         if base64.b64decode(route["bytes"], validate=True) != data or base64.b64decode(route["mask"], validate=True) != mask or route["receiverAdjustment"] != 0:
             fail(identifier + ": route bytes/mask/declared receiver adjustment")
-        if route["staticLength"] != (owner["effectiveSize"] if member["bindingKind"] == "static-address" else 0):
+        if route["staticLength"] != (owner["effectiveSize"] if route_source["bindingKind"] == "static-address" else 0):
             fail(identifier + ": returned static object's readable span")
     return types, members
 
@@ -225,14 +261,19 @@ def validate(root: Path, paths: dict[str, Path], clone: Path) -> dict:
     if manifest["schemaVersion"] != 1 or manifest["discriminator"] != "andromeda.candidate-binding-metadata.v1":
         fail("schema/discriminator")
     ids = manifest["selectedIds"]
-    if ids != sorted(EXPECTED) or len(ids) != 3:
+    purpose = json.loads(paths["selection"].read_text()).get("purpose", "")
+    if purpose not in ("", "lifecycle-events-v1", "addon-initialization-v1"):
+        fail("unknown selection purpose")
+    expected_set = ADDON_TABLE_EXPECTED if purpose == "addon-initialization-v1" else LIFECYCLE_EXPECTED if purpose else EXPECTED
+    excluded = 543 if purpose == "addon-initialization-v1" else 543 - len(expected_set)
+    if ids != sorted(expected_set):
         fail("selected IDs are not the exact approved set")
-    if manifest["excludedIncidentalCallableCount"] != 540:
+    if manifest["excludedIncidentalCallableCount"] != excluded:
         fail("incidental callable exclusion count")
     records = unique(manifest["records"], "id")
-    if set(records) != set(EXPECTED):
+    if set(records) != set(expected_set):
         fail("manifest record membership")
-    for identifier, expected in EXPECTED.items():
+    for identifier, expected in expected_set.items():
         record = records[identifier]
         abi = record["abi"]
         route = record["route"]
@@ -258,9 +299,10 @@ def validate(root: Path, paths: dict[str, Path], clone: Path) -> dict:
                 fail(identifier + ": field exceeds owner extent: " + field["name"])
         if abi["compiledContractHash"] != canonical_hash(identifier, abi["receiver"], abi["arguments"], abi["result"]):
             fail(identifier + ": contract hash")
-    framework = next(record for identifier, record in records.items() if identifier.endswith("Framework*"))
-    if framework["layout"]["pointeeSize"] != 13784 or framework["layout"]["stride"] != 13784 or framework["layout"]["pointeeAlignment"] != 8:
-        fail("Framework measured layout")
+    if not purpose:
+        framework = next(record for identifier, record in records.items() if identifier.endswith("Framework*"))
+        if framework["layout"]["pointeeSize"] != 13784 or framework["layout"]["stride"] != 13784 or framework["layout"]["pointeeAlignment"] != 8:
+            fail("Framework measured layout")
     rust = (root / "candidate-metadata.rs").read_text()
     hooks = (root / "candidate-hooks.rs").read_text()
     parsed = parse_metadata(rust)
@@ -298,12 +340,13 @@ def validate(root: Path, paths: dict[str, Path], clone: Path) -> dict:
         if json.loads((root / name).read_text()) != [r[key] for r in manifest["records"]]:
             fail(name + ": contract values differ")
     coverage = json.loads((root / "candidate-coverage.json").read_text())
-    if coverage["selectedIds"] != ids or coverage["excludedIncidentalCallableCount"] != 540 or coverage["actualCoverageSha256"] != manifest["coverageSha256"]:
+    if coverage["selectedIds"] != ids or coverage["excludedIncidentalCallableCount"] != excluded or coverage["actualCoverageSha256"] != manifest["coverageSha256"]:
         fail("supplemental coverage provenance")
-    expected_coverage = [{"id": r["id"], "status": "callable-emitted", "marker": r["marker"]} for r in manifest["records"]]
+    expected_coverage = [{"id": r["id"], "status": "static-data-emitted" if r["id"] == ADDON_TABLE_ID else "callable-emitted", "marker": r["marker"]} for r in manifest["records"]]
     if coverage["selected"] != expected_coverage:
         fail("supplemental coverage records")
-    return {"status": "PASS", "selected": 3, "hooks": 2, "staticData": 1, "incidentalExcluded": 540,
+    static_count = sum(r["bindingKind"] == "static-address" for r in records.values())
+    return {"status": "PASS", "selected": len(records), "hooks": len(records) - static_count, "staticData": static_count, "incidentalExcluded": excluded,
             "rustContractValues": "compared", "retainedIrAndSelectedSource": "compared", "nativeExecution": "not established"}
 
 

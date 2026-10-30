@@ -140,6 +140,8 @@ pub fn draw_plugins(ctx: &egui::Context) {
     }
   }
 
+  process_adapter_failures();
+  finish_draining_plugins();
   stop_requested_plugins();
   if !dispatch_lifecycle_events() {
     return;
@@ -147,6 +149,7 @@ pub fn draw_plugins(ctx: &egui::Context) {
   let active = take_active_plugins();
   for mut record in active {
     if record.session.is_revoked() {
+      record.session.revoke();
       record.lifecycle = Lifecycle::Quarantined;
       record.restart_required = true;
       record.detail = Some("session revoked; restart required".to_string());
@@ -162,6 +165,7 @@ pub fn draw_plugins(ctx: &egui::Context) {
     });
     record.frame_calls = record.frame_calls.saturating_add(1);
     if record.session.is_revoked() {
+      record.session.revoke();
       record.lifecycle = Lifecycle::Quarantined;
       record.restart_required = true;
       record.detail = Some("session revoked during frame; restart required".to_string());
@@ -336,6 +340,7 @@ fn dispatch_lifecycle_events() -> bool {
         status: outcome.status
       });
       process_all_pending_disables();
+      process_adapter_failures();
     }
   );
   if let Err(status) = result {
@@ -376,7 +381,10 @@ fn process_all_pending_disables() {
     };
     for id in requests {
       if let Some(record) = take_plugin(&id) {
-        if record.lifecycle == Lifecycle::Active || record.lifecycle == Lifecycle::Negotiated {
+        if record.lifecycle == Lifecycle::Active ||
+          record.lifecycle == Lifecycle::Negotiated ||
+          record.lifecycle == Lifecycle::Draining
+        {
           normal_stop(record);
         } else {
           record.session.revoke();
@@ -431,9 +439,29 @@ pub(super) fn consume_disable_request(id: &str) -> bool {
 }
 
 pub(super) fn normal_stop(mut record: PluginRecord) {
+  if let Some(status) = record.session.adapter_failure() {
+    quarantine(record, format!("adapter callback returned status {status}"));
+    return;
+  }
+  if record.session.is_revoked() {
+    record.restart_required = true;
+    quarantine(record, "session revoked before stop; restart required".to_string());
+    return;
+  }
   record.lifecycle = Lifecycle::Draining;
   record.session.lifecycle.drain();
   record.session.close_adapter_events();
+  // A native callback may already own this plugin's userdata. Do not call stop
+  // concurrently, and never wait for it on the render/game thread. Poll later.
+  if !record.session.adapter_quiescent() {
+    record.detail = Some("disable pending; waiting for admitted adapter callbacks".to_string());
+    insert_record(record);
+    return;
+  }
+  if let Some(status) = record.session.adapter_failure() {
+    quarantine(record, format!("adapter callback returned status {status}"));
+    return;
+  }
   if let Some(descriptor) = record.descriptor {
     record.stop_calls = record.stop_calls.saturating_add(1);
     let status = unsafe { (descriptor.stop)(descriptor.context as *mut c_void, 0) };
@@ -445,6 +473,38 @@ pub(super) fn normal_stop(mut record: PluginRecord) {
   record.lifecycle = Lifecycle::Disabled;
   record.detail = Some("disabled; resident module retained".to_string());
   insert_record(record);
+}
+
+fn finish_draining_plugins() {
+  let ids = lock_manager()
+    .plugins
+    .values()
+    .filter(|r| r.lifecycle == Lifecycle::Draining)
+    .map(|r| r.id.clone())
+    .collect::<Vec<_>>();
+  for id in ids {
+    if let Some(record) = take_plugin(&id) {
+      normal_stop(record);
+    }
+  }
+}
+
+fn process_adapter_failures() {
+  let ids = lock_manager()
+    .plugins
+    .values()
+    .filter(|r| matches!(r.lifecycle, Lifecycle::Active | Lifecycle::Draining) && r.session.adapter_failure().is_some())
+    .map(|r| r.id.clone())
+    .collect::<Vec<_>>();
+  for id in ids {
+    if let Some(record) = take_plugin(&id) {
+      let status = record
+        .session
+        .adapter_failure()
+        .unwrap_or(andromeda_abi::AN_STATUS_FAULT);
+      quarantine(record, format!("adapter callback returned status {status}"));
+    }
+  }
 }
 
 pub(super) fn quarantine(mut record: PluginRecord, reason: String) {

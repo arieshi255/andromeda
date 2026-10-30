@@ -21,6 +21,7 @@ pub const SOURCE_BUILD: &str = "2026.10.16.0000.0000";
 /// Upstream assembly version metadata; this is not a game-patch label.
 pub const SOURCE_ASSEMBLY_VERSION: &str = "7.57.0.$(GitCommits)";
 
+pub mod addon_initialization;
 #[path = "generated/application/mod.rs"]
 pub mod application;
 pub mod binding_metadata;
@@ -36,6 +37,7 @@ pub mod event_bindings;
 pub mod havok;
 #[path = "generated/interop/mod.rs"]
 pub mod interop;
+pub mod lifecycle_bindings;
 #[path = "generated/shader/mod.rs"]
 pub mod shader;
 #[path = "generated/sqex/mod.rs"]

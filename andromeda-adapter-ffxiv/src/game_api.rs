@@ -37,6 +37,10 @@ struct FfxivAdapter {
   native_owner: Arc<NativeInterfaceOwner>,
   events: Arc<crate::events::Producer>,
   client_state: Arc<crate::events::delivery::Service>,
+  framework: Arc<andromeda_common::framework::FrameworkService>,
+  interception: Arc<andromeda_common::interception::InterceptionService>,
+  lifecycle: Arc<andromeda_common::object_lifecycle::ObjectLifecycleService>,
+  event_services: Arc<andromeda_common::adapters::EventDrainGroup>,
   chat_group: HookGroup,
   active: Arc<AtomicBool>,
   ui: Arc<dyn UiRequestSink>
@@ -63,6 +67,31 @@ impl FfxivAdapter {
       events.callbacks.clone(),
       services.sessions.clone()
     )?;
+    let framework =
+      andromeda_common::framework::FrameworkService::new(events.callbacks.clone(), services.sessions.clone())?;
+    events.attach_framework(framework.clone())?;
+    let interception = andromeda_common::interception::InterceptionService::new(
+      &[andromeda_common::interception::InterceptionOperation {
+        id: andromeda_ffxiv_api::interception::CLASS_CHANGE_PRESENTATION,
+        payload_size: 4,
+        capabilities: andromeda_abi::interception::MUTATE_PRE | andromeda_abi::interception::CAN_SUPPRESS
+      }],
+      events.callbacks.clone(),
+      services.sessions.clone()
+    )?;
+    events.attach_interception(interception.clone())?;
+    let lifecycle = andromeda_common::object_lifecycle::ObjectLifecycleService::new(
+      &crate::events::lifecycle::OPERATIONS,
+      events.callbacks.clone(),
+      services.sessions.clone()
+    )?;
+    events.attach_lifecycle(lifecycle.clone())?;
+    let event_services = Arc::new(andromeda_common::adapters::EventDrainGroup::new(vec![
+      client_state.clone(),
+      framework.clone(),
+      interception.clone(),
+      lifecycle.clone(),
+    ]));
     let adapter = Arc::new(Self {
       identity,
       registry: Mutex::new(registry),
@@ -70,6 +99,10 @@ impl FfxivAdapter {
       native_owner,
       events,
       client_state,
+      framework,
+      interception,
+      lifecycle,
+      event_services,
       chat_group,
       active: Arc::new(AtomicBool::new(true)),
       ui: services.ui.clone()
@@ -110,11 +143,26 @@ impl ActiveAdapter for FfxivAdapter {
         major: 1,
         provider: self.client_state.clone()
       },
+      InterfacePublication {
+        namespace: andromeda_abi::framework::FRAMEWORK_NAMESPACE.to_owned(),
+        major: 1,
+        provider: self.framework.clone()
+      },
+      InterfacePublication {
+        namespace: andromeda_abi::interception::INTERCEPTION_NAMESPACE.to_owned(),
+        major: 1,
+        provider: self.interception.clone()
+      },
+      InterfacePublication {
+        namespace: andromeda_abi::object_lifecycle::OBJECT_LIFECYCLE_NAMESPACE.into(),
+        major: 1,
+        provider: self.lifecycle.clone()
+      },
     ]
   }
 
   fn event_drain(&self) -> Option<andromeda_common::adapters::SharedEventDrain> {
-    Some(self.client_state.clone())
+    Some(self.event_services.clone())
   }
 
   fn deactivate(&self) {

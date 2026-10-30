@@ -40,6 +40,13 @@ pub trait NativeProvider {
   fn is_readable(&self, address: Address, length: u64) -> bool;
   fn is_executable(&self, address: Address, domain: TargetDomain) -> bool;
 
+  /// Resolve provider-owned routing tables to original entries. Implementations
+  /// must restrict this to the same verified provider/module generation. Unknown
+  /// tables are unchanged; ordinary target/domain/runtime checks still apply.
+  fn original_virtual_table(&self, observed: Address) -> Result<Address, ProviderError> {
+    Ok(observed)
+  }
+
   /// Resolve the exact-build profile. The default is deliberately not-ready:
   /// profile-based generated calls must never silently use old metadata.
   fn binding_profile(&self) -> Result<&BindingProfile, ProviderError> {
@@ -639,6 +646,49 @@ impl<'a, P: NativeProvider> NativeExecutionContext<'a, P> {
     })
   }
 
+  /// Resolve a profile-selected virtual method from a profile-selected static
+  /// table, without inventing a live receiver. Table and callable contracts are
+  /// independently checked; no caller-supplied slot, target, or ABI is accepted.
+  pub fn prepare_table_hook<B: Binding, D: Binding>(&self) -> Result<PreparedHook, ContextError> {
+    self.ensure_live()?;
+    let entry = self.profile_entry::<B>()?;
+    let super::binding::BindingRoute::Virtual(route) = entry.route else {
+      return Err(BindingError::WrongRoute.into());
+    };
+    if route.receiver_adjustment != 0 {
+      return Err(ContextError::InvalidVirtualObject);
+    }
+    let prepared = self.prepare_data::<D>()?;
+    let data = prepared.revalidate(self)?.ok_or(ContextError::InvalidVirtualObject)?;
+    let offset = u64::from(route.slot)
+      .checked_mul(8)
+      .ok_or(ContextError::VtableSlotOverflow)?;
+    if offset.checked_add(8).is_none_or(|end| end > data.length) {
+      return Err(ContextError::VtableSlotOverflow);
+    }
+    let address = data
+      .address
+      .checked_add(offset)
+      .ok_or(ContextError::VtableSlotOverflow)?;
+    let mut bytes = [0; 8];
+    self.provider.read_exact(address, &mut bytes)?;
+    let target = self.validate_target(u64::from_le_bytes(bytes), route.domain)?;
+    let admission = self.provider.acquire_admission()?;
+    self.ensure_live()?;
+    Ok(PreparedHook {
+      target,
+      stamp: self.stamp(),
+      capability: ProfileCapability {
+        profile_id: self.identity.profile_id,
+        schema_id: entry.layout.schema_id,
+        generation: self.generation,
+        provider_key: self.provider_key
+      },
+      originating_binding: B::SPEC,
+      _admission: admission
+    })
+  }
+
   /// Resolve profile static data separately from executable preparation.
   pub fn prepare_data<B: Binding>(&self) -> Result<PreparedData, ContextError> {
     self.ensure_live()?;
@@ -691,7 +741,7 @@ impl<'a, P: NativeProvider> NativeExecutionContext<'a, P> {
     }
     let mut vtable_bytes = [0u8; 8];
     self.provider.read_exact(adjusted, &mut vtable_bytes)?;
-    let vtable = u64::from_le_bytes(vtable_bytes);
+    let vtable = self.provider.original_virtual_table(u64::from_le_bytes(vtable_bytes))?;
     let slot_offset = u64::from(slot).checked_mul(8).ok_or(ContextError::VtableSlotOverflow)?;
     let function_slot = vtable
       .checked_add(slot_offset)

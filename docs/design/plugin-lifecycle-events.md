@@ -232,6 +232,16 @@ confer game-thread affinity. UI interface discovery is allowed, but drawing stil
 needs active frame/scope tokens; cached tokens are stale in event callbacks.
 The accepted `common.lifecycle` callback restrictions remain unchanged.
 
+Plugins needing actual engine-thread callbacks can separately opt into the
+game-neutral `game.framework` interface described in
+[`framework-delivery.md`](framework-delivery.md). This does not move or change
+the existing client-state callbacks.
+
+Synchronous native operations additionally use the separate generic
+[`game.interception`](synchronous-interception.md) and filtered
+[`game.object_lifecycle`](object-lifecycle.md) interfaces. Their native-caller
+scopes do not change the copied client-state delivery contract.
+
 `examples/plugins/ffxiv-events/` is a separate standard C plugin. It subscribes
 during start, copies values in its callback, polls cached state during frames
 (a baseline can become ready without an event), renders counters and closes/

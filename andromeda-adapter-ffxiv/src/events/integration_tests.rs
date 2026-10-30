@@ -15,7 +15,7 @@ use windows::{
   core::{PCSTR, PCWSTR}
 };
 
-unsafe fn export<F: Copy>(module: u64, name: &'static [u8]) -> F {
+pub(super) unsafe fn export<F: Copy>(module: u64, name: &'static [u8]) -> F {
   let address = unsafe { GetProcAddress(HMODULE(module as *mut _), PCSTR(name.as_ptr())) }.expect("fixture export");
   unsafe { std::mem::transmute_copy(&address) }
 }
@@ -35,9 +35,11 @@ fn static_entry<B: Binding>(marker: &'static [u8; 12], length: u64) -> BindingEn
   )
 }
 
-#[test]
-#[ignore = "requires independently compiled event_producer.c DLL; run the producer fixture driver"]
-fn real_hooks_acquire_receivers_on_tick_and_queue_copied_events() {
+pub(super) fn native_fixture() -> (
+  CommonServices,
+  andromeda_abi::AnModuleV1,
+  Arc<FfxivNativeRuntime<'static>>
+) {
   let path = std::env::var("ANDROMEDA_EVENT_PRODUCER_DLL").expect("fixture DLL path");
   let wide = path.encode_utf16().chain(Some(0)).collect::<Vec<_>>();
   let module = unsafe { LoadLibraryW(PCWSTR(wide.as_ptr())) }.expect("load fixture");
@@ -47,10 +49,33 @@ fn real_hooks_acquire_receivers_on_tick_and_queue_copied_events() {
   let reset = unsafe { export::<unsafe extern "system" fn() -> i32>(metadata.handle, b"producer_reset\0") };
   assert_eq!(unsafe { reset() }, 1);
   let mut entries = EVENT_ENTRIES.to_vec();
+  entries.extend_from_slice(andromeda_ffxiv_api::native::lifecycle_bindings::metadata::LIFECYCLE_ENTRIES);
+  entries.extend_from_slice(andromeda_ffxiv_api::native::addon_initialization::ADDON_INITIALIZATION_ENTRIES);
+  entries.push(entries_026::ENTRY_b1b8f47102d5);
+  entries.extend(
+    binding_metadata::PINNED_PROFILE_ENTRIES
+      .iter()
+      .filter(|entry| super::addon_routes::FROZEN_IDS.contains(&entry.id))
+      .copied()
+  );
   entries[0] =
     static_entry::<FrameworkInstanceBinding>(&[0xd1, 0x71, 0xa9, 0x31, 0x22, 0xe7, 0x14, 0x91, 0, 0, 0, 0], 13784);
   entries.push(entries_000::ENTRY_aaf5ef350894);
   entries.push(entries_020::ENTRY_84451f1ff796);
+  entries.push(entries_021::ENTRY_1f8ee159737b);
+  entries.extend([
+    entries_024::ENTRY_ddb6b8b77bf0,
+    entries_024::ENTRY_f4558cc479a0,
+    entries_015::ENTRY_0c9a9c1605f0,
+    entries_015::ENTRY_8efd28160c46,
+    entries_015::ENTRY_374cf77926ba,
+    entries_015::ENTRY_47971156325d
+  ]);
+  entries.extend([
+    entries_020::ENTRY_319d284805d3,
+    entries_026::ENTRY_9050f3def796,
+    entries_015::ENTRY_483bc17aed59
+  ]);
   entries.push(static_entry::<Binding_c55cdb79d3f0>(
     &[0xd2, 0x72, 0xa9, 0x31, 0x22, 0xe7, 0x14, 0x92, 0, 0, 0, 0],
     116
@@ -79,7 +104,65 @@ fn real_hooks_acquire_receivers_on_tick_and_queue_copied_events() {
   let authorization = FfxivNativeRuntime::select_test_catalog(catalog, &fingerprint).unwrap();
   let runtime =
     Arc::new(FfxivNativeRuntime::new(services.clone(), 0xe731, retained, &fingerprint, authorization).unwrap());
+  (services, metadata, runtime)
+}
+
+#[test]
+#[ignore = "requires independently compiled event_producer.c DLL; run the producer fixture driver"]
+fn real_hooks_acquire_receivers_on_tick_and_queue_copied_events() {
+  let (services, metadata, runtime) = native_fixture();
   let producer = Producer::new(Arc::clone(&runtime)).unwrap();
+  let interception = super::interception_fixture::NativeInterception::new(&producer, metadata.handle);
+  let lifecycle = super::lifecycle_fixture::NativeLifecycle::new(&producer, metadata.handle);
+  let first_setup =
+    super::addon_fixture::FirstSetup::new(&lifecycle.service, lifecycle.first_setup_context, metadata.handle);
+  // The callback implementation/ABI is generic; only this native Tick source
+  // and its verified receiver acquisition are specific to this game adapter.
+  use andromeda_abi::{AN_OK, AN_STATUS_REVOKED, AnStatus, framework::AnFrameworkV1};
+  use andromeda_common::{
+    adapters::{InterfaceProvider, SessionAccess},
+    framework::FrameworkService
+  };
+  struct Access(std::sync::Mutex<Vec<usize>>);
+  impl SessionAccess for Access {
+    fn validate(&self, context: *mut core::ffi::c_void) -> Result<u64, AnStatus> {
+      self
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .position(|c| *c == context as usize)
+        .map(|i| i as u64 + 1)
+        .ok_or(AN_STATUS_REVOKED)
+    }
+  }
+  let framework_context = Box::leak(Box::new(0u8)) as *mut u8 as usize;
+  let framework_access = Arc::new(Access(std::sync::Mutex::new(vec![framework_context])));
+  let framework = FrameworkService::new(producer.callbacks.clone(), framework_access.clone()).unwrap();
+  framework.bind_session(1, framework_context).unwrap();
+  producer.attach_framework(framework.clone()).unwrap();
+  let table = framework.resolve(framework_context as *mut _).unwrap().as_ptr() as usize;
+  let client_begin = unsafe {
+    export::<unsafe extern "C" fn(*const AnFrameworkV1, *mut core::ffi::c_void) -> AnStatus>(
+      metadata.handle,
+      b"framework_client_begin\0"
+    )
+  };
+  let client_probe = unsafe { export::<unsafe extern "C" fn(*mut u64)>(metadata.handle, b"framework_client_probe\0") };
+  let client_end = unsafe { export::<unsafe extern "C" fn() -> AnStatus>(metadata.handle, b"framework_client_end\0") };
+  assert_eq!(
+    std::thread::spawn(move || unsafe { client_begin(table as *const _, framework_context as *mut _) })
+      .join()
+      .unwrap(),
+    AN_OK
+  );
+  let framework_probe = || {
+    let mut result = [0; 8];
+    unsafe { client_probe(result.as_mut_ptr()) };
+    result
+  };
+  assert_eq!(framework_probe()[..3], [0, 0, 0]);
+  assert_eq!(framework.activate_session(1), AN_OK);
   let _ = min_hook_rs::initialize();
   let bootstrap_started = std::time::Instant::now();
   producer.start().unwrap();
@@ -99,6 +182,7 @@ fn real_hooks_acquire_receivers_on_tick_and_queue_copied_events() {
   );
   let bootstrap_elapsed = bootstrap_started.elapsed();
   let tick = unsafe { export::<unsafe extern "system" fn() -> u8>(metadata.handle, b"producer_run_tick\0") };
+  first_setup.before_first_tick();
   let logout = unsafe { export::<unsafe extern "system" fn(i32, i32)>(metadata.handle, b"producer_run_logout\0") };
   let flags = unsafe { export::<unsafe extern "system" fn(i32, u32)>(metadata.handle, b"producer_flags\0") };
   let counter = unsafe { export::<unsafe extern "system" fn(u32) -> u32>(metadata.handle, b"producer_counter\0") };
@@ -144,6 +228,7 @@ fn real_hooks_acquire_receivers_on_tick_and_queue_copied_events() {
   let first_tick_started = std::time::Instant::now();
   assert_eq!(unsafe { tick() }, 1);
   let first_tick_elapsed = first_tick_started.elapsed();
+  first_setup.after_first_tick();
   assert!(
     producer.logout_hook.get().is_some(),
     "Logout hook installed from the actual framework callback"
@@ -159,9 +244,24 @@ fn real_hooks_acquire_receivers_on_tick_and_queue_copied_events() {
     first_tick_elapsed.as_secs_f64() * 1000.0
   );
   drop(restore);
-  let example = std::env::var("ANDROMEDA_FFXIV_EVENTS_PLUGIN")
-    .ok()
-    .map(|path| super::example_fixture::Example::new(&producer, &path));
+  interception.verify();
+  lifecycle.verify();
+  let agents = super::agent_fixture::Agents::new(&lifecycle.service, lifecycle.context, metadata.handle);
+  let addons = super::addon_fixture::Addons::new(&lifecycle.service, lifecycle.context, metadata.handle);
+  let first_framework = framework_probe();
+  assert_eq!(first_framework[..3], [1, 1, 0]);
+  assert_ne!(
+    first_framework[3], first_framework[4],
+    "callbacks run on native Tick, not the subscription worker"
+  );
+  assert_eq!(first_framework[5..], [1, 1, 0]);
+  let example = std::env::var("ANDROMEDA_FFXIV_EVENTS_PLUGIN").ok().map(|path| {
+    super::example_fixture::Example::new(&producer, &path, &framework, |context| {
+      let mut contexts = framework_access.0.lock().unwrap();
+      contexts.push(context);
+      contexts.len() as u64
+    })
+  });
   if let Some(example) = &example {
     assert_eq!(example.counts()[..3], [0, 0, 0]);
   }
@@ -181,8 +281,26 @@ fn real_hooks_acquire_receivers_on_tick_and_queue_copied_events() {
     })
   ));
   assert_eq!(unsafe { counter(1) }, 1, "original Logout chained once");
-  assert_eq!(unsafe { tick() }, 1);
+  if let Some(example) = &example {
+    example.tick_during_render(tick);
+  } else {
+    assert_eq!(unsafe { tick() }, 1);
+  }
   assert_eq!(producer.stream.snapshot().sequence, 2);
+  let second_framework = framework_probe();
+  assert_eq!(second_framework[..3], [2, 2, 0]);
+  assert_eq!(
+    second_framework[6..],
+    [1, 2],
+    "task submitted inside Update waits until the next native tick"
+  );
+  if let Some(example) = &example {
+    example.verify_framework(tick);
+  }
+  agents.verify(&runtime, tick);
+  addons.verify(tick);
+  first_setup.between_ticks();
+  first_setup.discovery_does_not_replay(tick);
   if let Some(example) = &example {
     assert_eq!(example.drain(), 2);
     assert_eq!(example.counts()[..3], [1, 1, 0]);
@@ -199,6 +317,7 @@ fn real_hooks_acquire_receivers_on_tick_and_queue_copied_events() {
     2,
     "condition-none alone never rearms"
   );
+  lifecycle.verify_current_ui_and_fault_cleanup();
   // Already installed Logout target needs no stale cached UI/agent receiver.
   for flag in 0..112 {
     unsafe {
@@ -224,6 +343,7 @@ fn real_hooks_acquire_receivers_on_tick_and_queue_copied_events() {
     assert_eq!(example.counts()[..3], [1, 1, 1]);
     example.stop();
     let stopped = example.counts();
+    let stopped_updates = example.framework_counts();
     let healthy = example.healthy();
     unsafe {
       logout(4, 10000);
@@ -235,16 +355,62 @@ fn real_hooks_acquire_receivers_on_tick_and_queue_copied_events() {
       "fresh publication after completed stop cannot invoke stopped example"
     );
     assert_eq!(example.healthy(), healthy + 1);
+    assert_eq!(unsafe { tick() }, 1);
+    assert_eq!(
+      example.framework_counts(),
+      stopped_updates,
+      "fresh native ticks cannot reach stopped example"
+    );
     println!("FFXIV_DELIVERY_EXAMPLE_BODY_DONE real_c_plugin=verified stop_then_publish=verified healthy=progressed");
+  }
+  if let Ok(path) = std::env::var("ANDROMEDA_FFXIV_EVENTS_PLUGIN") {
+    let register = |context| {
+      let mut contexts = framework_access.0.lock().unwrap();
+      contexts.push(context);
+      contexts.len() as u64
+    };
+    let pending = super::example_fixture::Example::new(&producer, &path, &framework, register);
+    pending.verify_pending_stop(tick);
+    drop(pending);
+    super::example_fixture::Example::failed_start(&producer, &path, &framework, register);
   }
   assert_eq!(
     unsafe { counter(4) },
     0,
     "native callees saw only original receiver addresses"
   );
+  framework.close_session(1);
+  assert!(framework.session_quiescent(1));
+  assert_eq!(unsafe { client_end() }, AN_OK);
+  let stopped_framework = framework_probe();
+  assert_eq!(stopped_framework[2], 0);
+  assert_eq!(unsafe { tick() }, 1);
+  assert_eq!(
+    framework_probe(),
+    stopped_framework,
+    "completed framework cleanup prevents fresh native delivery"
+  );
+  println!(
+    "FRAMEWORK_NATIVE_BODY_DONE consumer=C affinity=native_tick original=after_callbacks next_tick=verified stopped=quiet"
+  );
   let sequence = producer.stream.snapshot().sequence;
   let originals = unsafe { counter(0) };
+  runtime.provider().admission().close();
+  assert!(
+    runtime.is_active(),
+    "provider revocation control must exercise admission independently of runtime activity"
+  );
+  interception.verify_revoked_provider();
+  lifecycle.verify_revoked(false);
+  agents.revoked(false);
+  addons.revoked(false);
+  first_setup.revoked(false);
   runtime.deactivate();
+  interception.verify_revoked_runtime_and_cleanup();
+  lifecycle.verify_revoked(true);
+  agents.revoked(true);
+  addons.revoked(true);
+  first_setup.revoked(true);
   assert_eq!(unsafe { tick() }, 1);
   unsafe { logout(2, 10000) };
   assert_eq!(unsafe { counter(0) }, originals + 1);
@@ -252,6 +418,6 @@ fn real_hooks_acquire_receivers_on_tick_and_queue_copied_events() {
   assert!(!producer.stream.snapshot().ready);
   producer.deactivate();
   println!(
-    "EVENT_PRODUCER_NATIVE_BODY_DONE hooks=2 originals=chained receivers=original flags=112 fifo=resync late_login=none"
+    "EVENT_PRODUCER_NATIVE_BODY_DONE producer_hooks=2 presentation_hooks=1 addon_operations=16 agent_operations=8 originals=chained receivers=original flags=112 fifo=resync late_login=none"
   );
 }

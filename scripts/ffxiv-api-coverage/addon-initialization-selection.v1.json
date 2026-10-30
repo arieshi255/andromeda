@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "discriminator": "andromeda.candidate-binding-metadata.v1",
+  "purpose": "addon-initialization-v1",
+  "selectedIds": [
+    "P:FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase.StaticVirtualTablePointer"
+  ]
+}

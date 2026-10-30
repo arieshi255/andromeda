@@ -190,7 +190,15 @@ impl Session {
   }
 
   pub(super) fn is_revoked(&self) -> bool {
-    self.revoked.load(Ordering::Acquire)
+    self.revoked.load(Ordering::Acquire) || self.adapter_failure().is_some()
+  }
+
+  pub(super) fn adapter_failure(&self) -> Option<andromeda_abi::AnStatus> {
+    self.event_drain.as_ref().and_then(|d| d.session_failure(self.id))
+  }
+
+  pub(super) fn adapter_quiescent(&self) -> bool {
+    self.event_drain.as_ref().is_none_or(|d| d.session_quiescent(self.id))
   }
 
   pub(super) fn bind_owner(&self, owner: ThreadId) {
