@@ -11,6 +11,7 @@ use std::sync::Mutex;
 static LABELS: AtomicU32 = AtomicU32::new(0);
 static BUTTONS: AtomicU32 = AtomicU32::new(0);
 static PANELS: AtomicU32 = AtomicU32::new(0);
+static MOCK_PANEL_EX_STATUS: AtomicI32 = AtomicI32::new(AN_OK);
 static MODULE_CLOSES: AtomicU32 = AtomicU32::new(0);
 static MOCK_REVOKED: AtomicBool = AtomicBool::new(false);
 static MOCK_MEMORY_ERROR_STATUS: AtomicI32 = AtomicI32::new(AN_OK);
@@ -84,17 +85,41 @@ unsafe extern "C" fn mock_slider(
   AN_OK
 }
 
+unsafe extern "C" fn mock_panel_ex(
+  frame_token: u64,
+  scope_token: u64,
+  _id: u64,
+  _title: AnStr,
+  _options: u32,
+  is_open: *mut u8,
+  body: Option<abi::AnUiScopeFn>,
+  user: *mut c_void,
+  _on_close: Option<abi::AnUiCloseFn>,
+  _close_user: *mut c_void
+) -> AnStatus {
+  if is_open.is_null() {
+    return AN_STATUS_INVALID_ARGUMENT;
+  }
+  PANELS.fetch_add(1, Ordering::Relaxed);
+  unsafe {
+    *is_open = 0;
+    body.expect("panel body")(frame_token, scope_token + 1, user)
+  };
+  MOCK_PANEL_EX_STATUS.load(Ordering::Acquire)
+}
+
 static MOCK_UI: AnUiV1 = AnUiV1 {
   header: AnHeader {
     struct_size: size_of::<AnUiV1>() as u32,
     major: ABI_MAJOR,
-    minor: ABI_MINOR
+    minor: 1
   },
   panel: Some(mock_panel),
   label: Some(mock_label),
   button: Some(mock_button),
   checkbox: Some(mock_checkbox),
-  slider_f32: Some(mock_slider)
+  slider_f32: Some(mock_slider),
+  panel_ex: Some(mock_panel_ex)
 };
 
 static MOCK_MEMORY_TABLE: AnMemoryV1 = AnMemoryV1 {
@@ -571,6 +596,25 @@ fn sdk_widgets_update_state_and_nested_scope() {
 }
 
 #[test]
+fn sdk_extended_ui_table_synchronizes_open_state_on_error() {
+  MOCK_PANEL_EX_STATUS.store(AN_STATUS_FAULT, Ordering::Release);
+  let host = mock_host();
+  let host = unsafe { Host::from_raw(&host) }.expect("valid host");
+  let mut frame = host.ui().expect("UI table").frame(11, 20);
+  let mut open = true;
+  let result = frame.panel_with_options(
+    Id::new(101).unwrap(),
+    "Extended",
+    WindowOptions::default(),
+    &mut open,
+    |_scope| Ok(())
+  );
+  MOCK_PANEL_EX_STATUS.store(AN_OK, Ordering::Release);
+  assert_eq!(result, Err(Status(AN_STATUS_FAULT)));
+  assert!(!open, "the SDK must copy the host state even on an error");
+}
+
+#[test]
 fn panel_panic_becomes_fault_status() {
   let host = mock_host();
   let host = unsafe { Host::from_raw(&host) }.expect("valid host");
@@ -615,6 +659,52 @@ fn omitted_newer_ui_field_degrades_without_newest_size_dereference() {
     frame.button(Id::new(1).unwrap(), "omitted"),
     Err(Status(AN_STATUS_UNSUPPORTED))
   );
+}
+
+#[test]
+fn exact_old_ui_prefix_omits_panel_ex_without_changing_open_state() {
+  let mut allocation = vec![0u8; 56];
+  unsafe {
+    ptr::write_unaligned(
+      allocation.as_mut_ptr().cast::<AnHeader>(),
+      AnHeader {
+        struct_size: 56,
+        major: ABI_MAJOR,
+        minor: ABI_MINOR
+      }
+    );
+    ptr::write_unaligned(
+      allocation
+        .as_mut_ptr()
+        .add(offset_of!(AnUiV1, panel))
+        .cast::<Option<abi::AnUiPanelFn>>(),
+      Some(mock_panel)
+    );
+  }
+  let table = UiTable {
+    raw: UiTableRaw {
+      ptr: allocation.as_ptr().cast(),
+      size: allocation.len() as u32
+    },
+    _lifetime: PhantomData,
+    _not_send: PhantomData
+  };
+  let mut frame = table.frame(5, 6);
+  let mut open = true;
+  assert_eq!(
+    frame.panel_with_options(
+      Id::new(8).unwrap(),
+      "old prefix",
+      WindowOptions::default(),
+      &mut open,
+      |_scope| Ok(())
+    ),
+    Err(Status(AN_STATUS_UNSUPPORTED))
+  );
+  assert!(open);
+  frame
+    .panel(Id::new(9).unwrap(), "legacy panel", |_scope| Ok(()))
+    .expect("the old panel field remains callable");
 }
 
 #[derive(Default)]

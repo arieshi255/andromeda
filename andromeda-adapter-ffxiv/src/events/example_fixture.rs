@@ -105,13 +105,14 @@ static UI: AnUiV1 = AnUiV1 {
   header: AnHeader {
     struct_size: std::mem::size_of::<AnUiV1>() as u32,
     major: 1,
-    minor: 0
+    minor: 1
   },
   panel: Some(panel),
   label: Some(label),
   button: None,
   checkbox: None,
-  slider_f32: None
+  slider_f32: None,
+  panel_ex: None
 };
 
 pub(super) struct Example {

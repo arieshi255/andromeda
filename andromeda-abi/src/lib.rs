@@ -78,6 +78,22 @@ pub type AnQueryInterfaceFn = unsafe extern "C" fn(
   out_table: *mut *const c_void
 ) -> AnStatus;
 
+pub type AnUiCloseFn = unsafe extern "C" fn(frame_token: u64, scope_token: u64, user: *mut c_void) -> AnStatus;
+pub type AnUiPanelExFn = unsafe extern "C" fn(
+  frame_token: u64,
+  scope_token: u64,
+  id: u64,
+  title: AnStr,
+  options: u32,
+  is_open: *mut u8,
+  body: Option<AnUiScopeFn>,
+  user: *mut c_void,
+  on_close: Option<AnUiCloseFn>,
+  close_user: *mut c_void
+) -> AnStatus;
+pub const AN_UI_WINDOW_NO_CLOSE_BUTTON: u32 = 1;
+pub const AN_UI_WINDOW_NO_TITLE_BAR: u32 = 2;
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct AnHostV1 {
@@ -289,7 +305,8 @@ pub struct AnUiV1 {
   pub label: Option<AnUiLabelFn>,
   pub button: Option<AnUiButtonFn>,
   pub checkbox: Option<AnUiCheckboxFn>,
-  pub slider_f32: Option<AnUiSliderF32Fn>
+  pub slider_f32: Option<AnUiSliderF32Fn>,
+  pub panel_ex: Option<AnUiPanelExFn>
 }
 
 impl Default for AnUiV1 {
@@ -300,7 +317,8 @@ impl Default for AnUiV1 {
       label: None,
       button: None,
       checkbox: None,
-      slider_f32: None
+      slider_f32: None,
+      panel_ex: None
     }
   }
 }
@@ -415,7 +433,7 @@ mod tests {
     assert_eq!(size_of::<AnPluginV1>(), 48);
     assert_eq!(offset_of!(AnPluginV1, plugin_context), 16);
     assert_eq!(size_of::<AnRuntimeV1>(), 64);
-    assert_eq!(size_of::<AnUiV1>(), 56);
+    assert_eq!(size_of::<AnUiV1>(), 64);
     assert_eq!(size_of::<AnMemoryRegionV1>(), 48);
     assert_eq!(offset_of!(AnMemoryRegionV1, base), 16);
     assert_eq!(size_of::<AnModuleV1>(), 88);
@@ -433,6 +451,16 @@ mod tests {
     assert_eq!(complete_prefix(12, &[12, 24, 40]), 12);
     assert_eq!(complete_prefix(39, &[12, 24, 32, 40]), 32);
     assert_eq!(complete_prefix(48, &AN_PLUGIN_V1_FIELD_ENDS), 48);
+    assert!(field_present(
+      56,
+      offset_of!(AnUiV1, slider_f32),
+      size_of::<Option<AnUiSliderF32Fn>>()
+    ));
+    assert!(!field_present(
+      56,
+      offset_of!(AnUiV1, panel_ex),
+      size_of::<Option<AnUiPanelExFn>>()
+    ));
   }
 
   #[test]

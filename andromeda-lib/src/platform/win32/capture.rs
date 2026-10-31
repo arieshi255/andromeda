@@ -4,7 +4,7 @@
 use std::sync::atomic::Ordering;
 
 use egui::{Pos2, Rect};
-use windows::Win32::Foundation::HWND;
+use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::GetForegroundWindow};
 
 use super::state::{
   BOUND_HWND, CAPTURE, InteractiveSnapshot, NativeInteractiveRect, Queue, WINDOW_GENERATION, interactive_snapshot,
@@ -58,7 +58,7 @@ pub(crate) fn publish_interactive_snapshot(
   }
 }
 
-pub(super) fn clear_interactive_snapshot(hwnd: HWND) {
+pub(crate) fn clear_interactive_snapshot(hwnd: HWND) {
   if let Ok(mut snapshot) = interactive_snapshot().lock() {
     if snapshot
       .as_ref()
@@ -68,6 +68,7 @@ pub(super) fn clear_interactive_snapshot(hwnd: HWND) {
       CAPTURE.store(false, Ordering::Release);
     }
   }
+  super::cursor::invalidate_from_any_thread();
 }
 
 pub(super) fn current_interactive_snapshot(hwnd: HWND) -> Option<InteractiveSnapshot> {
@@ -85,11 +86,42 @@ pub(super) fn cursor_interaction(hwnd: HWND) -> bool {
     return false;
   };
   let Ok(q) = queue().lock() else { return false };
+  if !q.focused || unsafe { GetForegroundWindow() } != hwnd {
+    return false;
+  }
+  let owned_drag = q.pressed_buttons.iter().any(|button| !q.game_buttons.contains(button));
   snapshot
     .regions
     .iter()
     .any(|rect| native_rect_contains(*rect, q.last_pos)) ||
-    !q.pressed_buttons.is_empty()
+    owned_drag
+}
+
+pub(crate) fn host_cursor_dispatch_eligible(hwnd: HWND) -> bool {
+  let Ok(q) = queue().lock() else { return false };
+  q.target == hwnd.0 as isize && q.focused && unsafe { GetForegroundWindow() } == hwnd
+}
+
+pub(super) fn refresh_cursor_eligibility(hwnd: HWND) {
+  let observed_epoch = super::cursor::invalidation_epoch();
+  let Some(snapshot) = current_interactive_snapshot(hwnd) else {
+    super::cursor::clear_eligibility();
+    super::cursor::withdraw_claim();
+    return;
+  };
+  let Ok(q) = queue().lock() else {
+    super::cursor::clear_eligibility();
+    super::cursor::withdraw_claim();
+    return;
+  };
+  let focused = q.focused;
+  let hover = snapshot
+    .regions
+    .iter()
+    .any(|rect| native_rect_contains(*rect, q.last_pos));
+  let owned_drag = q.pressed_buttons.iter().any(|button| !q.game_buttons.contains(button));
+  drop(q);
+  super::cursor::publish_eligibility(hwnd, snapshot.generation, observed_epoch, focused, hover, owned_drag);
 }
 
 pub(super) fn sync_capture_locked(_q: &mut Queue, next: bool) {

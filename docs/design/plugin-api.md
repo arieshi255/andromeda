@@ -393,7 +393,8 @@ The canonical `common.runtime` table is `AnRuntimeV1`: after its `AnHeader`,
 architecture, `reserved` is zero, and `game_fingerprint` and `human_version` are
 host-resident `AnStr` values valid through host shutdown. The canonical
 `ui.immediate` table is `AnUiV1`: after its `AnHeader`, its nullable function
-fields are `panel`, `label`, `button`, `checkbox`, and `slider_f32`. Their
+fields are `panel`, `label`, `button`, `checkbox`, `slider_f32`, and additive
+minor-version `panel_ex`. Their
 arguments and synchronous status-returning callback are defined in
 `andromeda-abi/include/andromeda.h`; absent optional fields are never called.
 
@@ -411,6 +412,21 @@ are rejected. The UI facade and its detailed widget/input/rendering contract are
 specified by the [UI subsystem design](ui-subsystem.md), which is authoritative
 for UI specifics. A native egui Rust-DLL extension is deferred; unsafe lockstep
 with the host's egui version is not promised.
+
+`panel` uses the shared title-bar close control and retains state by the host
+context, session, and full logical window path, so legacy callers do not
+recreate an open window on every frame. `panel_ex` additionally accepts a
+plugin-owned `is_open` byte and optional close callback: the host writes false
+once per close transition, skips hidden bodies, and never stops or unloads the
+plugin. Setting the byte true reopens the same logical window. The byte is
+synchronized before the close callback is invoked, including when that
+callback returns an error. The callback receives the restored parent/root
+scope; it may synchronously perform parent/root panel operations, but must not
+use the closed window's expired child UI scope. `AN_UI_WINDOW_NO_CLOSE_BUTTON`
+and `AN_UI_WINDOW_NO_TITLE_BAR` opt out independently for deliberate HUD-style
+decoration. The function is appended to `AnUiV1`; old prefixes and the original
+`panel` signature remain valid. A bounded host state registry fails closed with
+`AN_STATUS_NOT_READY` for a new key rather than evicting an older window.
 
 ### Unsafe common memory and scan contracts
 

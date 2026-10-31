@@ -26,7 +26,13 @@ pub struct AndromedaConfig {
   #[serde(rename = "seenPlugins")]
   seen_plugins: Vec<String>,
   #[serde(rename = "uiShortcut", default)]
-  ui_shortcut: UiShortcut
+  ui_shortcut: UiShortcut,
+  #[serde(rename = "overrideHostCursor", default = "default_override_host_cursor")]
+  override_host_cursor: bool
+}
+
+fn default_override_host_cursor() -> bool {
+  true
 }
 
 impl Default for AndromedaConfig {
@@ -37,7 +43,8 @@ impl Default for AndromedaConfig {
       check_for_updates: true,
       plugins: Default::default(),
       seen_plugins: Default::default(),
-      ui_shortcut: UiShortcut::default()
+      ui_shortcut: UiShortcut::default(),
+      override_host_cursor: true
     }
   }
 }
@@ -45,6 +52,10 @@ impl Default for AndromedaConfig {
 impl AndromedaConfig {
   pub fn ui_shortcut(&self) -> &UiShortcut {
     &self.ui_shortcut
+  }
+
+  pub fn override_host_cursor(&self) -> bool {
+    self.override_host_cursor
   }
 }
 
@@ -121,6 +132,7 @@ mod tests {
   fn default_and_missing_shortcut_serialize_as_f12() {
     let default_value = serde_json::to_value(AndromedaConfig::default()).unwrap();
     assert_eq!(default_value["uiShortcut"], "F12");
+    assert_eq!(default_value["overrideHostCursor"], true);
 
     let config: AndromedaConfig = serde_json::from_str(legacy_config()).unwrap();
     assert_eq!(config.ui_shortcut(), &UiShortcut::default());
@@ -131,6 +143,7 @@ mod tests {
     assert_eq!(value["plugins"][0]["id"], "legacy.plugin");
     assert_eq!(value["seenPlugins"][0], "legacy.plugin");
     assert_eq!(value["uiShortcut"], "F12");
+    assert_eq!(value["overrideHostCursor"], true);
   }
 
   #[test]

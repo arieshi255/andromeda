@@ -2,13 +2,13 @@
 
 use windows::Win32::{
   Foundation::{HWND, LPARAM, WPARAM},
-  UI::WindowsAndMessaging::{IDC_ARROW, IDC_HAND, IDC_IBEAM, LoadCursorW, PostMessageW, SetCursor}
+  UI::WindowsAndMessaging::{IDC_ARROW, IDC_HAND, IDC_IBEAM, LoadCursorW, PostMessageW}
 };
 
 use super::state::{PlatformEnvelope, WM_ANDROMEDA_OUTPUT, platform_queue};
 use super::{capture, clipboard, ime};
 
-pub(super) unsafe fn apply_platform_output(hwnd: HWND, output: egui::PlatformOutput) {
+pub(crate) unsafe fn apply_platform_output(hwnd: HWND, output: egui::PlatformOutput) {
   for command in &output.commands {
     if let egui::OutputCommand::CopyText(text) = command {
       let _ = clipboard::clipboard_write(hwnd, &text);
@@ -19,19 +19,25 @@ pub(super) unsafe fn apply_platform_output(hwnd: HWND, output: egui::PlatformOut
     let _ = clipboard::clipboard_write(hwnd, &output.copied_text);
   }
   ime::apply_platform_ime(hwnd, &output);
+  let observed_epoch = super::cursor::invalidation_epoch();
   if !capture::cursor_interaction(hwnd) {
+    super::cursor::request_host_cursor(hwnd);
     return;
   }
   if output.cursor_icon == egui::CursorIcon::None {
-    SetCursor(None);
+    super::cursor::apply_no_cursor(hwnd, observed_epoch);
   } else {
     let cursor_id = match output.cursor_icon {
       egui::CursorIcon::PointingHand => IDC_HAND,
       egui::CursorIcon::Text => IDC_IBEAM,
-      _ => IDC_ARROW
+      egui::CursorIcon::Default => IDC_ARROW,
+      _ => {
+        super::cursor::request_host_cursor(hwnd);
+        return;
+      }
     };
     if let Ok(cursor) = LoadCursorW(None, cursor_id) {
-      SetCursor(Some(cursor));
+      super::cursor::apply_cursor(hwnd, cursor, observed_epoch);
     }
   }
 }

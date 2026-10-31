@@ -23,13 +23,156 @@ static uint32_t g_panels;
 static uint32_t g_labels;
 static uint32_t g_buttons;
 static uint32_t g_logs;
+static int g_common_enabled;
+static int g_fail_for_plugin;
+static int g_module_closed;
+
+static uint64_t host_module_base(void)
+{
+#if defined(_WIN32)
+    return (uint64_t)(uintptr_t)GetModuleHandleA(NULL);
+#else
+    return UINT64_C(0);
+#endif
+}
+
+static AnStatus AN_CALL memory_query(void *context, uint64_t address, AnMemoryRegionV1 *output, uint32_t capacity)
+{
+    (void)context;
+    (void)address;
+    if (output == NULL || capacity < sizeof(*output)) {
+        return AN_STATUS_BUFFER_TOO_SMALL;
+    }
+    memset(output, 0, sizeof(*output));
+    output->header = (AnHeader){ sizeof(*output), AN_ABI_MAJOR, AN_ABI_MINOR };
+    output->base = address;
+    output->size = UINT64_C(8);
+    output->protection = UINT32_C(4);
+    output->state = UINT32_C(0x1000);
+    output->kind = UINT32_C(0x20000);
+    return AN_OK;
+}
+
+static AnStatus AN_CALL memory_read(void *context, uint64_t address, uint8_t *buffer, uint64_t len, uint64_t *transferred)
+{
+    (void)context;
+    if (transferred == NULL || (len != 0 && buffer == NULL)) {
+        return AN_STATUS_INVALID_ARGUMENT;
+    }
+    *transferred = 0;
+    if (g_fail_for_plugin) {
+        return AN_STATUS_FAULT;
+    }
+    memcpy(buffer, (const void *)(uintptr_t)address, (size_t)len);
+    *transferred = len;
+    return AN_OK;
+}
+
+static AnStatus AN_CALL memory_write(
+    void *context,
+    uint64_t address,
+    const uint8_t *buffer,
+    uint64_t len,
+    uint64_t *transferred)
+{
+    (void)context;
+    if (transferred == NULL || (len != 0 && buffer == NULL)) {
+        return AN_STATUS_INVALID_ARGUMENT;
+    }
+    *transferred = 0;
+    memcpy((void *)(uintptr_t)address, buffer, (size_t)len);
+    *transferred = len;
+    return AN_OK;
+}
+
+static AnStatus AN_CALL module_open(void *context, AnStr name, AnModuleV1 *output, uint32_t capacity)
+{
+    uint64_t base;
+    (void)context;
+    (void)name;
+    if (output == NULL || capacity < sizeof(*output)) {
+        return AN_STATUS_BUFFER_TOO_SMALL;
+    }
+    base = host_module_base();
+    if (base == 0) {
+        return AN_STATUS_NOT_FOUND;
+    }
+    memset(output, 0, sizeof(*output));
+    output->header = (AnHeader){ sizeof(*output), AN_ABI_MAJOR, AN_ABI_MINOR };
+    output->handle = base;
+    output->generation = UINT64_C(1);
+    output->base = base;
+    output->size = UINT64_C(0x100000);
+    output->machine = UINT32_C(0x8664);
+    g_module_closed = 0;
+    return AN_OK;
+}
+
+static AnStatus AN_CALL module_close(void *context, uint64_t handle, uint64_t generation)
+{
+    (void)context;
+    (void)handle;
+    (void)generation;
+    if (g_module_closed) {
+        return AN_STATUS_STALE;
+    }
+    g_module_closed = 1;
+    return AN_OK;
+}
+
+static AnStatus AN_CALL scan_module(
+    void *context,
+    uint64_t handle,
+    uint64_t generation,
+    uint64_t start_offset,
+    uint64_t length,
+    const uint8_t *pattern,
+    const uint8_t *mask,
+    uint32_t pattern_len,
+    uint32_t expected_count,
+    uint64_t *results,
+    uint32_t capacity,
+    uint32_t *out_count)
+{
+    (void)context;
+    (void)generation;
+    (void)start_offset;
+    (void)length;
+    (void)pattern;
+    (void)mask;
+    (void)pattern_len;
+    if (out_count == NULL || results == NULL || capacity < 1 || expected_count != 1) {
+        return AN_STATUS_INVALID_ARGUMENT;
+    }
+    *out_count = 0;
+    if (g_fail_for_plugin) {
+        return AN_STATUS_NOT_FOUND;
+    }
+    results[0] = handle;
+    *out_count = 1;
+    return AN_OK;
+}
+
+static const AnMemoryV1 MEMORY = {
+    { sizeof(AnMemoryV1), AN_ABI_MAJOR, AN_ABI_MINOR },
+    memory_query,
+    memory_read,
+    memory_write
+};
+
+static const AnScanV1 SCAN = {
+    { sizeof(AnScanV1), AN_ABI_MAJOR, AN_ABI_MINOR },
+    module_open,
+    module_close,
+    scan_module
+};
 
 static AnStatus AN_CALL log_message(void *context, uint32_t level, AnStr message)
 {
     (void)context;
     (void)level;
-    (void)message;
     ++g_logs;
+    printf("host-log[%u]: %.*s\n", level, (int)message.len, message.ptr == NULL ? "" : (const char *)message.ptr);
     return AN_OK;
 }
 
@@ -103,13 +246,24 @@ static AnStatus AN_CALL slider(
     return AN_OK;
 }
 
+static AnStatus AN_CALL panel_ex(uint64_t frame, uint64_t scope, uint64_t id, AnStr title,
+    uint32_t options, uint8_t *open, AnUiScopeFn body, void *user, AnUiCloseFn on_close, void *close_user)
+{
+    (void)on_close;
+    (void)close_user;
+    if (open == NULL || *open > 1 || (options & ~(AN_UI_WINDOW_NO_CLOSE_BUTTON | AN_UI_WINDOW_NO_TITLE_BAR)))
+        return AN_STATUS_INVALID_ARGUMENT;
+    return *open ? panel(frame, scope, id, title, body, user) : AN_OK;
+}
+
 static const AnUiV1 UI = {
-    { sizeof(AnUiV1), AN_ABI_MAJOR, AN_ABI_MINOR },
+    { sizeof(AnUiV1), AN_ABI_MAJOR, UINT32_C(1) },
     panel,
     label,
     button,
     checkbox,
-    slider
+    slider,
+    panel_ex
 };
 
 static int canary_is_unchanged(const uint8_t *bytes, size_t count)
@@ -132,10 +286,25 @@ static AnStatus AN_CALL query_interface(
     const void **out_table)
 {
     (void)context;
-    if (out_table == NULL || requested_major != AN_ABI_MAJOR || min_minor > AN_ABI_MINOR || name.ptr == NULL ||
+    if (out_table == NULL || requested_major != AN_ABI_MAJOR || name.ptr == NULL ||
         name.len != strlen("ui.immediate") ||
         min_size > sizeof(UI) ||
         memcmp(name.ptr, "ui.immediate", name.len) != 0) {
+        if (g_common_enabled && out_table != NULL && min_minor <= MEMORY.header.minor &&
+            name.len == strlen("common.memory") && memcmp(name.ptr, "common.memory", name.len) == 0 &&
+            min_size <= sizeof(MEMORY)) {
+            *out_table = &MEMORY;
+            return AN_OK;
+        }
+        if (g_common_enabled && out_table != NULL && min_minor <= SCAN.header.minor &&
+            name.len == strlen("common.scan") && memcmp(name.ptr, "common.scan", name.len) == 0 &&
+            min_size <= sizeof(SCAN)) {
+            *out_table = &SCAN;
+            return AN_OK;
+        }
+        return AN_STATUS_NOT_FOUND;
+    }
+    if (min_minor > UI.header.minor) {
         return AN_STATUS_NOT_FOUND;
     }
     *out_table = &UI;
@@ -163,10 +332,15 @@ static int run_plugin(const char *path)
     AnHeader short_host_header = { sizeof(AnHeader) - 1, AN_ABI_MAJOR, AN_ABI_MINOR };
     uint8_t canary[sizeof(AnPluginV1)];
     AnStatus status;
+    AnStatus start_status;
+    AnStatus frame_status;
+    AnStatus stop_status;
     if (module == NULL) {
         fprintf(stderr, "cannot load %s\n", path);
         return 1;
     }
+    g_common_enabled = getenv("ANDROMEDA_ENABLE_COMMON_STUBS") != NULL;
+    g_fail_for_plugin = strstr(path, "rust") != NULL && getenv("ANDROMEDA_FAIL_RUST_PROBE") != NULL;
     entry = (AnEntryFn)load_symbol(module, "andromeda_plugin_entry");
     if (entry == NULL) {
         fprintf(stderr, "missing entry export in %s\n", path);
@@ -198,10 +372,15 @@ static int run_plugin(const char *path)
     g_labels = 0;
     g_buttons = 0;
     g_logs = 0;
-    if (plugin.start(plugin.plugin_context, host) != AN_OK ||
-        plugin.frame(plugin.plugin_context, UINT64_C(11), UINT64_C(20)) != AN_OK ||
-        plugin.stop(plugin.plugin_context, 0) != AN_OK || g_panels == 0 || g_labels == 0 || g_buttons == 0) {
-        fprintf(stderr, "callback behavior failed for %s\n", path);
+    start_status = plugin.start(plugin.plugin_context, host);
+    frame_status = start_status == AN_OK
+        ? plugin.frame(plugin.plugin_context, UINT64_C(11), UINT64_C(20))
+        : AN_STATUS_NOT_READY;
+    stop_status = plugin.stop(plugin.plugin_context, 0);
+    if (start_status != AN_OK || frame_status != AN_OK || stop_status != AN_OK ||
+        g_panels == 0 || g_labels == 0 || g_buttons == 0) {
+        fprintf(stderr, "callback behavior failed for %s: start=%d frame=%d stop=%d\n",
+                path, start_status, frame_status, stop_status);
         return 1;
     }
     printf("cross-language plugin passed: %s (panels=%u labels=%u buttons=%u logs=%u)\n",
@@ -216,9 +395,11 @@ int main(int argc, char **argv)
         fprintf(stderr, "usage: %s C_PLUGIN RUST_PLUGIN\n", argv[0]);
         return 2;
     }
-    result = run_plugin(argv[1]);
-    if (result != 0) {
-        return result;
+    if (getenv("ANDROMEDA_SKIP_C_PLUGIN") == NULL) {
+        result = run_plugin(argv[1]);
+        if (result != 0) {
+            return result;
+        }
     }
     return run_plugin(argv[2]);
 }

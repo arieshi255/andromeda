@@ -1,4 +1,5 @@
 pub mod andromeda_config;
+pub mod settings_store;
 pub mod startup_config;
 pub mod ui_shortcut;
 

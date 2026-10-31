@@ -1,3 +1,5 @@
+#![allow(unexpected_cfgs)]
+
 mod adapters;
 mod composition;
 mod egui_backend;
@@ -8,8 +10,12 @@ mod host_publication;
 mod internal;
 mod platform;
 mod plugins;
+pub(crate) mod settings;
 mod ui;
 mod util;
+
+#[cfg(andromeda_cursor_fixture)]
+mod cursor_fixture;
 
 use andromeda_common::{
   config::{
@@ -126,7 +132,9 @@ fn inject_andromeda_entrypoint_impl(startup_config: StartupConfig) -> bool {
   if config.is_none() {
     warn!("Andromeda configuration unavailable; using the default F12 UI shortcut in memory");
   }
-  ui::control::configure_shortcut(configured_ui_shortcut(config.as_ref()));
+  if let Err(error) = settings::initialize(config.as_ref()) {
+    warn!("Settings initialization failed: {error}");
+  }
 
   // Game discovery and file identity inspection run once on this bootstrap /
   // control thread, never from a render callback or DllMain. An unavailable

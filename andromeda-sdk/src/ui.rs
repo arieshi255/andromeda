@@ -11,6 +11,19 @@ use std::rc::Rc;
 use crate::interface::{UiTableRaw, borrowed_str, read_field};
 use crate::status::{Result, invalid, result_from_status, unsupported};
 
+/// Decorations for a shared host window. The close state remains plugin-owned.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WindowOptions {
+  pub no_close_button: bool,
+  pub no_title_bar: bool
+}
+
+impl WindowOptions {
+  fn raw(self) -> u32 {
+    (self.no_close_button as u32) | ((self.no_title_bar as u32) << 1)
+  }
+}
+
 /// A borrowed, non-empty widget identifier. Zero is reserved and rejected.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct Id(NonZeroU64);
@@ -193,6 +206,49 @@ impl<'a> UiFrame<'a> {
         (&mut call as *mut PanelCall<F>).cast::<c_void>()
       )
     })
+  }
+
+  /// Shows a shared window while preserving the caller's open/reopen state.
+  /// A transition caused by the standard close control writes `false` to
+  /// `is_open`; it never stops the plugin. Set it back to `true` to reopen.
+  /// The value is synchronized even when the host returns an error, so callers
+  /// must not discard it when handling the returned status.
+  pub fn panel_with_options<F>(
+    &mut self,
+    id: Id,
+    title: &str,
+    options: WindowOptions,
+    is_open: &mut bool,
+    body: F
+  ) -> Result<()>
+  where
+    F: for<'scope> FnOnce(&mut UiScope<'scope>) -> Result<()>
+  {
+    let function = self
+      .table()
+      .function::<abi::AnUiPanelExFn>(offset_of!(AnUiV1, panel_ex))?
+      .ok_or(unsupported())?;
+    let mut call = PanelCall {
+      table: self.raw,
+      callback: Some(body)
+    };
+    let mut raw_open = u8::from(*is_open);
+    let result = result_from_status(unsafe {
+      function(
+        self.frame_token,
+        self.scope_token,
+        id.get(),
+        borrowed_str(title),
+        options.raw(),
+        &mut raw_open,
+        Some(panel_trampoline::<F>),
+        (&mut call as *mut PanelCall<F>).cast::<c_void>(),
+        None,
+        std::ptr::null_mut()
+      )
+    });
+    *is_open = raw_open != 0;
+    result
   }
 }
 

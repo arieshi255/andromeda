@@ -63,6 +63,15 @@ pub(super) fn enqueue_event_locked(q: &mut Queue, event: InputEvent) {
 }
 
 pub(crate) fn record_message(hwnd: HWND, message: u32, wparam: usize, lparam: isize) -> bool {
+  if message == state::WM_NCDESTROY {
+    super::cursor::withdraw_claim();
+    super::cursor::clear_eligibility();
+    return false;
+  }
+  if message == state::WM_KILLFOCUS {
+    super::cursor::withdraw_claim();
+    super::cursor::clear_eligibility();
+  }
   let key_message = matches!(
     message,
     state::WM_KEYDOWN | state::WM_KEYUP | state::WM_SYSKEYDOWN | state::WM_SYSKEYUP
@@ -88,6 +97,8 @@ pub(crate) fn record_message(hwnd: HWND, message: u32, wparam: usize, lparam: is
   let mut consumed = false;
   if let Ok(mut q) = state::queue().lock() {
     if os_generation.is_some_and(|generation| generation != 0 && generation != q.generation) {
+      drop(q);
+      capture::refresh_cursor_eligibility(hwnd);
       return false;
     }
     if snapshot
@@ -97,6 +108,8 @@ pub(crate) fn record_message(hwnd: HWND, message: u32, wparam: usize, lparam: is
       snapshot = None;
     }
     if q.target != 0 && q.target != hwnd.0 as isize {
+      drop(q);
+      capture::refresh_cursor_eligibility(hwnd);
       return false;
     }
     if q.target == 0 {
@@ -143,33 +156,45 @@ pub(crate) fn record_message(hwnd: HWND, message: u32, wparam: usize, lparam: is
       shortcut::ShortcutResult::Consume
     ) {
       capture::sync_capture_locked(&mut q, keyboard_capture || pointer_capture || ui_key_release);
+      drop(q);
+      capture::refresh_cursor_eligibility(hwnd);
       return true;
     }
     if matches!(message, state::WM_KEYUP | state::WM_SYSKEYUP) {
       let key = wparam as u32;
       if q.suppressed_keys.iter().any(|held| *held == key) {
         q.suppressed_keys.retain(|held| *held != key);
+        drop(q);
+        capture::refresh_cursor_eligibility(hwnd);
         return true;
       }
       if q.game_pressed.iter().any(|held| *held == key) {
         q.game_pressed.retain(|held| *held != key);
+        drop(q);
+        capture::refresh_cursor_eligibility(hwnd);
         return false;
       }
     }
     if !keyboard_capture && matches!(message, state::WM_KEYDOWN | state::WM_SYSKEYDOWN) {
       let key = wparam as u32;
       if q.suppressed_keys.contains(&key) {
+        drop(q);
+        capture::refresh_cursor_eligibility(hwnd);
         return true;
       }
       if !q.game_pressed.contains(&key) {
         q.game_pressed.push(key);
       }
+      drop(q);
+      capture::refresh_cursor_eligibility(hwnd);
       return false;
     }
     if keyboard_capture &&
       matches!(message, state::WM_KEYDOWN | state::WM_SYSKEYDOWN) &&
       q.game_pressed.contains(&(wparam as u32))
     {
+      drop(q);
+      capture::refresh_cursor_eligibility(hwnd);
       return false;
     }
     let mouse_button = match message {
@@ -181,16 +206,22 @@ pub(crate) fn record_message(hwnd: HWND, message: u32, wparam: usize, lparam: is
       let down = matches!(message, state::WM_LBUTTONDOWN | state::WM_RBUTTONDOWN);
       if !down && q.suppressed_buttons.contains(&button) {
         q.suppressed_buttons.retain(|held| *held != button);
+        drop(q);
+        capture::refresh_cursor_eligibility(hwnd);
         return true;
       }
       if !down && q.game_buttons.contains(&button) {
         q.game_buttons.retain(|held| *held != button);
         let last_pos = q.last_pos;
         enqueue_event_locked(&mut q, state::InputEvent::Button(button, false, last_pos.x, last_pos.y));
+        drop(q);
+        capture::refresh_cursor_eligibility(hwnd);
         return false;
       }
       if !pointer_inside && down && !q.pressed_buttons.contains(&button) {
         if q.suppressed_buttons.contains(&button) {
+          drop(q);
+          capture::refresh_cursor_eligibility(hwnd);
           return true;
         }
         if !q.game_buttons.contains(&button) {
@@ -198,9 +229,13 @@ pub(crate) fn record_message(hwnd: HWND, message: u32, wparam: usize, lparam: is
         }
         let last_pos = q.last_pos;
         enqueue_event_locked(&mut q, state::InputEvent::Button(button, true, last_pos.x, last_pos.y));
+        drop(q);
+        capture::refresh_cursor_eligibility(hwnd);
         return false;
       }
       if pointer_inside && down && q.game_buttons.contains(&button) {
+        drop(q);
+        capture::refresh_cursor_eligibility(hwnd);
         return false;
       }
     }
@@ -274,7 +309,10 @@ pub(crate) fn record_message(hwnd: HWND, message: u32, wparam: usize, lparam: is
           let unit = wparam as u16;
           if unit < 0x20 && unit != 0x09 {
             q.pending_high_surrogate = None;
-            return keyboard_capture || !q.pressed.is_empty();
+            let consume = keyboard_capture || !q.pressed.is_empty();
+            drop(q);
+            capture::refresh_cursor_eligibility(hwnd);
+            return consume;
           }
           if (0xD800..=0xDBFF).contains(&unit) {
             q.pending_high_surrogate = Some(unit);
@@ -370,7 +408,30 @@ pub(crate) fn record_message(hwnd: HWND, message: u32, wparam: usize, lparam: is
       _ => false
     };
   }
+  capture::refresh_cursor_eligibility(hwnd);
   consumed
+}
+
+/// Seed focus state from the HWND thread after subclass installation.
+///
+/// A window that was already focused before Andromeda attaches does not emit a
+/// second `WM_SETFOCUS`. `install_wndproc` runs on the owned HWND thread, so
+/// `GetFocus` is the correct native query here; querying it from Present would
+/// observe the wrong thread's focus state.
+pub(super) unsafe fn seed_focus(hwnd: HWND) {
+  let focused = GetModuleHandleA(PCSTR(b"user32.dll\0".as_ptr()))
+    .ok()
+    .and_then(|module| GetProcAddress(module, PCSTR(b"GetFocus\0".as_ptr())))
+    .map(|address| {
+      let get_focus: unsafe extern "system" fn() -> HWND = std::mem::transmute(address);
+      get_focus() == hwnd
+    })
+    .unwrap_or(false);
+  if let Ok(mut q) = state::queue().lock() {
+    if q.target == 0 || q.target == hwnd.0 as isize {
+      q.focused = focused;
+    }
+  }
 }
 
 pub(crate) fn take_input(hwnd: HWND) -> RawInput {

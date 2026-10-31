@@ -173,7 +173,8 @@ static UI: AnUiV1 = AnUiV1 {
   label: Some(label),
   button: Some(button),
   checkbox: Some(checkbox),
-  slider_f32: Some(slider)
+  slider_f32: Some(slider),
+  panel_ex: None
 };
 
 struct HostState {

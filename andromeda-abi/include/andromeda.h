@@ -194,6 +194,13 @@ typedef AnStatus (AN_CALL *AnUiSliderF32Fn)(
     float *value,
     float min,
     float max);
+typedef AnStatus (AN_CALL *AnUiCloseFn)(uint64_t frame_token, uint64_t scope_token, void *user);
+typedef AnStatus (AN_CALL *AnUiPanelExFn)(
+    uint64_t frame_token, uint64_t scope_token, uint64_t id, AnStr title,
+    uint32_t options, uint8_t *is_open, AnUiScopeFn body, void *user,
+    AnUiCloseFn on_close, void *close_user);
+#define AN_UI_WINDOW_NO_CLOSE_BUTTON 1u
+#define AN_UI_WINDOW_NO_TITLE_BAR 2u
 
 typedef struct AnUiV1 {
     AnHeader header;
@@ -202,6 +209,7 @@ typedef struct AnUiV1 {
     AnUiButtonFn button;
     AnUiCheckboxFn checkbox;
     AnUiSliderF32Fn slider_f32;
+    AnUiPanelExFn panel_ex;
 } AnUiV1;
 
 /*

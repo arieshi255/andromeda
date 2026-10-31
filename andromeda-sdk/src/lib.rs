@@ -22,7 +22,7 @@ pub use plugin::{Plugin, entry};
 pub use runtime::Runtime;
 pub use scan::{Module, Scan, ScanError};
 pub use status::{Result, Status};
-pub use ui::{Id, UiFrame, UiScope, UiTable};
+pub use ui::{Id, UiFrame, UiScope, UiTable, WindowOptions};
 
 pub use abi::{AnHeader, AnPluginFrameFn, AnPluginStartFn, AnPluginStopFn, AnStatus};
 

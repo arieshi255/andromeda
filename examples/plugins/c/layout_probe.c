@@ -11,9 +11,10 @@ _Static_assert(offsetof(AnHostV1, session_context) == 16, "AnHostV1 context offs
 _Static_assert(sizeof(AnPluginV1) == 48, "AnPluginV1 size");
 _Static_assert(offsetof(AnPluginV1, plugin_context) == 16, "AnPluginV1 context offset");
 _Static_assert(sizeof(AnRuntimeV1) == 64, "AnRuntimeV1 size");
-_Static_assert(sizeof(AnUiV1) == 56, "AnUiV1 size");
+_Static_assert(sizeof(AnUiV1) == 64, "AnUiV1 size");
 _Static_assert(offsetof(AnUiV1, panel) == 16, "AnUiV1 panel offset");
 _Static_assert(offsetof(AnUiV1, slider_f32) == 48, "AnUiV1 slider offset");
+_Static_assert(offsetof(AnUiV1, panel_ex) == 56, "AnUiV1 panel_ex offset");
 _Static_assert(sizeof(AnMemoryRegionV1) == 48, "AnMemoryRegionV1 size");
 _Static_assert(offsetof(AnMemoryRegionV1, base) == 16, "AnMemoryRegionV1 base offset");
 _Static_assert(sizeof(AnModuleV1) == 88, "AnModuleV1 size");

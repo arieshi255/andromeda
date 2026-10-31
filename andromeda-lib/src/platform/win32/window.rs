@@ -13,6 +13,9 @@ use windows_core::PCSTR;
 
 use super::{capture, input, output, state};
 
+const WM_SETCURSOR: u32 = 0x0020;
+const WM_ANDROMEDA_CURSOR_REFRESH: u32 = state::WM_ANDROMEDA_BIND + 2;
+
 /// Must be called on the selected window's thread. The previous procedure is
 /// retained and is always called by `wndproc_hook`.
 pub(crate) unsafe fn install_wndproc(hwnd: HWND) -> bool {
@@ -32,6 +35,7 @@ pub(crate) unsafe fn install_wndproc(hwnd: HWND) -> bool {
     return false;
   }
   state::BOUND_HWND.store(hwnd.0 as isize, Ordering::Release);
+  input::seed_focus(hwnd);
   #[cfg(test)]
   if let Ok(mut sender) = state::INSTALL_ACK.get_or_init(|| Mutex::new(None)).lock() {
     if let Some(sender) = sender.take() {
@@ -59,6 +63,30 @@ pub(crate) unsafe fn request_wndproc_install(hwnd: HWND) {
       "failed to install HWND-thread WH_GETMESSAGE hook: {:?}",
       windows::Win32::Foundation::GetLastError()
     );
+  }
+}
+
+pub(super) fn post_cursor_refresh(generation: u64, epoch: u64) {
+  let hwnd = state::BOUND_HWND.load(Ordering::Acquire);
+  if hwnd != 0 {
+    unsafe {
+      let _ = PostMessageW(
+        Some(HWND(hwnd as *mut std::ffi::c_void)),
+        WM_ANDROMEDA_CURSOR_REFRESH,
+        WPARAM(generation as usize),
+        LPARAM(epoch as isize)
+      );
+    }
+  }
+}
+
+pub(super) unsafe fn dispatch_host_cursor(hwnd: HWND) {
+  let original = state::wndproc_originals()
+    .lock()
+    .ok()
+    .and_then(|originals| originals.get(&(hwnd.0 as isize)).copied().flatten());
+  if let Some(original) = original {
+    let _ = CallWindowProcW(Some(original), hwnd, WM_SETCURSOR, WPARAM(hwnd.0 as usize), LPARAM(1));
   }
 }
 
@@ -125,13 +153,26 @@ unsafe fn teardown_window(hwnd: HWND) -> WNDPROC {
 }
 
 pub(crate) unsafe extern "system" fn wndproc_hook(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-  while let Some(output) = output::take_platform_output(hwnd) {
-    output::apply_platform_output(hwnd, output);
+  if msg == WM_ANDROMEDA_CURSOR_REFRESH {
+    super::cursor::refresh_after_invalidation(hwnd, wparam.0 as u64, lparam.0 as u64);
+    return LRESULT(0);
+  }
+  if msg == WM_SETCURSOR && super::cursor::claim_active(hwnd) {
+    return LRESULT(1);
+  }
+  if msg == state::WM_KILLFOCUS || msg == state::WM_NCDESTROY {
+    super::cursor::withdraw_claim();
+    super::cursor::clear_eligibility();
+  }
+  let consumed = input::record_message(hwnd, msg, wparam.0, lparam.0);
+  if msg != state::WM_NCDESTROY {
+    while let Some(output) = output::take_platform_output(hwnd) {
+      output::apply_platform_output(hwnd, output);
+    }
   }
   if msg == state::WM_ANDROMEDA_OUTPUT {
     return LRESULT(0);
   }
-  let consumed = input::record_message(hwnd, msg, wparam.0, lparam.0);
   if consumed {
     return LRESULT(0);
   }
@@ -154,6 +195,7 @@ pub(crate) fn bind_target(hwnd: HWND) {
       state::WINDOW_GENERATION.fetch_add(1, Ordering::AcqRel);
       q.generation = state::WINDOW_GENERATION.load(Ordering::Acquire);
       capture::clear_interactive_snapshot(hwnd);
+      super::cursor::invalidate_from_any_thread();
     }
   }
 }

@@ -143,6 +143,12 @@ pub fn draw_plugins(ctx: &egui::Context) {
   process_adapter_failures();
   finish_draining_plugins();
   stop_requested_plugins();
+  let revoked_sessions = lock_sessions()
+    .values()
+    .filter(|session| session.is_revoked())
+    .map(|session| session.id)
+    .collect::<Vec<_>>();
+  crate::ui::plugin_api::prune_legacy_window_states(ctx, &revoked_sessions);
   if !dispatch_lifecycle_events() {
     return;
   }
