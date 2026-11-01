@@ -36,7 +36,7 @@ def main():
     files = []
     for root in ['andromeda-adapter-ffxiv', 'andromeda-ffxiv-api', 'andromeda-common', 'andromeda-lib', 'andromeda-abi', 'andromeda-native', 'examples/plugins/ffxiv-events']:
         files += [p for p in (ROOT / root).rglob('*') if p.is_file() and p.suffix in ('.rs', '.c', '.h', '.toml', '.json')]
-    fixture_names = ['event_producer.c','framework_client.c','interception_client.c','object_lifecycle_client.c','agent_lifecycle_client.c','addon_lifecycle_producer.c','addon_lifecycle_client.c','addon_initialization_source.c','addon_initialization_client.c']
+    fixture_names = ['event_producer.c','framework_client.c','interception_client.c','object_lifecycle_client.c','agent_lifecycle_client.c','addon_lifecycle_producer.c','addon_lifecycle_client.c','addon_initialization_source.c','addon_initialization_client.c','condition_client.c']
     files += [ROOT / 'Cargo.lock', ROOT / 'Cargo.toml', Path(__file__).resolve(), *[ROOT/'scripts/ffxiv-api-fixtures'/name for name in fixture_names],ROOT/'scripts/ffxiv-api-fixtures/lifecycle_binding_fixture.c']
     before = {str(p.relative_to(ROOT)): helper.digest(p) for p in sorted(files)}
     (out / 'inputs-before.json').write_text(json.dumps(before, indent=2) + '\n')
@@ -75,6 +75,8 @@ def main():
         text=run(name,command)
         helper.require(marker in text and '0 failed;' in text and 'running 0 tests' not in text, name+' body not established')
         if name == 'real-example':
+            helper.require('CONDITION_NATIVE_C_BODY_DONE' in text, 'Native condition C consumer body absent')
+            helper.require('CONDITION_MISSING_SINGLETON_NATIVE_BODY_DONE' in text, 'Native missing-singleton condition body absent')
             helper.require('FRAMEWORK_NATIVE_BODY_DONE' in text and 'EVENT_STARTUP_WARM_BODY_DONE' in text and 'INTERCEPTION_NATIVE_BODY_DONE' in text, 'Native framework/startup/interception bodies absent')
             helper.require('OBJECT_LIFECYCLE_NATIVE_BODY_DONE' in text, 'Native object lifecycle body absent')
             helper.require('AGENT_LIFECYCLE_NATIVE_BODY_DONE' in text, 'Expanded agent lifecycle body absent')
@@ -102,7 +104,7 @@ def main():
     after={str(p.relative_to(ROOT)):helper.digest(p) for p in sorted(files)}
     (out/'inputs-after.json').write_text(json.dumps(after,indent=2)+'\n')
     helper.require(before==after,'Inputs changed during proof')
-    result={'status':'PASS','realExampleBody':True,'installedNativeHooks':True,'hostManagerBody':True,'frameworkGenericService':True,'frameworkNativeConsumer':True,'interceptionNativeConsumer':True,'objectLifecycleNativeConsumer':True,'agentLifecyclePhases':16,'addonLifecyclePhases':31,'lifecycleBindingNativePreflight':True,'residentVirtualTables':True,'otherGameHost':True,'hostSuite':'loader-only' if args.focused_host else 'full','zeroTestRejected':True,'inputsUnchanged':True,
+    result={'status':'PASS','realExampleBody':True,'installedNativeHooks':True,'conditionMissingSingletonNativeBody':True,'hostManagerBody':True,'frameworkGenericService':True,'frameworkNativeConsumer':True,'interceptionNativeConsumer':True,'objectLifecycleNativeConsumer':True,'agentLifecyclePhases':16,'addonLifecyclePhases':31,'lifecycleBindingNativePreflight':True,'residentVirtualTables':True,'otherGameHost':True,'hostSuite':'loader-only' if args.focused_host else 'full','zeroTestRejected':True,'inputsUnchanged':True,
             'binaryHashes':{name:helper.digest(Path(path)) for name,path in binaries.items()},'exampleSha256':helper.digest(out/'andromeda_ffxiv_events.dll'),'nativeFixtureSha256':helper.digest(out/'event-producer.dll'),
             'limits':['Controlled Wine execution, not live FFXIV/native Windows','No deployment or DLL unloading claim']}
     result['firstSetupNativeInitialization'] = True

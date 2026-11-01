@@ -1,7 +1,10 @@
 # Plugin lifecycle events
 
-Status: **Phase 2 host integration is implemented and committed; Phase 3 game
-producers are not implemented.** This document is
+Status: **Phase 2 host integration and the committed Phase 3 FFXIV producer
+slice are implemented (`56a6352`); the current `ffxiv.condition`
+API/adapter/native slice is uncommitted.** These are bounded implementation
+and evidence slices, not a claim of complete Phase 3 parity or live-game
+execution. This document is
 the tracked specification and production handoff. Local review records live in
 `.slim/deepwork/plugin-lifecycle-events/`; those ignored audit artifacts are not
 required to consume the public header or understand this contract.
@@ -103,8 +106,9 @@ publication.
 
 ## FFXIV/Dalamud boundary
 
-Phase 3 adds an optional FFXIV producer, plugin-facing service and example.
-The source basis and qualifications are
+Phase 3 includes an optional FFXIV producer, plugin-facing service and
+example. The committed producer/delivery work is implemented; the source
+basis and qualifications are
 recorded in
 `.slim/deepwork/plugin-lifecycle-events/dalamud-ffxiv-events.md` and
 `.slim/deepwork/plugin-lifecycle-events/research-qualification.md`; they are
@@ -248,6 +252,22 @@ during start, copies values in its callback, polls cached state during frames
 releases on stop. Copy-only is an example choice, not a restriction on clients.
 Its optional-game manifest requires this namespace and the normal UI interface.
 Building it does not stage or deploy it.
+
+### `ffxiv.condition` adapter slice
+
+The current working tree also contains the optional `ffxiv.condition` API,
+adapter-owned `ConditionStream` and session-bound delivery service, and native
+Framework-hook sampling. Its public ABI declarations remain the frozen v1
+contract; this slice is not yet committed. The installed Framework hook is
+exercised with a C consumer in a controlled Wine positive: it verifies copied
+condition changes, render-owner delivery after the original `Tick`, quiet
+native detour and teardown, and all 112 condition flags. The native
+condition-singleton-missing path is still an unknown fixture gap, not a passing
+native claim. There is no live FFXIV or native-Windows proof.
+
+Condition callbacks run on the selected host render owner, not necessarily on
+Dalamud's main thread or the FFXIV Framework/update thread. This delivery
+affinity does not confer game-thread affinity or an active UI frame/scope.
 
 `scripts/check-ffxiv-event-delivery.py` verifies the C/Rust ABI, typed cleanup/
 quiescence, FIFO/resync, the actual C example with installed native producers,

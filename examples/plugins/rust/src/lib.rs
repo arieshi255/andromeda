@@ -1,9 +1,26 @@
 use andromeda_sdk::{
-  Host, Id, Memory, MemoryError, Plugin, Result, Scan, ScanError, Status, UiFrame, WindowOptions, export_plugin
+  CommandInvocation, Host, Id, Memory, Plugin, Result, Scan, Status, UiFrame, WindowOptions, export_plugin
 };
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 const STATUS_FAULT: i32 = -11;
 const STATUS_NOT_FOUND: i32 = -8;
+
+static RUST_OPEN_REQUESTED: AtomicBool = AtomicBool::new(false);
+static RUST_OPEN_CALLBACKS: AtomicU64 = AtomicU64::new(0);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn andromeda_rust_command_observations() -> u64 {
+  RUST_OPEN_CALLBACKS.load(Ordering::Acquire)
+}
+
+fn rust_open(_invocation: CommandInvocation<'_>) -> Result<()> {
+  RUST_OPEN_CALLBACKS.fetch_add(1, Ordering::Relaxed);
+  RUST_OPEN_REQUESTED.store(true, Ordering::Release);
+  Ok(())
+}
+
+static RUST_OPEN_HANDLER: fn(CommandInvocation<'_>) -> Result<()> = rust_open;
 
 fn diagnostic(host: &Host<'_>, message: String) {
   let _ = host.log(2, &message);
@@ -199,13 +216,26 @@ impl Plugin for RustPlugin {
   fn start(&mut self, host: &Host<'_>) -> Result<()> {
     self.window_open = true;
     self.launcher_open = true;
+    RUST_OPEN_REQUESTED.store(false, Ordering::Release);
+    RUST_OPEN_CALLBACKS.store(0, Ordering::Relaxed);
     host.log(1, "Rust SDK plugin starting")?;
     exercise_optional_common_services(host)?;
+    match host.commands() {
+      Ok(commands) => {
+        commands.register_static("rust-open", &RUST_OPEN_HANDLER)?;
+      }
+      Err(status) if status.raw() == STATUS_NOT_FOUND => {}
+      Err(status) => return Err(status)
+    }
     host.log(1, "Rust SDK plugin startup complete")?;
     Ok(())
   }
 
   fn frame(&mut self, ui: &mut UiFrame<'_>) -> Result<()> {
+    if RUST_OPEN_REQUESTED.swap(false, Ordering::AcqRel) {
+      self.window_open = true;
+      self.closed_notice = false;
+    }
     let enabled_id = Id::new(2).expect("constant widget ID is non-zero");
     let amount_id = Id::new(3).expect("constant widget ID is non-zero");
     let click_id = Id::new(1).expect("constant widget ID is non-zero");

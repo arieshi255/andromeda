@@ -9,9 +9,11 @@ use andromeda_common::adapters::{
   ActiveAdapter, AdapterFactory, AdapterServices, BuildIdentity, GameId, GameRequirement, InterfacePublication,
   ProbeResult, ProcessObservation, UiRequestSink
 };
+use andromeda_common::commands::CommandService;
 use andromeda_common::services::HookGroup;
 #[cfg(test)]
 use andromeda_common::services::{CommonServices, RetainedModuleHandle};
+use andromeda_native::support::Admission;
 use std::sync::{
   Arc, Mutex,
   atomic::{AtomicBool, Ordering}
@@ -37,9 +39,11 @@ struct FfxivAdapter {
   native_owner: Arc<NativeInterfaceOwner>,
   events: Arc<crate::events::Producer>,
   client_state: Arc<crate::events::delivery::Service>,
+  condition: Arc<crate::events::condition_delivery::Service>,
   framework: Arc<andromeda_common::framework::FrameworkService>,
   interception: Arc<andromeda_common::interception::InterceptionService>,
   lifecycle: Arc<andromeda_common::object_lifecycle::ObjectLifecycleService>,
+  commands: Arc<CommandService>,
   event_services: Arc<andromeda_common::adapters::EventDrainGroup>,
   chat_group: HookGroup,
   active: Arc<AtomicBool>,
@@ -67,6 +71,11 @@ impl FfxivAdapter {
       events.callbacks.clone(),
       services.sessions.clone()
     )?;
+    let condition = crate::events::condition_delivery::Service::new(
+      Arc::clone(&events.condition_stream),
+      events.callbacks.clone(),
+      services.sessions.clone()
+    )?;
     let framework =
       andromeda_common::framework::FrameworkService::new(events.callbacks.clone(), services.sessions.clone())?;
     events.attach_framework(framework.clone())?;
@@ -86,8 +95,11 @@ impl FfxivAdapter {
       services.sessions.clone()
     )?;
     events.attach_lifecycle(lifecycle.clone())?;
+    let commands = CommandService::new(Admission::new(), services.sessions.clone())?;
     let event_services = Arc::new(andromeda_common::adapters::EventDrainGroup::new(vec![
+      commands.clone(),
       client_state.clone(),
+      condition.clone(),
       framework.clone(),
       interception.clone(),
       lifecycle.clone(),
@@ -99,9 +111,11 @@ impl FfxivAdapter {
       native_owner,
       events,
       client_state,
+      condition,
       framework,
       interception,
       lifecycle,
+      commands: commands.clone(),
       event_services,
       chat_group,
       active: Arc::new(AtomicBool::new(true)),
@@ -158,6 +172,12 @@ impl ActiveAdapter for FfxivAdapter {
         major: 1,
         provider: self.lifecycle.clone()
       },
+      self.commands.interface_publication(),
+      InterfacePublication {
+        namespace: andromeda_ffxiv_api::condition::CONDITION_NAMESPACE.to_owned(),
+        major: 1,
+        provider: self.condition.clone()
+      },
     ]
   }
 
@@ -213,9 +233,14 @@ impl ActiveAdapter for FfxivAdapter {
       return Err(AN_STATUS_NOT_READY);
     }
     target.revalidate()?;
-    chat::try_install_verified_chat_hook(Ok(target), self.ui.clone(), self.chat_group.clone())
-      .map(|_| ())
-      .map_err(|_| andromeda_abi::AN_STATUS_FAULT)?;
+    chat::try_install_verified_chat_hook(
+      Ok(target),
+      self.ui.clone(),
+      self.commands.clone(),
+      self.chat_group.clone()
+    )
+    .map(|_| ())
+    .map_err(|_| andromeda_abi::AN_STATUS_FAULT)?;
     self.events.start()
   }
 }

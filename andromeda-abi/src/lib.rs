@@ -4,11 +4,31 @@
 //! stable boundary only; they do not implement loading, UI, game adapters, or
 //! any memory-safety sandbox. Rust wrappers may be layered on these declarations
 //! without changing the ABI.
+//!
+//! The canonical C ABI header (`andromeda-abi/include/andromeda.h`) is the source-level
+//! contract for non-Rust consumers. `docs/plugin-developer.md`
+//! explains deployment and lifecycle policy; this crate only describes the
+//! versioned tables, callback signatures, borrowed spans, and status values
+//! exchanged across the DLL boundary.
+//!
+//! Every table begins with [`AnHeader`]. Consumers negotiate a major version,
+//! accept only a supported minor version, and read only the complete prefix
+//! covered by `struct_size`. [`AnStatus`] is the native result channel:
+//! `AN_OK` is success, while a negative value is an explicit capability,
+//! lifecycle, validation, or fault result. No Rust ownership is transferred by
+//! a raw pointer or callback field unless a table's contract says so.
+//!
+//! [`commands`] is an optional, generic `game.commands` service. It carries a
+//! normalized token plus borrowed argument bytes and dispatches synchronously
+//! on the native caller's thread. It is deliberately not a game-specific chat
+//! or UI ABI. Callback owners must keep static callback state or raw userdata
+//! alive through unregister, nonblocking quiescence, and release.
 
 use core::ffi::c_void;
 use core::mem::{offset_of, size_of};
 use core::ptr;
 
+pub mod commands;
 pub mod framework;
 pub mod interception;
 pub mod lifecycle;
@@ -36,8 +56,19 @@ pub const COMMON_MEMORY: &[u8] = b"common.memory";
 pub const COMMON_SCAN: &[u8] = b"common.scan";
 pub const UI_IMMEDIATE: &[u8] = b"ui.immediate";
 
+/// Signed status returned by every ABI operation.
+///
+/// `AN_OK` is success. Negative constants describe a rejected operation; in
+/// particular, `AN_STATUS_FAULT` means callback/native fault handling rather
+/// than successful command consumption. Callers must propagate or explicitly
+/// handle these values instead of treating every nonzero result as a boolean.
 pub type AnStatus = i32;
 
+/// Version and readable-prefix size at the front of every ABI table.
+///
+/// The C ABI is stable by prefix: a newer producer may append fields, while a
+/// consumer must read only fields covered by `struct_size` and its requested
+/// major/minor contract.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AnHeader {
@@ -48,6 +79,11 @@ pub struct AnHeader {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
+/// A borrowed byte span crossing the ABI boundary.
+///
+/// The producer owns the bytes and controls their lifetime. Consumers must
+/// validate the pointer/length pair and copy data they need after the callback
+/// or call returns; this type never transfers allocation ownership.
 pub struct AnStr {
   pub ptr: *const u8,
   pub len: u64

@@ -120,7 +120,7 @@ fn real_hooks_acquire_receivers_on_tick_and_queue_copied_events() {
   // and its verified receiver acquisition are specific to this game adapter.
   use andromeda_abi::{AN_OK, AN_STATUS_REVOKED, AnStatus, framework::AnFrameworkV1};
   use andromeda_common::{
-    adapters::{InterfaceProvider, SessionAccess},
+    adapters::{AdapterEventDrain, InterfaceProvider, SessionAccess},
     framework::FrameworkService
   };
   struct Access(std::sync::Mutex<Vec<usize>>);
@@ -141,6 +141,62 @@ fn real_hooks_acquire_receivers_on_tick_and_queue_copied_events() {
   let framework = FrameworkService::new(producer.callbacks.clone(), framework_access.clone()).unwrap();
   framework.bind_session(1, framework_context).unwrap();
   producer.attach_framework(framework.clone()).unwrap();
+  let condition = super::condition_delivery::Service::new(
+    Arc::clone(&producer.condition_stream),
+    producer.callbacks.clone(),
+    framework_access.clone()
+  )
+  .unwrap();
+  condition.bind_session(1, framework_context).unwrap();
+  let condition_table = condition.resolve(framework_context as *mut _).unwrap();
+  let condition_client_begin = unsafe {
+    export::<
+      unsafe extern "C" fn(
+        *const andromeda_ffxiv_api::condition::AnFfxivConditionV1,
+        *mut core::ffi::c_void
+      ) -> AnStatus
+    >(metadata.handle, b"condition_client_begin\0")
+  };
+  let condition_client_probe =
+    unsafe { export::<unsafe extern "C" fn(*mut u64)>(metadata.handle, b"condition_client_probe\0") };
+  let condition_client_snapshot = unsafe {
+    export::<unsafe extern "C" fn(*mut u64, *mut u8) -> AnStatus>(metadata.handle, b"condition_client_snapshot\0")
+  };
+  let condition_client_probe_packet = unsafe {
+    export::<unsafe extern "C" fn(u32, *mut u64, *mut u8) -> AnStatus>(
+      metadata.handle,
+      b"condition_client_probe_packet\0"
+    )
+  };
+  let condition_client_end =
+    unsafe { export::<unsafe extern "C" fn() -> AnStatus>(metadata.handle, b"condition_client_end\0") };
+  assert_eq!(
+    unsafe { condition_client_begin(condition_table.as_ptr().cast(), framework_context as *mut _) },
+    AN_OK
+  );
+  assert_eq!(condition.activate_session(1), AN_OK);
+  use andromeda_ffxiv_api::condition::{
+    EVENT_PRODUCER_READY, EVENT_RESYNC_REPLACEMENT, EVENT_STATE_KNOWN, KIND_CHANGED, KIND_RESYNC,
+    RESYNC_REASON_MISSING_SAMPLE, RESYNC_REASON_NONE, SNAPSHOT_PRODUCER_READY, SNAPSHOT_STATE_KNOWN
+  };
+  let condition_snapshot = || {
+    let mut metadata = [0; 5];
+    let mut flags = [0; andromeda_ffxiv_api::condition::CONDITION_FLAG_COUNT];
+    assert_eq!(
+      unsafe { condition_client_snapshot(metadata.as_mut_ptr(), flags.as_mut_ptr()) },
+      AN_OK
+    );
+    (metadata, flags)
+  };
+  let condition_packet = |index| {
+    let mut metadata = [0; 10];
+    let mut flags = [0; andromeda_ffxiv_api::condition::CONDITION_FLAG_COUNT];
+    assert_eq!(
+      unsafe { condition_client_probe_packet(index, metadata.as_mut_ptr(), flags.as_mut_ptr()) },
+      AN_OK
+    );
+    (metadata, flags)
+  };
   let table = framework.resolve(framework_context as *mut _).unwrap().as_ptr() as usize;
   let client_begin = unsafe {
     export::<unsafe extern "C" fn(*const AnFrameworkV1, *mut core::ffi::c_void) -> AnStatus>(
@@ -238,6 +294,20 @@ fn real_hooks_acquire_receivers_on_tick_and_queue_copied_events() {
   assert_eq!(producer.stream.snapshot().sequence, 0, "late baseline is not Login");
   assert_eq!(unsafe { counter(2) }, 1, "UI getter runs only from the native tick");
   assert_eq!(unsafe { counter(3) }, 1, "agent getter runs only from the native tick");
+  let mut condition_probe = [0; 9];
+  unsafe { condition_client_probe(condition_probe.as_mut_ptr()) };
+  assert_eq!(
+    condition_probe[0], 0,
+    "first complete native condition sample seeds quietly"
+  );
+  assert_eq!(condition_probe[1], 0);
+  let (first_condition_snapshot, first_condition_flags) = condition_snapshot();
+  assert_eq!(
+    first_condition_snapshot[..4],
+    [u64::from(SNAPSHOT_PRODUCER_READY | SNAPSHOT_STATE_KNOWN), 0, 0, 0]
+  );
+  assert_eq!(first_condition_flags[111], 1);
+  assert_eq!(first_condition_flags.iter().filter(|value| **value != 0).count(), 1);
   println!(
     "EVENT_STARTUP_WARM_BODY_DONE cold_scan=blocked first_tick=ready bootstrap_ms={:.3} first_tick_ms={:.3}",
     bootstrap_elapsed.as_secs_f64() * 1000.0,
@@ -305,13 +375,252 @@ fn real_hooks_acquire_receivers_on_tick_and_queue_copied_events() {
     assert_eq!(example.drain(), 2);
     assert_eq!(example.counts()[..3], [1, 1, 0]);
   }
+  let logout_count_before_condition = unsafe { counter(1) };
+  let tick_before_condition = unsafe { counter(0) };
   unsafe {
-    flags(-1, 0);
+    flags(-1, 1);
     tick();
+  }
+  assert_eq!(
+    unsafe { counter(0) },
+    tick_before_condition + 1,
+    "original Tick chained for changed sample"
+  );
+  let native_tick_after_change = unsafe { counter(0) };
+  unsafe { condition_client_probe(condition_probe.as_mut_ptr()) };
+  assert_eq!(
+    condition_probe[0], 0,
+    "condition callback is not executed in the native detour"
+  );
+  let mut condition_pass = condition.begin_pass().unwrap();
+  assert!(condition_pass.step().unwrap().is_some());
+  assert!(condition_pass.step().unwrap().is_none());
+  drop(condition_pass);
+  unsafe { condition_client_probe(condition_probe.as_mut_ptr()) };
+  assert_eq!(condition_probe[0], 1);
+  assert_eq!(condition_probe[1], 0);
+  assert_eq!(
+    condition_probe[2], condition_probe[3],
+    "condition callback uses its selected render owner"
+  );
+  assert_eq!(
+    condition_probe[4],
+    u64::from(native_tick_after_change),
+    "condition callback runs after original Tick"
+  );
+  assert_eq!(condition_probe[5..], [1, 1, 111, 0]);
+  let (first_packet, first_packet_flags) = condition_packet(0);
+  assert_eq!(
+    first_packet[0..8],
+    [
+      1,
+      0,
+      0,
+      0,
+      u64::from(KIND_CHANGED),
+      3,
+      u64::from(RESYNC_REASON_NONE),
+      111
+    ]
+  );
+  assert_eq!(first_packet[8], 0);
+  assert_eq!(first_packet[9], u64::from(native_tick_after_change));
+  assert_eq!(first_packet_flags[111], 0);
+
+  let missing_tick_before = unsafe { counter(0) };
+  unsafe {
+    export::<unsafe extern "system" fn(u32)>(metadata.handle, b"producer_condition_singleton\0")(0);
+    tick();
+  }
+  assert_eq!(
+    unsafe { counter(0) },
+    missing_tick_before + 1,
+    "original Tick chained for missing sample"
+  );
+  unsafe { condition_client_probe(condition_probe.as_mut_ptr()) };
+  assert_eq!(
+    condition_probe[0], 1,
+    "missing sample does not callback in the native detour"
+  );
+  let (missing_snapshot, missing_flags) = condition_snapshot();
+  assert_eq!(missing_snapshot[..4], [u64::from(SNAPSHOT_PRODUCER_READY), 2, 1, 0]);
+  assert!(missing_flags.iter().all(|value| *value == 0));
+  let mut missing_pass = condition.begin_pass().unwrap();
+  assert!(missing_pass.step().unwrap().is_some());
+  assert!(missing_pass.step().unwrap().is_none());
+  drop(missing_pass);
+  unsafe { condition_client_probe(condition_probe.as_mut_ptr()) };
+  assert_eq!(condition_probe[0], 2);
+  let (missing_packet, missing_packet_flags) = condition_packet(1);
+  assert_eq!(
+    missing_packet[0..8],
+    [
+      2,
+      1,
+      0,
+      0,
+      u64::from(KIND_RESYNC),
+      u64::from(EVENT_PRODUCER_READY | EVENT_RESYNC_REPLACEMENT),
+      u64::from(RESYNC_REASON_MISSING_SAMPLE),
+      0
+    ]
+  );
+  assert_eq!(missing_packet[8], 0);
+  assert_eq!(missing_packet[9], u64::from(missing_tick_before + 1));
+  assert!(missing_packet_flags.iter().all(|value| *value == 0));
+
+  let repeated_missing_before = unsafe { counter(0) };
+  unsafe { tick() };
+  assert_eq!(
+    unsafe { counter(0) },
+    repeated_missing_before + 1,
+    "original Tick chained for repeated missing sample"
+  );
+  unsafe { condition_client_probe(condition_probe.as_mut_ptr()) };
+  assert_eq!(condition_probe[0], 2, "repeated missing samples remain callback-quiet");
+  let (repeated_missing_snapshot, repeated_missing_flags) = condition_snapshot();
+  assert_eq!(
+    repeated_missing_snapshot[..4],
+    [u64::from(SNAPSHOT_PRODUCER_READY), 2, 1, 0]
+  );
+  assert!(repeated_missing_flags.iter().all(|value| *value == 0));
+  let mut repeated_missing_pass = condition.begin_pass().unwrap();
+  assert!(repeated_missing_pass.step().unwrap().is_none());
+  drop(repeated_missing_pass);
+
+  let replacement_tick_before = unsafe { counter(0) };
+  unsafe {
+    flags(-1, 1);
+    export::<unsafe extern "system" fn(u32)>(metadata.handle, b"producer_condition_singleton\0")(1);
+    tick();
+  }
+  assert_eq!(
+    unsafe { counter(0) },
+    replacement_tick_before + 1,
+    "original Tick chained for replacement sample"
+  );
+  unsafe { condition_client_probe(condition_probe.as_mut_ptr()) };
+  assert_eq!(
+    condition_probe[0], 2,
+    "replacement does not callback in the native detour"
+  );
+  let (replacement_snapshot, replacement_flags) = condition_snapshot();
+  assert_eq!(
+    replacement_snapshot[..4],
+    [u64::from(SNAPSHOT_PRODUCER_READY | SNAPSHOT_STATE_KNOWN), 3, 1, 0]
+  );
+  assert!(replacement_flags.iter().all(|value| *value == 0));
+  let mut replacement_pass = condition.begin_pass().unwrap();
+  assert!(replacement_pass.step().unwrap().is_some());
+  assert!(replacement_pass.step().unwrap().is_none());
+  drop(replacement_pass);
+  unsafe { condition_client_probe(condition_probe.as_mut_ptr()) };
+  assert_eq!(condition_probe[0], 3);
+  let (replacement_packet, replacement_packet_flags) = condition_packet(2);
+  assert_eq!(
+    replacement_packet[0..8],
+    [
+      3,
+      1,
+      0,
+      0,
+      u64::from(KIND_RESYNC),
+      u64::from(EVENT_PRODUCER_READY | EVENT_STATE_KNOWN | EVENT_RESYNC_REPLACEMENT),
+      u64::from(RESYNC_REASON_MISSING_SAMPLE),
+      0
+    ]
+  );
+  assert_eq!(replacement_packet[8], 0);
+  assert_eq!(replacement_packet[9], u64::from(replacement_tick_before + 1));
+  assert!(replacement_packet_flags.iter().all(|value| *value == 0));
+
+  let stable_tick_before = unsafe { counter(0) };
+  unsafe { tick() };
+  assert_eq!(
+    unsafe { counter(0) },
+    stable_tick_before + 1,
+    "original Tick chained for stable sample"
+  );
+  unsafe { condition_client_probe(condition_probe.as_mut_ptr()) };
+  assert_eq!(condition_probe[0], 3);
+  let (stable_snapshot, stable_flags) = condition_snapshot();
+  assert_eq!(
+    stable_snapshot[..4],
+    [u64::from(SNAPSHOT_PRODUCER_READY | SNAPSHOT_STATE_KNOWN), 3, 1, 0]
+  );
+  assert!(stable_flags.iter().all(|value| *value == 0));
+  let mut stable_pass = condition.begin_pass().unwrap();
+  assert!(stable_pass.step().unwrap().is_none());
+  drop(stable_pass);
+
+  let flip_tick_before = unsafe { counter(0) };
+  unsafe {
+    flags(111, 1);
+    tick();
+  }
+  assert_eq!(
+    unsafe { counter(0) },
+    flip_tick_before + 1,
+    "original Tick chained for resumed change"
+  );
+  unsafe { condition_client_probe(condition_probe.as_mut_ptr()) };
+  assert_eq!(condition_probe[0], 3);
+  let (flip_snapshot, flip_flags) = condition_snapshot();
+  assert_eq!(
+    flip_snapshot[..4],
+    [u64::from(SNAPSHOT_PRODUCER_READY | SNAPSHOT_STATE_KNOWN), 4, 1, 0]
+  );
+  assert_eq!(flip_flags[111], 1);
+  let mut flip_pass = condition.begin_pass().unwrap();
+  assert!(flip_pass.step().unwrap().is_some());
+  assert!(flip_pass.step().unwrap().is_none());
+  drop(flip_pass);
+  unsafe { condition_client_probe(condition_probe.as_mut_ptr()) };
+  assert_eq!(condition_probe[0], 4);
+  assert_eq!(condition_probe[1], 0);
+  let (flip_packet, flip_packet_flags) = condition_packet(3);
+  assert_eq!(
+    flip_packet[0..8],
+    [
+      4,
+      1,
+      0,
+      0,
+      u64::from(KIND_CHANGED),
+      u64::from(EVENT_PRODUCER_READY | EVENT_STATE_KNOWN),
+      u64::from(RESYNC_REASON_NONE),
+      111
+    ]
+  );
+  assert_eq!(flip_packet[8], 1);
+  assert_eq!(flip_packet[9], u64::from(flip_tick_before + 1));
+  assert_eq!(flip_packet_flags[111], 1);
+  assert_eq!(
+    unsafe { counter(1) },
+    logout_count_before_condition,
+    "condition gap does not synthesize Logout"
+  );
+  assert_eq!(unsafe { condition_client_end() }, AN_OK);
+  println!(
+    "CONDITION_MISSING_SINGLETON_NATIVE_BODY_DONE source=installed_framework_tick singleton_reread=verified snapshot_unknown=verified resync_missing=verified replacement=verified resumed_changed=verified logout_quiet=verified"
+  );
+  unsafe {
     flags(111, 1);
     tick();
     switch_ui();
   }
+  let mut stopped_condition_pass = condition.begin_pass().unwrap();
+  assert!(stopped_condition_pass.step().unwrap().is_none());
+  drop(stopped_condition_pass);
+  let mut stopped_condition_probe = [0; 9];
+  unsafe { condition_client_probe(stopped_condition_probe.as_mut_ptr()) };
+  assert_eq!(
+    stopped_condition_probe, condition_probe,
+    "stopped condition consumer receives no fresh callbacks"
+  );
+  println!(
+    "CONDITION_NATIVE_C_BODY_DONE source=installed_framework_tick c_consumer=verified changed=callback selected_owner=verified native_detour=quiet teardown=quiet missing_singleton=verified"
+  );
   assert_eq!(
     producer.stream.snapshot().sequence,
     2,

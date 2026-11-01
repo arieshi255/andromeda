@@ -8,6 +8,7 @@ pub use andromeda_abi::{ABI_MINOR, AnHeader, AnStatus};
 
 pub mod c_api;
 pub mod client_state;
+pub mod condition;
 pub mod interception;
 pub mod native;
 pub mod object_lifecycle;

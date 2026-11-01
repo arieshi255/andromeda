@@ -65,24 +65,32 @@ pub(super) unsafe fn lobby<P: NativeProvider>(
   }))
 }
 
-pub(super) unsafe fn login_sample<P: NativeProvider>(
+pub(super) unsafe fn condition_sample<P: NativeProvider>(
   context: &NativeExecutionContext<'_, P>
-) -> Result<Option<(bool, bool)>, ContextError> {
+) -> Result<Option<[u8; CONDITION_FLAG_COUNT]>, ContextError> {
   let _admission = context.provider().acquire_admission()?;
   let Some(conditions) = (unsafe { Conditions::instance_c55cdb79d3(context) })? else {
-    return Ok(None);
-  };
-  let Some(objects) = (unsafe { GameObjectManager::instance_d5f3462815(context) })? else {
     return Ok(None);
   };
   let mut flags = [0; CONDITION_FLAG_COUNT];
   context
     .provider()
     .read_exact(conditions.address() + CONDITION_FLAGS_OFFSET as u64, &mut flags)?;
+  context.ensure_live()?;
+  Ok(Some(flags))
+}
+
+pub(super) unsafe fn local_player_sample<P: NativeProvider>(
+  context: &NativeExecutionContext<'_, P>
+) -> Result<Option<bool>, ContextError> {
+  let _admission = context.provider().acquire_admission()?;
+  let Some(objects) = (unsafe { GameObjectManager::instance_d5f3462815(context) })? else {
+    return Ok(None);
+  };
   let local = read_pointer(
     context,
     objects.address() + (GAME_OBJECT_ARRAYS_OFFSET + INDEX_SORTED_OFFSET) as u64
   )?;
   context.ensure_live()?;
-  Ok(Some((flags.into_iter().any(|flag| flag != 0), local != 0)))
+  Ok(Some(local != 0))
 }

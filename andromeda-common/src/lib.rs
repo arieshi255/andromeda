@@ -5,6 +5,7 @@ use log::info;
 pub mod adapters;
 pub mod bootstrap;
 mod callbacks;
+pub mod commands;
 pub mod config;
 pub mod errors;
 pub mod exports;

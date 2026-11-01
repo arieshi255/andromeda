@@ -51,7 +51,7 @@ impl Drop for InterestMembership {
   }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct SubscriptionKey {
   pub interface_tag: u64,
   pub owner_generation: u64,
@@ -252,6 +252,31 @@ impl<T> Registry<T> {
     interest: Arc<CallbackInterest>
   ) -> Result<SubscriptionKey, AnStatus> {
     self.register_inner(context, data, Some(interest))
+  }
+  pub(crate) fn registration(
+    &self,
+    context: *mut c_void,
+    key: SubscriptionKey
+  ) -> Result<Arc<Registration<T>>, AnStatus> {
+    let session = self.session(context)?;
+    if key.interface_tag != self.tag ||
+      key.generation == 0 ||
+      key.owner_generation != self.generation ||
+      key.session_generation != session.id ||
+      key.slot as usize >= LIMIT
+    {
+      return Err(if key.owner_generation != self.generation {
+        AN_STATUS_STALE
+      } else {
+        AN_STATUS_INVALID_ARGUMENT
+      });
+    }
+    let slots = session.slots.lock().map_err(|_| AN_STATUS_FAULT)?;
+    let slot = &slots[key.slot as usize];
+    if slot.generation != key.generation {
+      return Err(AN_STATUS_STALE);
+    }
+    slot.registration.as_ref().cloned().ok_or(AN_STATUS_STALE)
   }
   fn register_inner(
     &self,

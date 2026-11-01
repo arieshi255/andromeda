@@ -6,6 +6,8 @@ mod addon_routes;
 #[cfg(all(test, target_arch = "x86_64", target_os = "windows"))]
 mod agent_fixture;
 mod agent_routes;
+pub(crate) mod condition_delivery;
+pub(crate) mod condition_stream;
 pub(crate) mod delivery;
 mod dispatch;
 #[cfg(all(test, target_arch = "x86_64", target_os = "windows"))]
@@ -40,8 +42,10 @@ use andromeda_ffxiv_api::native::{
 };
 use std::sync::{
   Arc, LazyLock, OnceLock,
-  atomic::{AtomicBool, AtomicU8, Ordering}
+  atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering}
 };
+
+static NEXT_CONDITION_OWNER: AtomicU64 = AtomicU64::new(1);
 
 /// Internal execution profile only. The frozen catalog and C table stay 2,831.
 pub(crate) fn binding_profile() -> &'static BindingProfile {
@@ -69,9 +73,15 @@ struct LogoutHandler {
 static TICK: OnceLock<Arc<TickHandler>> = OnceLock::new();
 static LOGOUT: OnceLock<Arc<LogoutHandler>> = OnceLock::new();
 
+fn sample_login(stream: &stream::Stream, epoch: Option<u64>, any_condition: bool, local_player: bool) {
+  let Some(epoch) = epoch else { return };
+  stream.sample(epoch, any_condition, local_player);
+}
+
 pub(crate) struct Producer {
   runtime: Arc<FfxivNativeRuntime<'static>>,
   pub stream: Arc<stream::Stream>,
+  pub condition_stream: Arc<condition_stream::ConditionStream>,
   pub callbacks: andromeda_native::support::Admission,
   active: AtomicBool,
   started: AtomicBool,
@@ -87,9 +97,18 @@ pub(crate) struct Producer {
 
 impl Producer {
   pub fn new(runtime: Arc<FfxivNativeRuntime<'static>>) -> Result<Arc<Self>, AnStatus> {
+    let condition_owner = NEXT_CONDITION_OWNER
+      .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+        if value == 0 { None } else { value.checked_add(1) }
+      })
+      .map_err(|_| AN_STATUS_FAULT)?;
+    if condition_owner == 0 {
+      return Err(AN_STATUS_FAULT);
+    }
     Ok(Arc::new(Self {
       runtime,
       stream: Arc::new(stream::Stream::new()),
+      condition_stream: Arc::new(condition_stream::ConditionStream::new(condition_owner)),
       callbacks: andromeda_native::support::Admission::new(),
       active: AtomicBool::new(true),
       started: AtomicBool::new(false),
@@ -249,6 +268,30 @@ impl Producer {
       self.deactivate();
       return;
     };
+    // Capture the client-state epoch before any native reads. A logout callback
+    // may run between the condition and local-player samples; the captured
+    // epoch then rejects the stale login attempt in Stream::sample.
+    let sample_epoch = self.stream.epoch();
+    let condition_flags = match unsafe { native::condition_sample(&context) } {
+      Ok(Some(flags)) => {
+        if !self.condition_stream.observe_complete(flags.into()) {
+          self.deactivate();
+          return;
+        }
+        Some(flags)
+      }
+      Ok(None) => {
+        if !self.condition_stream.observe_missing() {
+          self.deactivate();
+          return;
+        }
+        None
+      }
+      Err(_) => {
+        self.deactivate();
+        return;
+      }
+    };
     let already_setup = self.setup.load(Ordering::Acquire) == 2;
     if self
       .setup
@@ -327,9 +370,14 @@ impl Producer {
         }
       }
     }
-    let Some(epoch) = self.stream.epoch() else { return };
-    match unsafe { native::login_sample(&context) } {
-      Ok(Some((conditions, local))) => self.stream.sample(epoch, conditions, local),
+    let Some(condition_flags) = condition_flags else { return };
+    match unsafe { native::local_player_sample(&context) } {
+      Ok(Some(local)) => sample_login(
+        &self.stream,
+        sample_epoch,
+        condition_flags.into_iter().any(|flag| flag != 0),
+        local
+      ),
       Ok(None) => {}
       Err(_) => self.deactivate()
     }
@@ -367,6 +415,7 @@ impl Producer {
     self.active.store(false, Ordering::Release);
     self.callbacks.close();
     self.stream.close();
+    self.condition_stream.close();
     if let Some(lifecycle) = self.lifecycle.get() {
       lifecycle.deactivate();
     }
@@ -417,5 +466,36 @@ unsafe extern "win64" fn logout_detour(this: *mut LogoutCallbackInterface, param
         handler.owner.on_logout(parameters);
       }
     )
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn login_sample_epoch_fence_rejects_forced_logout_gap() {
+    let normal = stream::Stream::new();
+    normal.baseline(0, false);
+    sample_login(&normal, normal.epoch(), true, true);
+    assert_eq!(normal.snapshot().state, stream::ClientState::LoggedIn);
+    assert_eq!(normal.snapshot().sequence, 1);
+
+    let fenced = stream::Stream::new();
+    fenced.baseline(0, false);
+    let captured_epoch = fenced.epoch();
+    fenced.logout(None);
+    sample_login(&fenced, captured_epoch, true, true);
+    assert_eq!(fenced.snapshot().state, stream::ClientState::LoggedOut);
+    assert_eq!(fenced.snapshot().sequence, 1);
+
+    // Deliberately disabling the fence by reading the post-logout epoch would
+    // fabricate a second, stale login from the same Framework callback gap.
+    let unfenced = stream::Stream::new();
+    unfenced.baseline(0, false);
+    unfenced.logout(None);
+    sample_login(&unfenced, unfenced.epoch(), true, true);
+    assert_eq!(unfenced.snapshot().state, stream::ClientState::LoggedIn);
+    assert_eq!(unfenced.snapshot().sequence, 2);
   }
 }

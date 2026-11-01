@@ -204,6 +204,10 @@ __declspec(dllexport) void producer_flags(int32_t flag, uint32_t player) {
   if (flag >= 0 && flag < 112) CONDITIONS[flag] = 1;
   store_pointer(OBJECTS + 32, player ? (uintptr_t)LOBBY : 0);
 }
+/* Fixture-only control for exercising the native singleton re-read. */
+__declspec(dllexport) void producer_condition_singleton(uint32_t present) {
+  CONDITIONS_SLOT = present ? (uintptr_t)CONDITIONS : 0;
+}
 __declspec(dllexport) void producer_switch_ui(void) {
   CURRENT_UI ^= 1;
   store_pointer(FRAMEWORK + 11112, (uintptr_t)UI[CURRENT_UI]);

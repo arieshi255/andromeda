@@ -59,7 +59,9 @@ fn real_factory_composes_runtime_from_injected_test_catalog_and_locator() {
   };
   assert_eq!(adapter.identity().game_id.as_str(), "game.ffxiv");
   let publications = adapter.interfaces();
-  assert_eq!(publications.len(), 5);
+  assert_eq!(publications.len(), 6);
+  assert_eq!(publications[5].namespace, "ffxiv.condition");
+  assert_eq!(publications[5].major, 1);
   assert_eq!(publications[4].namespace, "game.object_lifecycle");
   assert_eq!(publications[4].major, 1);
   assert_eq!(publications[3].namespace, "game.interception");

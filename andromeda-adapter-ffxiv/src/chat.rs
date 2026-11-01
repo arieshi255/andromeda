@@ -10,6 +10,7 @@ use std::{
 
 use andromeda_abi::AnStatus;
 use andromeda_common::adapters::{UiRequest, UiRequestSink};
+use andromeda_common::commands::{CommandDispatchOutcome, CommandService};
 use andromeda_common::services::{HookAccess, HookGroup, InstalledHook, MinHookBackend, PublishError, install};
 use andromeda_ffxiv_api::native::bindings::{
   ShellCommandsTryInvokeDebugCommandBinding, ShellCommandsTryInvokeDebugCommandFn
@@ -17,11 +18,11 @@ use andromeda_ffxiv_api::native::bindings::{
 use andromeda_ffxiv_api::native::client::system::string::Utf8String;
 use andromeda_ffxiv_api::native::client::ui::UIModule;
 use andromeda_ffxiv_api::native::component::shell::ShellCommands;
+use andromeda_native::support::NativeProvider;
 use windows::Win32::System::{Diagnostics::Debug::ReadProcessMemory, Threading::GetCurrentProcess};
 
 use crate::registry::VerifiedChatTarget;
 
-const COMMAND: &[u8] = b"/andromeda";
 const MAX_COMMAND_PAYLOAD: usize = 4096;
 const UTF8_STRING_HEADER_SIZE: usize = 0x20;
 
@@ -30,6 +31,10 @@ type ChatCommandFn = ShellCommandsTryInvokeDebugCommandFn;
 /// The registry is only an ownership/admission snapshot.  Native operations
 /// are always performed after this mutex has been dropped.
 static CHAT_REGISTRATIONS: OnceLock<Mutex<Vec<Arc<ChatRegistration>>>> = OnceLock::new();
+/// The detour is only enabled after this retained trampoline has been captured.
+/// It is deliberately independent of the handler registry so registry failure
+/// cannot turn an installed detour into a fabricated result.
+static CHAT_ORIGINAL: OnceLock<ChatCommandFn> = OnceLock::new();
 
 thread_local! {
   static CHAT_REENTRY: Cell<bool> = const { Cell::new(false) };
@@ -38,9 +43,10 @@ thread_local! {
 pub(crate) fn try_install_verified_chat_hook(
   target: Result<VerifiedChatTarget, AnStatus>,
   ui: Arc<dyn UiRequestSink>,
+  commands: Arc<CommandService>,
   group: HookGroup
 ) -> Result<bool, String> {
-  install_decision(target, |target| unsafe { install_target(target, ui, group) })
+  install_decision(target, |target| unsafe { install_target(target, ui, commands, group) })
 }
 
 /// Deactivate all generation-owned chat registrations.  The registry keeps
@@ -80,6 +86,7 @@ where
 unsafe fn install_target(
   target: VerifiedChatTarget,
   ui: Arc<dyn UiRequestSink>,
+  commands: Arc<CommandService>,
   group: HookGroup
 ) -> Result<bool, String> {
   if target.address() == 0 || target.base() == 0 || target.size() == 0 || target.generation() == 0 {
@@ -91,6 +98,7 @@ unsafe fn install_target(
   let runtime = target
     .runtime()
     .ok_or_else(|| String::from("verified FFXIV chat target has no runtime owner"))?;
+  let handler_runtime = runtime.clone();
   let prepared = target
     .prepared_hook()
     .ok_or_else(|| String::from("verified FFXIV chat target has no prepared hook"))?;
@@ -123,6 +131,7 @@ unsafe fn install_target(
     handler: OnceLock::new(),
     installed: OnceLock::new()
   });
+  let registration_for_state = Arc::clone(&registration);
   let detour: ChatCommandFn = chat_command_detour;
   let installed = unsafe {
     install::<_, _, _, _, _, ShellCommandsTryInvokeDebugCommandBinding>(
@@ -137,20 +146,32 @@ unsafe fn install_target(
       runtime.clone(),
       detour,
       move |access| {
+        let original = access
+          .enter()
+          .map(|lease| lease.original())
+          .expect("published chat hook must retain its original trampoline");
+        let original_ready = remember_original(original).is_ok();
         Arc::new(ChatHandler {
-          #[cfg(test)]
-          original: access
-            .enter()
-            .expect("published hook state retains its original")
-            .original(),
+          original,
+          original_ready,
           ui,
+          commands,
+          admission: Arc::new(FfxivChatRuntimeAdmission {
+            runtime: handler_runtime.clone()
+          }),
+          registration: Some(registration_for_state.clone()),
           access: Some(access),
-          active: Arc::new(AtomicBool::new(true))
+          active: Arc::new(AtomicBool::new(true)),
+          #[cfg(test)]
+          test_access_failed: false
         })
       },
       {
         let registration = Arc::clone(&registration);
-        move |handler| {
+        move |handler: Arc<ChatHandler>| {
+          if !handler.original_ready {
+            return Err(PublishError);
+          }
           registration
             .handler
             .set(handler)
@@ -216,6 +237,35 @@ fn registration_decision(
   Ok(false)
 }
 
+fn remember_original(original: ChatCommandFn) -> Result<(), &'static str> {
+  match CHAT_ORIGINAL.get() {
+    Some(existing) if *existing as usize != original as usize => {
+      Err("a different chat original trampoline is already retained")
+    }
+    Some(_) => Ok(()),
+    None => CHAT_ORIGINAL
+      .set(original)
+      .map_err(|_| "chat original trampoline publication raced")
+  }
+}
+
+unsafe fn call_original(original: ChatCommandFn, this: *mut c_void, message: *const c_void, ui: *mut c_void) -> i32 {
+  unsafe { (original)(this.cast(), message.cast_mut().cast(), ui.cast()) }
+}
+
+unsafe fn call_retained_original(this: *mut c_void, message: *const c_void, ui: *mut c_void) -> i32 {
+  let Some(original) = CHAT_ORIGINAL.get().copied() else {
+    log::error!("installed FFXIV chat detour has no retained original trampoline; stopping");
+    std::process::abort();
+  };
+  unsafe { call_original(original, this, message, ui) }
+}
+
+fn stop_without_chat_original() -> ! {
+  log::error!("FFXIV chat detour lost its retained original trampoline; stopping");
+  std::process::abort()
+}
+
 struct ChatRegistration {
   target: u64,
   base: u64,
@@ -227,11 +277,38 @@ struct ChatRegistration {
 }
 
 struct ChatHandler {
+  original: ChatCommandFn,
+  original_ready: bool,
   ui: Arc<dyn UiRequestSink>,
+  commands: Arc<CommandService>,
+  admission: Arc<dyn ChatRuntimeAdmission>,
+  // The registration retains InstalledHook, whose failed-resident owner keeps
+  // the trampoline alive even when HookAccess cannot produce a lease.
+  registration: Option<Arc<ChatRegistration>>,
   access: Option<HookAccess<ChatCommandFn>>,
   active: Arc<AtomicBool>,
   #[cfg(test)]
-  original: ChatCommandFn
+  test_access_failed: bool
+}
+
+trait ChatRuntimeAdmission: Send + Sync {
+  fn with_admission(&self, callback: &mut dyn FnMut() -> bool) -> bool;
+}
+
+struct FfxivChatRuntimeAdmission {
+  runtime: Arc<crate::native_runtime::FfxivNativeRuntime<'static>>
+}
+
+impl ChatRuntimeAdmission for FfxivChatRuntimeAdmission {
+  fn with_admission(&self, callback: &mut dyn FnMut() -> bool) -> bool {
+    let Ok(context) = self.runtime.context() else {
+      return false;
+    };
+    let Ok(_admission) = context.provider().acquire_admission() else {
+      return false;
+    };
+    callback()
+  }
 }
 
 unsafe extern "win64" fn chat_command_detour(
@@ -240,7 +317,7 @@ unsafe extern "win64" fn chat_command_detour(
   ui: *mut UIModule
 ) -> i32 {
   let Some(registrations) = CHAT_REGISTRATIONS.get() else {
-    return -1;
+    return unsafe { call_retained_original(this.cast(), message.cast_const().cast(), ui.cast()) };
   };
   let Ok(handler) = registrations.lock().map(|registrations| {
     registrations.iter().find_map(|registration| {
@@ -248,10 +325,10 @@ unsafe extern "win64" fn chat_command_detour(
       (handler.active.load(Ordering::Acquire) || registration.group.is_cancelled()).then_some(handler)
     })
   }) else {
-    return -1;
+    return unsafe { call_retained_original(this.cast(), message.cast_const().cast(), ui.cast()) };
   };
   let Some(handler) = handler else {
-    return -1;
+    return unsafe { call_retained_original(this.cast(), message.cast_const().cast(), ui.cast()) };
   };
   unsafe { dispatch_chat_command(&handler, this.cast(), message.cast_const().cast(), ui.cast()) }
 }
@@ -262,52 +339,61 @@ unsafe fn dispatch_chat_command(
   message: *const c_void,
   ui: *mut c_void
 ) -> i32 {
-  let lease = if let Some(access) = handler.access.as_ref() {
-    let Some(lease) = access.enter() else {
-      return -1;
-    };
-    Some(lease)
+  let (lease, original, access_failed) = if let Some(access) = handler.access.as_ref() {
+    match access.enter() {
+      Some(lease) => {
+        let original = lease.original();
+        (Some(lease), original, false)
+      }
+      None if handler.original_ready && handler.registration.is_some() => (None, handler.original, true),
+      None => stop_without_chat_original()
+    }
   } else {
     #[cfg(test)]
     {
-      None
+      if handler.test_access_failed {
+        if !handler.original_ready {
+          stop_without_chat_original();
+        }
+        (None, handler.original, true)
+      } else {
+        (None, handler.original, false)
+      }
     }
     #[cfg(not(test))]
     {
-      return -1;
+      stop_without_chat_original()
     }
   };
-  let original = lease.as_ref().map_or_else(
-    || {
-      #[cfg(test)]
-      {
-        handler.original
-      }
-      #[cfg(not(test))]
-      {
-        unreachable!()
-      }
-    },
-    |lease| lease.original()
-  );
   let guard = ChatReentryGuard::enter();
-  let result = unsafe { (original)(this.cast(), message.cast_mut().cast(), ui.cast()) };
-  if guard.was_reentrant() || result != -1 {
+  let result = unsafe { call_original(original, this, message, ui) };
+  if guard.was_reentrant() || result != -1 || access_failed {
     return result;
   }
   if !handler.active.load(Ordering::Acquire) || !lease.as_ref().is_none_or(|lease| lease.policy_allowed()) {
     return result;
   }
-  let handled = catch_unwind(AssertUnwindSafe(|| unsafe {
-    if command_matches(message) {
+  let mut callback = || dispatch_post_original(handler, message);
+  let handled = handler.admission.with_admission(&mut callback);
+  if handled { 0 } else { result }
+}
+
+fn dispatch_post_original(handler: &ChatHandler, message: *const c_void) -> bool {
+  catch_unwind(AssertUnwindSafe(|| unsafe {
+    let Some(command) = parse_command(message) else {
+      return false;
+    };
+    if command.token == "andromeda" {
       handler.ui.request(UiRequest::OpenMainWindow);
       true
     } else {
-      false
+      matches!(
+        handler.commands.dispatch_normalized(&command.token, &command.arguments),
+        CommandDispatchOutcome::Consumed
+      )
     }
   }))
-  .unwrap_or(false);
-  if handled { 0 } else { result }
+  .unwrap_or(false)
 }
 
 struct ChatReentryGuard {
@@ -335,29 +421,34 @@ impl Drop for ChatReentryGuard {
   }
 }
 
-unsafe fn command_matches(message: *const c_void) -> bool {
+struct ParsedCommand {
+  token: String,
+  arguments: String
+}
+
+unsafe fn parse_command(message: *const c_void) -> Option<ParsedCommand> {
   if message.is_null() {
-    return false;
+    return None;
   }
   let mut header = [0u8; UTF8_STRING_HEADER_SIZE];
   if !unsafe { read_current(message as u64, &mut header) } {
-    return false;
+    return None;
   }
   let string_ptr = u64::from_le_bytes(header[0..8].try_into().unwrap());
   let buffer_size = i64::from_le_bytes(header[8..16].try_into().unwrap());
   let buffer_used = i64::from_le_bytes(header[16..24].try_into().unwrap());
   if string_ptr == 0 || buffer_size < 1 || buffer_used < 1 || buffer_used > buffer_size {
-    return false;
+    return None;
   }
   let Ok(buffer_used) = usize::try_from(buffer_used) else {
-    return false;
+    return None;
   };
   if buffer_used > MAX_COMMAND_PAYLOAD + 1 {
-    return false;
+    return None;
   }
   let mut bytes = [0u8; MAX_COMMAND_PAYLOAD + 1];
   if !unsafe { read_current(string_ptr, &mut bytes[..buffer_used]) } || bytes[buffer_used - 1] != 0 {
-    return false;
+    return None;
   }
   let payload = &bytes[..buffer_used - 1];
   if payload
@@ -365,20 +456,33 @@ unsafe fn command_matches(message: *const c_void) -> bool {
     .any(|byte| *byte == 0 || *byte == b'\r' || *byte == b'\n') ||
     std::str::from_utf8(payload).is_err()
   {
-    return false;
+    return None;
   }
-  if payload.len() < COMMAND.len() || !ascii_case_equal(&payload[..COMMAND.len()], COMMAND) {
-    return false;
+  if payload.first().copied() != Some(b'/') {
+    return None;
   }
-  payload.len() == COMMAND.len() || matches!(payload[COMMAND.len()], b' ' | b'\t')
-}
-
-fn ascii_case_equal(actual: &[u8], expected: &[u8]) -> bool {
-  actual.len() == expected.len() &&
-    actual
-      .iter()
-      .zip(expected)
-      .all(|(a, b)| a.to_ascii_lowercase() == b.to_ascii_lowercase())
+  let token_end = payload[1..]
+    .iter()
+    .position(|byte| matches!(*byte, b' ' | b'\t'))
+    .map_or(payload.len(), |offset| offset + 1);
+  let token = &payload[1..token_end];
+  if token.is_empty() || token.len() > andromeda_abi::commands::COMMANDS_MAX_TOKEN_LEN {
+    return None;
+  }
+  if token
+    .iter()
+    .any(|byte| !byte.is_ascii_alphanumeric() && *byte != b'_' && *byte != b'-')
+  {
+    return None;
+  }
+  let token = token.iter().map(|byte| byte.to_ascii_lowercase()).collect::<Vec<_>>();
+  let token = String::from_utf8(token).ok()?;
+  let arguments = if token_end == payload.len() {
+    String::new()
+  } else {
+    std::str::from_utf8(&payload[token_end + 1..]).ok()?.to_owned()
+  };
+  Some(ParsedCommand { token, arguments })
 }
 
 unsafe fn read_current(address: u64, output: &mut [u8]) -> bool {
@@ -402,6 +506,11 @@ unsafe fn read_current(address: u64, output: &mut [u8]) -> bool {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use andromeda_abi::{
+    AN_OK, AnStr,
+    commands::{AnCommandInvocationV1, AnCommandsV1}
+  };
+  use andromeda_common::adapters::SessionAccess;
   use andromeda_common::services::{CommonServices, CreateError, HookBackend, HookCreationBackend};
   use andromeda_ffxiv_api::native::bindings::{
     SHELL_COMMANDS_TRY_INVOKE_DEBUG_COMMAND_ENTRY, SHELL_COMMANDS_TRY_INVOKE_DEBUG_COMMAND_IR_SHA256,
@@ -428,8 +537,56 @@ mod tests {
   static MOCK_HANDLER: AtomicUsize = AtomicUsize::new(0);
   static MOCK_CANCEL_GROUP: Mutex<Option<HookGroup>> = Mutex::new(None);
   static TEST_LOCK: Mutex<()> = Mutex::new(());
+  static TEST_COMMANDS: OnceLock<Arc<CommandService>> = OnceLock::new();
 
   struct TestUi(AtomicUsize);
+
+  struct TestSessions;
+  impl SessionAccess for TestSessions {
+    fn validate(&self, _: *mut c_void) -> Result<u64, AnStatus> {
+      Ok(1)
+    }
+  }
+
+  fn test_commands() -> Arc<CommandService> {
+    TEST_COMMANDS
+      .get_or_init(|| CommandService::new(andromeda_native::support::Admission::new(), Arc::new(TestSessions)).unwrap())
+      .clone()
+  }
+
+  struct TestRuntimeAdmission {
+    gate: Admission
+  }
+
+  impl ChatRuntimeAdmission for TestRuntimeAdmission {
+    fn with_admission(&self, callback: &mut dyn FnMut() -> bool) -> bool {
+      let Ok(_guard) = self.gate.admit() else {
+        return false;
+      };
+      callback()
+    }
+  }
+
+  fn test_admission() -> Arc<TestRuntimeAdmission> {
+    Arc::new(TestRuntimeAdmission { gate: Admission::new() })
+  }
+
+  struct CommandCapture {
+    token: Mutex<Vec<u8>>,
+    arguments: Mutex<Vec<u8>>,
+    thread: Mutex<Option<std::thread::ThreadId>>
+  }
+
+  unsafe extern "C" fn capture_command(userdata: *mut c_void, invocation: *const AnCommandInvocationV1) -> AnStatus {
+    let capture = unsafe { &*(userdata as *const CommandCapture) };
+    let invocation = unsafe { &*invocation };
+    let token = unsafe { std::slice::from_raw_parts(invocation.token.ptr, invocation.token.len as usize) };
+    let arguments = unsafe { std::slice::from_raw_parts(invocation.arguments.ptr, invocation.arguments.len as usize) };
+    *capture.token.lock().unwrap() = token.to_vec();
+    *capture.arguments.lock().unwrap() = arguments.to_vec();
+    *capture.thread.lock().unwrap() = Some(std::thread::current().id());
+    AN_OK
+  }
 
   const TEST_ABI: AbiContract = AbiContract::new(
     CallingConvention::Win64,
@@ -554,11 +711,24 @@ mod tests {
   }
 
   fn handler(ui: Arc<TestUi>, active: Arc<AtomicBool>) -> ChatHandler {
+    handler_with_admission(ui, active, test_admission())
+  }
+
+  fn handler_with_admission(
+    ui: Arc<TestUi>,
+    active: Arc<AtomicBool>,
+    admission: Arc<TestRuntimeAdmission>
+  ) -> ChatHandler {
     ChatHandler {
+      original: mock_original,
+      original_ready: true,
       ui,
+      commands: test_commands(),
+      admission,
+      registration: None,
       access: None,
       active,
-      original: mock_original
+      test_access_failed: false
     }
   }
 
@@ -598,10 +768,15 @@ mod tests {
       calls: AtomicUsize::new(0)
     });
     let handler = Arc::new(ChatHandler {
+      original: mock_original,
+      original_ready: true,
       ui: ui.clone(),
+      commands: test_commands(),
+      admission: test_admission(),
+      registration: None,
       access: None,
       active: Arc::new(AtomicBool::new(true)),
-      original: mock_original
+      test_access_failed: false
     });
     assert!(registration.handler.set(Arc::clone(&handler)).is_ok());
     registrations.lock().unwrap().push(Arc::clone(&registration));
@@ -783,6 +958,83 @@ mod tests {
   }
 
   #[test]
+  fn parser_copies_canonical_token_and_exact_argument_tail() {
+    let _lock = TEST_LOCK.lock().unwrap();
+    let (message, payload) = make_message(b"/MiXeD\t  exact bytes: [a=b]  ");
+    let parsed = unsafe { parse_command(message.as_ptr().cast()) }.expect("valid command");
+    drop(payload);
+    assert_eq!(parsed.token, "mixed");
+    assert_eq!(parsed.arguments, "  exact bytes: [a=b]  ");
+  }
+
+  #[test]
+  fn generic_command_is_consumed_synchronously_with_copied_arguments() {
+    let _lock = TEST_LOCK.lock().unwrap();
+    reset();
+    let commands = CommandService::new(Admission::new(), Arc::new(TestSessions)).unwrap();
+    let context = 0x7a11usize as *mut c_void;
+    commands.bind_session(1, context as usize).unwrap();
+    assert_eq!(commands.activate_session(1), AN_OK);
+    let table = commands.interface_publication().provider.resolve(context).unwrap();
+    let table = unsafe { &*(table.as_ptr() as *const AnCommandsV1) };
+    let capture = Box::new(CommandCapture {
+      token: Mutex::new(Vec::new()),
+      arguments: Mutex::new(Vec::new()),
+      thread: Mutex::new(None)
+    });
+    let capture_pointer = (&*capture) as *const CommandCapture as *mut c_void;
+    let name = b"mixed";
+    let mut subscription = Default::default();
+    assert_eq!(
+      unsafe {
+        (table.register_command.unwrap())(
+          context,
+          AnStr {
+            ptr: name.as_ptr(),
+            len: name.len() as u64
+          },
+          Some(capture_command),
+          capture_pointer,
+          &mut subscription,
+          std::mem::size_of_val(&subscription) as u32
+        )
+      },
+      AN_OK
+    );
+    let sink = Arc::new(TestUi(AtomicUsize::new(0)));
+    let handler = ChatHandler {
+      original: mock_original,
+      original_ready: true,
+      ui: sink,
+      commands,
+      admission: test_admission(),
+      registration: None,
+      access: None,
+      active: Arc::new(AtomicBool::new(true)),
+      test_access_failed: false
+    };
+    let (message, payload) = make_message(b"/MiXeD\t  exact bytes: [a=b]  ");
+    assert_eq!(
+      unsafe {
+        dispatch_chat_command(
+          &handler,
+          std::ptr::null_mut(),
+          message.as_ptr().cast(),
+          std::ptr::null_mut()
+        )
+      },
+      0
+    );
+    drop(payload);
+    assert_eq!(*capture.token.lock().unwrap(), b"mixed");
+    assert_eq!(*capture.arguments.lock().unwrap(), b"  exact bytes: [a=b]  ");
+    assert_eq!(*capture.thread.lock().unwrap(), Some(std::thread::current().id()));
+    handler.commands.close_session(1);
+    assert_eq!(unsafe { (table.release.unwrap())(context, subscription) }, AN_OK);
+    drop(capture);
+  }
+
+  #[test]
   fn successful_bare_and_tab_commands_are_idempotent_and_ignore_args() {
     let _lock = TEST_LOCK.lock().unwrap();
     reset();
@@ -928,6 +1180,55 @@ mod tests {
   }
 
   #[test]
+  fn revoked_provider_forwards_unknown_command_without_plugin_dispatch() {
+    let _lock = TEST_LOCK.lock().unwrap();
+    reset();
+    let sink = Arc::new(TestUi(AtomicUsize::new(0)));
+    let admission = test_admission();
+    let handler = handler_with_admission(sink.clone(), Arc::new(AtomicBool::new(true)), admission.clone());
+    admission.gate.close();
+    let (message, payload) = make_message(b"/not_registered args");
+    assert_eq!(
+      unsafe {
+        dispatch_chat_command(
+          &handler,
+          std::ptr::null_mut(),
+          message.as_ptr().cast(),
+          std::ptr::null_mut()
+        )
+      },
+      -1
+    );
+    assert_eq!(MOCK_CALLS.load(Ordering::Acquire), 1);
+    assert_eq!(sink.0.load(Ordering::Acquire), 0);
+    assert!(!payload.is_empty());
+  }
+
+  #[test]
+  fn failed_hook_access_falls_back_to_original_once_without_callback() {
+    let _lock = TEST_LOCK.lock().unwrap();
+    reset();
+    let sink = Arc::new(TestUi(AtomicUsize::new(0)));
+    let mut handler = handler(sink.clone(), Arc::new(AtomicBool::new(true)));
+    handler.test_access_failed = true;
+    let (message, payload) = make_message(b"/andromeda");
+    assert_eq!(
+      unsafe {
+        dispatch_chat_command(
+          &handler,
+          std::ptr::null_mut(),
+          message.as_ptr().cast(),
+          std::ptr::null_mut()
+        )
+      },
+      -1
+    );
+    assert_eq!(MOCK_CALLS.load(Ordering::Acquire), 1);
+    assert_eq!(sink.0.load(Ordering::Acquire), 0);
+    assert!(!payload.is_empty());
+  }
+
+  #[test]
   fn unavailable_gate_does_not_invoke_installer_and_other_errors_propagate() {
     let _lock = TEST_LOCK.lock().unwrap();
     let calls = AtomicUsize::new(0);
@@ -1008,3 +1309,7 @@ mod tests {
     assert!(!payload.is_empty());
   }
 }
+
+#[cfg(all(test, target_arch = "x86_64", target_os = "windows"))]
+#[path = "chat/integration_tests.rs"]
+mod integration_tests;
