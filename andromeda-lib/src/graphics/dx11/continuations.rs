@@ -8,23 +8,37 @@ use std::{
   sync::Mutex
 };
 use windows::{
-  Win32::Graphics::Dxgi::{IDXGIFactory, IDXGIFactory2, IDXGISwapChain, IDXGISwapChain1},
+  Win32::Graphics::Dxgi::{
+    IDXGIFactory, IDXGIFactory2, IDXGISwapChain, IDXGISwapChain1, IDXGISwapChain3, IDXGISwapChain3_Vtbl
+  },
   core::HRESULT
 };
 
 use super::targets::find_dx11;
-use crate::exports::{CreateSwapChainFn, CreateSwapChainForHwndFn, Present1Fn, PresentFn, ResizeBuffersFn};
+use crate::exports::{
+  CreateSwapChainFn, CreateSwapChainForHwndFn, Present1Fn, PresentFn, ResizeBuffers1Fn, ResizeBuffersFn
+};
 
-pub(super) static HOOKED_PRESENT_SLOTS: Lazy<Mutex<HashSet<usize>>> = Lazy::new(|| Mutex::new(HashSet::new()));
-pub(super) static ORIGINAL_PRESENTS: Lazy<Mutex<HashMap<usize, PresentFn>>> = Lazy::new(|| Mutex::new(HashMap::new()));
-pub(super) static ORIGINAL_PRESENT1S: Lazy<Mutex<HashMap<usize, Present1Fn>>> =
+/// Generated windows-rs layout-derived slot.  The field offset is the ABI
+/// source of truth; the Windows x64 layout is slot 39.
+pub(crate) const RESIZE_BUFFERS1_SLOT: usize =
+  std::mem::offset_of!(IDXGISwapChain3_Vtbl, ResizeBuffers1) / std::mem::size_of::<usize>();
+const _: () = assert!(RESIZE_BUFFERS1_SLOT == 39);
+
+pub(crate) static HOOKED_PRESENT_SLOTS: Lazy<Mutex<HashSet<usize>>> = Lazy::new(|| Mutex::new(HashSet::new()));
+pub(crate) static ORIGINAL_PRESENTS: Lazy<Mutex<HashMap<usize, PresentFn>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+pub(crate) static ORIGINAL_PRESENT1S: Lazy<Mutex<HashMap<usize, Present1Fn>>> =
   Lazy::new(|| Mutex::new(HashMap::new()));
-pub(super) static ORIGINAL_RESIZES: Lazy<Mutex<HashMap<usize, ResizeBuffersFn>>> =
+pub(crate) static ENABLED_PRESENT1_SLOTS: Lazy<Mutex<HashSet<usize>>> = Lazy::new(|| Mutex::new(HashSet::new()));
+pub(crate) static FAILED_PRESENT1_SLOTS: Lazy<Mutex<HashSet<usize>>> = Lazy::new(|| Mutex::new(HashSet::new()));
+pub(crate) static ORIGINAL_RESIZES: Lazy<Mutex<HashMap<usize, ResizeBuffersFn>>> =
   Lazy::new(|| Mutex::new(HashMap::new()));
-pub(super) type ReleaseFn = unsafe extern "system" fn(*mut c_void) -> u32;
-pub(super) static ORIGINAL_RELEASES: Lazy<Mutex<HashMap<usize, ReleaseFn>>> = Lazy::new(|| Mutex::new(HashMap::new()));
-pub(super) static ENABLED_RELEASES: Lazy<Mutex<HashSet<usize>>> = Lazy::new(|| Mutex::new(HashSet::new()));
-pub(super) static HOOKED_RELEASE_VTABLES: Lazy<Mutex<HashSet<(usize, usize)>>> =
+pub(crate) static ORIGINAL_RESIZE1S: Lazy<Mutex<HashMap<usize, ResizeBuffers1Fn>>> =
+  Lazy::new(|| Mutex::new(HashMap::new()));
+pub(crate) type ReleaseFn = unsafe extern "system" fn(*mut c_void) -> u32;
+pub(crate) static ORIGINAL_RELEASES: Lazy<Mutex<HashMap<usize, ReleaseFn>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+pub(crate) static ENABLED_RELEASES: Lazy<Mutex<HashSet<usize>>> = Lazy::new(|| Mutex::new(HashSet::new()));
+pub(crate) static HOOKED_RELEASE_VTABLES: Lazy<Mutex<HashSet<(usize, usize)>>> =
   Lazy::new(|| Mutex::new(HashSet::new()));
 pub(super) static ORIGINAL_CREATE_SWAPCHAINS: Lazy<Mutex<HashMap<usize, CreateSwapChainFn>>> =
   Lazy::new(|| Mutex::new(HashMap::new()));
@@ -35,9 +49,22 @@ pub(super) static ORIGINAL_CREATE_SWAPCHAINS_BY_ADDRESS: Lazy<Mutex<HashMap<usiz
 pub(super) static ORIGINAL_CREATE_SWAPCHAINS_FOR_HWND_BY_ADDRESS: Lazy<
   Mutex<HashMap<usize, CreateSwapChainForHwndFn>>
 > = Lazy::new(|| Mutex::new(HashMap::new()));
-pub(super) static ENABLED_RESIZE_SLOTS: Lazy<Mutex<HashSet<usize>>> = Lazy::new(|| Mutex::new(HashSet::new()));
+pub(crate) static ENABLED_RESIZE_SLOTS: Lazy<Mutex<HashSet<usize>>> = Lazy::new(|| Mutex::new(HashSet::new()));
+pub(crate) static ENABLED_RESIZE1_SLOTS: Lazy<Mutex<HashSet<usize>>> = Lazy::new(|| Mutex::new(HashSet::new()));
 pub(super) static ENABLED_FACTORY_SLOTS: Lazy<Mutex<HashSet<usize>>> = Lazy::new(|| Mutex::new(HashSet::new()));
-pub(super) static HOOK_INSTALL_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+pub(crate) static HOOK_INSTALL_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+
+#[cfg(test)]
+mod tests {
+  use super::{IDXGISwapChain3_Vtbl, RESIZE_BUFFERS1_SLOT};
+
+  #[test]
+  fn resize_buffers1_slot_uses_generated_vtable_layout() {
+    let generated = std::mem::offset_of!(IDXGISwapChain3_Vtbl, ResizeBuffers1) / std::mem::size_of::<usize>();
+    assert_eq!(generated, RESIZE_BUFFERS1_SLOT);
+    assert_eq!(RESIZE_BUFFERS1_SLOT, 39);
+  }
+}
 
 thread_local! {
   static G_IN_DXGI_RUNTIME: Cell<bool> = const { Cell::new(false) };

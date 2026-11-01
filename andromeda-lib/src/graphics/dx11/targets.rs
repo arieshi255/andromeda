@@ -16,14 +16,19 @@ use windows_core::{IUnknown, Interface};
 
 use super::resources::ResizeGate;
 
+#[cfg(feature = "dx12")]
+use crate::graphics::dx12::QueueBinding;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Backend {
   DX11,
+  DX12,
   Vulkan
 }
 
 #[derive(Clone)]
 pub(crate) struct TargetMetadata {
+  pub(crate) backend: Backend,
   pub(crate) key: usize,
   pub(crate) hwnd: usize,
   pub(crate) generation: u64,
@@ -32,7 +37,9 @@ pub(crate) struct TargetMetadata {
   pub(crate) creation_ticket: u64,
   pub(crate) present: PresentFn,
   pub(crate) resize: Option<ResizeBuffersFn>,
-  pub(crate) gate: Arc<ResizeGate>
+  pub(crate) gate: Arc<ResizeGate>,
+  #[cfg(feature = "dx12")]
+  pub(crate) dx12_queue: Option<Arc<QueueBinding>>
 }
 
 static TARGETS: OnceLock<Mutex<Vec<TargetMetadata>>> = OnceLock::new();
@@ -54,6 +61,10 @@ fn releases_in_progress() -> &'static Mutex<Vec<(usize, usize)>> {
 
 pub(crate) fn next_swapchain_creation_ticket() -> u64 {
   NEXT_CREATION_TICKET.fetch_add(1, Ordering::Relaxed)
+}
+
+pub(crate) fn next_target_generation() -> u64 {
+  NEXT_GENERATION.fetch_add(1, Ordering::Relaxed)
 }
 
 pub(crate) fn mark_release_in_progress(key: usize, release_vtable: usize) {
@@ -93,6 +104,7 @@ pub(crate) fn dx11_device_identity(device: &ID3D11Device) -> usize {
 }
 
 pub(crate) fn register_swapchain(meta: TargetMetadata) {
+  let mut retired = Vec::new();
   if let Ok(mut targets) = registry().lock() {
     if let Some(old) = targets.iter_mut().find(|old| old.key == meta.key) {
       if !release_in_progress(meta.key, meta.release_vtable) &&
@@ -101,18 +113,26 @@ pub(crate) fn register_swapchain(meta: TargetMetadata) {
         old.hwnd == meta.hwnd
       {
         let gate = Arc::clone(&old.gate);
-        let generation = old.generation;
-        *old = TargetMetadata {
-          generation,
-          gate,
-          ..meta
-        };
+        let generation = (meta.generation != 0)
+          .then_some(meta.generation)
+          .unwrap_or(old.generation);
+        retired.push(std::mem::replace(
+          old,
+          TargetMetadata {
+            generation,
+            gate,
+            ..meta
+          }
+        ));
       } else {
         queue_retirement(old.key, old.generation);
-        *old = TargetMetadata {
-          generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
-          ..meta
-        };
+        retired.push(std::mem::replace(
+          old,
+          TargetMetadata {
+            generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
+            ..meta
+          }
+        ));
       }
     } else {
       targets.push(TargetMetadata {
@@ -121,14 +141,35 @@ pub(crate) fn register_swapchain(meta: TargetMetadata) {
       });
     }
   }
+  drop(retired);
 }
 pub(crate) fn find_dx11(key: usize) -> Option<TargetMetadata> {
-  registry().lock().ok()?.iter().find(|meta| meta.key == key).cloned()
+  registry()
+    .lock()
+    .ok()?
+    .iter()
+    .filter(|target| target.backend == Backend::DX11)
+    .find(|meta| meta.key == key && meta.backend == Backend::DX11)
+    .cloned()
+}
+
+#[cfg(feature = "dx12")]
+pub(crate) fn find_dx12(key: usize) -> Option<TargetMetadata> {
+  registry()
+    .lock()
+    .ok()?
+    .iter()
+    .filter(|target| target.backend == Backend::DX12)
+    .find(|meta| meta.key == key && meta.backend == Backend::DX12)
+    .cloned()
 }
 pub(crate) fn unique_dx11_target(hwnd: usize) -> Option<usize> {
   let targets = registry().lock().ok()?;
   let mut result = None;
-  for target in targets.iter().filter(|target| target.hwnd == hwnd) {
+  for target in targets
+    .iter()
+    .filter(|target| target.backend == Backend::DX11 && target.hwnd == hwnd)
+  {
     if result.is_some() {
       return None;
     }
@@ -142,31 +183,37 @@ pub(crate) fn unique_dx11_target(hwnd: usize) -> Option<usize> {
 /// deleting a replacement that reused the same raw address. The Present-thread
 /// TLS host consumes the queued generation on its next Present.
 pub(crate) fn retire_swapchain(key: usize, release_vtable: usize, expected_generation: u64) {
+  let mut retired = None;
   if let Ok(mut targets) = registry().lock() {
     if let Some(index) = targets.iter().position(|target| {
       target.key == key && target.release_vtable == release_vtable && target.generation == expected_generation
     }) {
       let target = targets.remove(index);
       queue_retirement(target.key, target.generation);
+      retired = Some(target);
     }
   }
+  drop(retired);
 }
 
 /// Lifecycle callback for WM_NCDESTROY (or an equivalent host notification).
 /// It removes every chain bound to the HWND and never drops UI state from the
 /// calling thread.
 pub(crate) fn retire_window(hwnd: usize) {
+  let mut retired = Vec::new();
   if let Ok(mut targets) = registry().lock() {
     let mut index = 0;
     while index < targets.len() {
       if targets[index].hwnd == hwnd {
         let target = targets.remove(index);
         queue_retirement(target.key, target.generation);
+        retired.push(target);
       } else {
         index += 1;
       }
     }
   }
+  drop(retired);
 }
 
 pub(crate) fn thread_host_needs_retirement(key: usize, generation: u64) -> bool {
@@ -186,11 +233,12 @@ pub(crate) fn acknowledge_thread_host_retirement(key: usize, generation: u64) {
 /// process.  Prefer the foreground candidate; otherwise accept a sole
 /// candidate.  This deliberately returns `None` for ambiguous windows rather
 /// than attaching the overlay to whichever swap chain was registered first.
-pub fn candidate_dx11_target() -> Option<(usize, usize)> {
+pub(crate) fn candidate_target(backend: Backend) -> Option<(usize, usize)> {
   let dead_windows = registry()
     .lock()
     .ok()?
     .iter()
+    .filter(|target| target.backend == backend)
     .filter_map(|target| {
       let hwnd = HWND(target.hwnd as _);
       let mut owner_pid = 0;
@@ -207,6 +255,7 @@ pub fn candidate_dx11_target() -> Option<(usize, usize)> {
   let process = unsafe { GetCurrentProcessId() };
   let mut hwnds = targets
     .iter()
+    .filter(|target| target.backend == backend)
     .filter_map(|target| {
       let hwnd = HWND(target.hwnd as _);
       let top = unsafe { GetAncestor(hwnd, GA_ROOT) };
@@ -229,7 +278,9 @@ pub fn candidate_dx11_target() -> Option<(usize, usize)> {
     debug!("skipping overlay target selection: multiple visible top-level game windows are ambiguous");
     return None;
   };
-  let mut matching = targets.iter().filter(|target| target.hwnd == hwnd);
+  let mut matching = targets
+    .iter()
+    .filter(|target| target.backend == backend && target.hwnd == hwnd);
   let target = matching.next()?;
   if matching.next().is_some() {
     debug!("skipping overlay target selection: multiple swap chains belong to one game window");
@@ -237,6 +288,15 @@ pub fn candidate_dx11_target() -> Option<(usize, usize)> {
   } else {
     Some((hwnd, target.key))
   }
+}
+
+pub(crate) fn candidate_dx11_target() -> Option<(usize, usize)> {
+  candidate_target(Backend::DX11)
+}
+
+#[cfg(feature = "dx12")]
+pub(crate) fn candidate_dx12_target() -> Option<(usize, usize)> {
+  candidate_target(Backend::DX12)
 }
 
 /// A Present lease prevents ResizeBuffers from racing a frame that still owns
@@ -272,6 +332,7 @@ mod tests {
     let gate_a = Arc::new(ResizeGate::new());
     let gate_b = Arc::new(ResizeGate::new());
     register_swapchain(TargetMetadata {
+      backend: Backend::DX11,
       key: 0xA11,
       hwnd: 0xCAFE,
       generation: 0,
@@ -280,9 +341,12 @@ mod tests {
       creation_ticket: 1,
       present: metadata_present,
       resize: Some(metadata_resize),
-      gate: gate_a
+      gate: gate_a,
+      #[cfg(feature = "dx12")]
+      dx12_queue: None
     });
     register_swapchain(TargetMetadata {
+      backend: Backend::DX11,
       key: 0xB22,
       hwnd: 0xBABE,
       generation: 0,
@@ -291,7 +355,9 @@ mod tests {
       creation_ticket: 2,
       present: metadata_present,
       resize: Some(metadata_resize),
-      gate: gate_b
+      gate: gate_b,
+      #[cfg(feature = "dx12")]
+      dx12_queue: None
     });
     let a = find_dx11(0xA11).expect("chain A metadata");
     let b = find_dx11(0xB22).expect("chain B metadata");
@@ -304,6 +370,7 @@ mod tests {
   fn lifecycle_retire_removes_destroyed_chain_and_advances_device_generation() {
     let key = 0xD00D;
     register_swapchain(TargetMetadata {
+      backend: Backend::DX11,
       key,
       hwnd: 0xD00E,
       generation: 0,
@@ -312,10 +379,13 @@ mod tests {
       creation_ticket: 3,
       present: metadata_present,
       resize: Some(metadata_resize),
-      gate: Arc::new(ResizeGate::new())
+      gate: Arc::new(ResizeGate::new()),
+      #[cfg(feature = "dx12")]
+      dx12_queue: None
     });
     let first = find_dx11(key).expect("initial chain metadata");
     register_swapchain(TargetMetadata {
+      backend: Backend::DX11,
       key,
       hwnd: 0xD00E,
       generation: 0,
@@ -324,7 +394,9 @@ mod tests {
       creation_ticket: 4,
       present: metadata_present,
       resize: Some(metadata_resize),
-      gate: Arc::new(ResizeGate::new())
+      gate: Arc::new(ResizeGate::new()),
+      #[cfg(feature = "dx12")]
+      dx12_queue: None
     });
     let replacement = find_dx11(key).expect("replacement chain metadata");
     assert_ne!(first.generation, replacement.generation);
@@ -345,6 +417,7 @@ mod tests {
     let key = 0xE00D;
     let release_vtable = 0xE1;
     register_swapchain(TargetMetadata {
+      backend: Backend::DX11,
       key,
       hwnd: 0xE00E,
       generation: 0,
@@ -353,7 +426,9 @@ mod tests {
       creation_ticket: 5,
       present: metadata_present,
       resize: Some(metadata_resize),
-      gate: Arc::new(ResizeGate::new())
+      gate: Arc::new(ResizeGate::new()),
+      #[cfg(feature = "dx12")]
+      dx12_queue: None
     });
     let old = find_dx11(key).expect("original metadata");
 
@@ -362,6 +437,7 @@ mod tests {
     // generation, while the expected-generation check protects it below.
     mark_release_in_progress(key, release_vtable);
     register_swapchain(TargetMetadata {
+      backend: Backend::DX11,
       key,
       hwnd: 0xE00E,
       generation: 0,
@@ -370,7 +446,9 @@ mod tests {
       creation_ticket: 6,
       present: metadata_present,
       resize: Some(metadata_resize),
-      gate: Arc::new(ResizeGate::new())
+      gate: Arc::new(ResizeGate::new()),
+      #[cfg(feature = "dx12")]
+      dx12_queue: None
     });
     let replacement = find_dx11(key).expect("replacement metadata");
     unmark_release_in_progress(key, release_vtable);

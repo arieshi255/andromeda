@@ -2,7 +2,7 @@ use super::{
   OverlayPresentGuard, dxgi_present1_hook, forward_present, forward_resize, immutable_create_swapchain_continuation
 };
 use crate::graphics::dx11::{
-  ResizeBegin, ResizeGate, TargetMetadata, dx11_device_identity, find_dx11, next_swapchain_creation_ticket,
+  Backend, ResizeBegin, ResizeGate, TargetMetadata, dx11_device_identity, find_dx11, next_swapchain_creation_ticket,
   register_swapchain
 };
 use std::ffi::c_void;
@@ -267,6 +267,7 @@ fn warp_swapchain_resize_destroy_recreate_retires_metadata() {
       .expect("release registry")
       .insert(release_slot, original_release);
     register_swapchain(TargetMetadata {
+      backend: Backend::DX11,
       key,
       hwnd: hwnd.0 as usize,
       generation: 0,
@@ -275,7 +276,9 @@ fn warp_swapchain_resize_destroy_recreate_retires_metadata() {
       creation_ticket: next_swapchain_creation_ticket(),
       present: original_present,
       resize: Some(original_resize),
-      gate: Arc::new(ResizeGate::new())
+      gate: Arc::new(ResizeGate::new()),
+      #[cfg(feature = "dx12")]
+      dx12_queue: None
     });
     let generation = find_dx11(key).expect("created swapchain metadata").generation;
     (swapchain, device, context, key, generation)

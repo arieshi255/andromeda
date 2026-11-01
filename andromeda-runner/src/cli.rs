@@ -1,6 +1,12 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Backend {
+  Dx11,
+  Dx12
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FrameworkMode {
   DefaultNeighbor,
@@ -10,6 +16,7 @@ pub enum FrameworkMode {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Options {
+  pub backend: Backend,
   pub framework: FrameworkMode,
   pub frames: Option<u32>,
   pub fixed_dt: Option<f64>,
@@ -32,6 +39,7 @@ where
   I: IntoIterator<Item = OsString>
 {
   let mut framework = FrameworkMode::DefaultNeighbor;
+  let mut backend = Backend::Dx11;
   let mut frames = None;
   let mut fixed_dt = None;
   let mut width = DEFAULT_WIDTH;
@@ -48,6 +56,16 @@ where
         return Err(String::from("--standalone conflicts with --framework"));
       }
       framework = FrameworkMode::Standalone;
+      continue;
+    }
+
+    if arg == "--backend" {
+      let value = required_value("--backend", &mut iter)?;
+      backend = match value.to_str() {
+        Some("dx11") => Backend::Dx11,
+        Some("dx12") => Backend::Dx12,
+        _ => return Err(String::from("--backend must be dx11 or dx12"))
+      };
       continue;
     }
 
@@ -83,6 +101,7 @@ where
   }
 
   Ok(ParseResult::Run(Options {
+    backend,
     framework,
     frames,
     fixed_dt,
@@ -131,12 +150,12 @@ fn parse_dimension(name: &str, value: &OsString) -> Result<u32, String> {
 }
 
 pub fn help() -> &'static str {
-  "Usage: andromeda-runner [--standalone | --framework PATH] [--frames N] [--fixed-dt SECONDS] [--width N] [--height N]\n\n  --standalone       render without loading the neighboring payload\n  --framework PATH   load a specific full-path payload\n  --frames N         render exactly N submitted frames\n  --fixed-dt SECONDS use a positive finite animation step\n  --width N          positive window width, at most 8192\n  --height N         positive window height, at most 8192\n  --help             print this help"
+  "Usage: andromeda-runner [--backend dx11|dx12] [--standalone | --framework PATH] [--frames N] [--fixed-dt SECONDS] [--width N] [--height N]\n\n  --backend dx11|dx12 select the native rendering backend (default: dx11)\n  --standalone       render without loading the neighboring payload\n  --framework PATH   load a specific full-path payload\n  --frames N         render exactly N submitted frames\n  --fixed-dt SECONDS use a positive finite animation step\n  --width N          positive window width, at most 8192\n  --height N         positive window height, at most 8192\n  --help             print this help"
 }
 
 #[cfg(test)]
 mod tests {
-  use super::{FrameworkMode, Options, ParseResult, parse};
+  use super::{Backend, FrameworkMode, Options, ParseResult, parse};
   use std::ffi::OsString;
   use std::path::PathBuf;
 
@@ -149,6 +168,7 @@ mod tests {
     assert_eq!(
       parse(args(&["runner"])).unwrap(),
       ParseResult::Run(Options {
+        backend: Backend::Dx11,
         framework: FrameworkMode::DefaultNeighbor,
         frames: None,
         fixed_dt: None,
@@ -165,6 +185,41 @@ mod tests {
   }
 
   #[test]
+  fn explicit_backend_is_selected_without_changing_other_options() {
+    assert_eq!(
+      parse(args(&[
+        "runner",
+        "--backend",
+        "dx12",
+        "--standalone",
+        "--frames",
+        "3",
+        "--fixed-dt",
+        "0.25"
+      ]))
+      .unwrap(),
+      ParseResult::Run(Options {
+        backend: Backend::Dx12,
+        framework: FrameworkMode::Standalone,
+        frames: Some(3),
+        fixed_dt: Some(0.25),
+        width: 1280,
+        height: 720
+      })
+    );
+  }
+
+  #[test]
+  fn unknown_backend_is_rejected() {
+    assert!(parse(args(&["runner", "--backend", "vulkan"])).is_err());
+  }
+
+  #[test]
+  fn missing_backend_value_is_rejected() {
+    assert!(parse(args(&["runner", "--backend"])).is_err());
+  }
+
+  #[test]
   fn unicode_framework_path_is_preserved() {
     let result = parse(vec![
       OsString::from("runner"),
@@ -175,6 +230,7 @@ mod tests {
     assert_eq!(
       result,
       ParseResult::Run(Options {
+        backend: Backend::Dx11,
         framework: FrameworkMode::Explicit(PathBuf::from("测试/andromeda.dll")),
         frames: None,
         fixed_dt: None,

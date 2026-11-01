@@ -123,7 +123,7 @@ pub(crate) unsafe extern "system" fn d3d11_create_device_and_swapchain_hook(
     .d3d11_create_device_and_sc
     .get()
     .expect("orig D3D11CreateDeviceAndSwapChain missing");
-  if ProbeScope::active() {
+  if ProbeScope::active() || crate::graphics::creation_scope_active() {
     return orig(
       p_adapter,
       driver_type,
@@ -139,7 +139,7 @@ pub(crate) unsafe extern "system" fn d3d11_create_device_and_swapchain_hook(
       pp_immediate_context
     );
   }
-  let handoff = CreationGuard::enter(pp_swap_chain.cast());
+  let handoff = CreationGuard::enter_with_device(pp_swap_chain.cast(), std::ptr::null_mut());
   let hr = orig(
     p_adapter,
     driver_type,
@@ -339,7 +339,7 @@ pub(crate) unsafe extern "system" fn dxgi_create_factory_hook(
     .expect("orig CreateFactory not found");
   let hr = unsafe { orig(riid, pp_factory) };
 
-  if !ProbeScope::active() && hr.is_ok() && !pp_factory.is_null() {
+  if !ProbeScope::active() && !crate::graphics::creation_scope_active() && hr.is_ok() && !pp_factory.is_null() {
     let factory = *pp_factory as *mut IDXGIFactory;
     info!("[HOOK] Factory created - waiting for swapchain");
     match unsafe { install_dxgi_factory_hooks(factory) } {
@@ -364,7 +364,7 @@ pub(crate) unsafe extern "system" fn dxgi_create_factory1_hook(
     .expect("orig CreateFactory1 not found");
   let hr = unsafe { orig(riid, pp_factory) };
 
-  if !ProbeScope::active() && hr.is_ok() && !pp_factory.is_null() {
+  if !ProbeScope::active() && !crate::graphics::creation_scope_active() && hr.is_ok() && !pp_factory.is_null() {
     let factory = *pp_factory as *mut IDXGIFactory;
     info!("[HOOK] Factory created - waiting for swapchain");
     match unsafe { install_dxgi_factory_hooks(factory) } {
@@ -390,7 +390,7 @@ pub(crate) unsafe extern "system" fn dxgi_create_factory2_hook(
     .expect("orig CreateFactory2 not found");
   let hr = unsafe { orig(flags, riid, pp_factory) };
 
-  if !ProbeScope::active() && hr.is_ok() && !pp_factory.is_null() {
+  if !ProbeScope::active() && !crate::graphics::creation_scope_active() && hr.is_ok() && !pp_factory.is_null() {
     let factory = *pp_factory as *mut IDXGIFactory;
     info!("[HOOK] Factory created - waiting for swapchain");
     match unsafe { install_dxgi_factory_hooks(factory) } {

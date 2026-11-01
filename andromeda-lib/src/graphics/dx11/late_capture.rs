@@ -45,11 +45,12 @@ use windows::{
 use windows_core::Interface;
 
 use super::{
-  continuations::{ORIGINAL_PRESENT1S, ORIGINAL_PRESENTS},
+  continuations::{ENABLED_PRESENT1_SLOTS, FAILED_PRESENT1_SLOTS, ORIGINAL_PRESENT1S, ORIGINAL_PRESENTS},
   factory_hooks::DX11_HOOKS,
   swapchain_hooks::{dxgi_present_hook, dxgi_present1_hook}
 };
 use crate::exports::{Present1Fn, PresentFn};
+use crate::hooks::{enable_vtable_method_native, format_native_hook_error, hook_vtable_method};
 
 const LATE_IDLE: u8 = 0;
 const LATE_PROBING: u8 = 1;
@@ -96,6 +97,96 @@ pub(super) struct ProbeAddresses {
 struct CandidateReservation {
   address: usize,
   trampoline: usize
+}
+
+pub(crate) struct Present1HookInstall {
+  pub(crate) original: Present1Fn,
+  pub(crate) trampoline: Option<usize>
+}
+
+fn ensure_present1_registry<FCreate, FEnable>(
+  address: usize,
+  actual_address: usize,
+  create: FCreate,
+  enable: FEnable
+) -> Result<Present1HookInstall, String>
+where
+  FCreate: FnOnce() -> Result<(Present1Fn, usize), String>,
+  FEnable: FnOnce() -> Result<(), min_hook_rs::HookError>
+{
+  if FAILED_PRESENT1_SLOTS
+    .lock()
+    .map_err(|_| "Present1 failed registry poisoned".to_string())?
+    .contains(&address)
+  {
+    return Err(format!(
+      "Present1 implementation {address:#x} is permanently failed-resident"
+    ));
+  }
+  if actual_address != address {
+    return Err(format!(
+      "Present1 vtable address mismatch: expected {address:#x}, observed {actual_address:#x}"
+    ));
+  }
+
+  let existing = ORIGINAL_PRESENT1S
+    .lock()
+    .map_err(|_| "Present1 original registry poisoned".to_string())?
+    .get(&address)
+    .copied();
+  let (original, trampoline) = if let Some(original) = existing {
+    (original, None)
+  } else {
+    let (original, trampoline) = create()?;
+    ORIGINAL_PRESENT1S
+      .lock()
+      .map_err(|_| "Present1 original registry poisoned".to_string())?
+      .insert(address, original);
+    (original, Some(trampoline))
+  };
+
+  let enabled = ENABLED_PRESENT1_SLOTS
+    .lock()
+    .map_err(|_| "Present1 enabled registry poisoned".to_string())?
+    .contains(&address);
+  if !enabled {
+    let enable_result = enable();
+    match enable_result {
+      Ok(()) => {
+        ENABLED_PRESENT1_SLOTS
+          .lock()
+          .map_err(|_| "Present1 enabled registry poisoned".to_string())?
+          .insert(address);
+      }
+      Err(error) => {
+        FAILED_PRESENT1_SLOTS
+          .lock()
+          .map_err(|_| "Present1 failed registry poisoned".to_string())?
+          .insert(address);
+        return Err(format_native_hook_error("enable", address, 22, error));
+      }
+    }
+  }
+  Ok(Present1HookInstall { original, trampoline })
+}
+
+/// Ensure the shared Present1 detour has one immutable continuation and one
+/// published enable decision.  Callers hold HOOK_INSTALL_LOCK.
+pub(crate) unsafe fn ensure_present1_hook(
+  vtable: *mut *mut c_void,
+  address: usize
+) -> Result<Present1HookInstall, String> {
+  let actual_address = *vtable.add(22) as usize;
+  ensure_present1_registry(
+    address,
+    actual_address,
+    || {
+      let trampoline = unsafe { hook_vtable_method(vtable, 22, dxgi_present1_hook as *mut c_void) }?;
+      let original: Present1Fn = unsafe { std::mem::transmute(trampoline) };
+      Ok((original, trampoline as usize))
+    },
+    || unsafe { enable_vtable_method_native(vtable, 22) }
+  )
 }
 
 static LATE_STATE: AtomicU8 = AtomicU8::new(LATE_IDLE);
@@ -371,7 +462,7 @@ fn arm_candidate_hooks(addresses: ProbeAddresses) -> Result<(), String> {
   if !present_already {
     let trampoline =
       unsafe { min_hook_rs::create_hook(addresses.present as *mut c_void, dxgi_present_hook as *mut c_void) }
-        .map_err(|_| "failed to create candidate Present hook".to_string())?;
+        .map_err(|error| format_native_hook_error("create", addresses.present, 8, error))?;
     let original: PresentFn = unsafe { std::mem::transmute(trampoline) };
     ORIGINAL_PRESENTS
       .lock()
@@ -382,32 +473,36 @@ fn arm_candidate_hooks(addresses: ProbeAddresses) -> Result<(), String> {
       trampoline: trampoline as usize
     });
     unsafe { min_hook_rs::enable_hook(addresses.present as *mut c_void) }
-      .map_err(|_| "failed to enable candidate Present hook".to_string())?;
+      .map_err(|error| format_native_hook_error("enable", addresses.present, 8, error))?;
     super::continuations::HOOKED_PRESENT_SLOTS
       .lock()
       .map_err(|_| "Present hook registry poisoned".to_string())?
       .insert(addresses.present);
   }
   if let Some(address) = addresses.present1 {
-    let present1_already = ORIGINAL_PRESENT1S
-      .lock()
-      .map_err(|_| "Present1 registry poisoned".to_string())?
-      .contains_key(&address);
-    if !present1_already {
-      let trampoline = unsafe { min_hook_rs::create_hook(address as *mut c_void, dxgi_present1_hook as *mut c_void) }
-        .map_err(|_| "failed to create candidate Present1 hook".to_string())?;
-      let original: Present1Fn = unsafe { std::mem::transmute(trampoline) };
-      ORIGINAL_PRESENT1S
-        .lock()
-        .map_err(|_| "Present1 registry poisoned".to_string())?
-        .insert(address, original);
-      reservations.push(CandidateReservation {
-        address,
-        trampoline: trampoline as usize
-      });
-      unsafe { min_hook_rs::enable_hook(address as *mut c_void) }
-        .map_err(|_| "failed to enable candidate Present1 hook".to_string())?;
+    // The address was read from this exact IDXGISwapChain1 vtable while the
+    // probe identity was alive. `arm_candidate_hooks` receives no interface,
+    // so use the address-backed native hook path and let the shared registry
+    // enforce identity.
+    let install = ensure_present1_registry(
+      address,
+      address,
+      || {
+        let trampoline = unsafe { min_hook_rs::create_hook(address as *mut c_void, dxgi_present1_hook as *mut c_void) }
+          .map_err(|error| format_native_hook_error("create", address, 22, error))?;
+        let original: Present1Fn = unsafe { std::mem::transmute(trampoline) };
+        Ok((original, trampoline as usize))
+      },
+      || unsafe { min_hook_rs::enable_hook(address as *mut c_void) }
+    )?;
+    if let Some(trampoline) = install.trampoline {
+      reservations.push(CandidateReservation { address, trampoline });
     }
+    info!(
+      "DX11 late probe Present1 decision: address={address:#x} original={:#x} created={} enabled_registry=true",
+      install.original as usize,
+      install.trampoline.is_some()
+    );
   }
   Ok(())
 }
@@ -583,13 +678,107 @@ pub(super) unsafe fn adopt_unknown_swapchain(this: *mut IDXGISwapChain) -> Adopt
 #[cfg(test)]
 mod tests {
   use super::{
-    ADOPTIONS, AdoptionOutcome, AdoptionReservation, AdoptionState, FailedAdoption, ProbeScope, RESERVE_BEFORE_CLAIM,
+    ADOPTIONS, AdoptionOutcome, AdoptionReservation, AdoptionState, ENABLED_PRESENT1_SLOTS, FAILED_PRESENT1_SLOTS,
+    FailedAdoption, ORIGINAL_PRESENT1S, ProbeScope, RESERVE_BEFORE_CLAIM, ensure_present1_registry,
     record_failed_adoption, release_adoption, reserve_adoption
   };
+  use crate::exports::Present1Fn;
   use std::sync::{
     Arc, Barrier,
     atomic::{AtomicUsize, Ordering}
   };
+  use windows::Win32::Graphics::Dxgi::{DXGI_PRESENT_PARAMETERS, IDXGISwapChain1};
+  use windows_core::HRESULT;
+
+  unsafe extern "system" fn test_present1(
+    _this: *mut IDXGISwapChain1,
+    _sync_interval: u32,
+    _flags: u32,
+    _parameters: *const DXGI_PRESENT_PARAMETERS
+  ) -> HRESULT {
+    HRESULT(0)
+  }
+
+  #[test]
+  fn present1_probe_arm_and_dx12_reuse_publish_once() {
+    let _install = super::super::continuations::HOOK_INSTALL_LOCK.lock().unwrap();
+    let address = 0xE101usize;
+    ORIGINAL_PRESENT1S.lock().unwrap().remove(&address);
+    ENABLED_PRESENT1_SLOTS.lock().unwrap().remove(&address);
+    FAILED_PRESENT1_SLOTS.lock().unwrap().remove(&address);
+    let creates = Arc::new(AtomicUsize::new(0));
+    let enables = Arc::new(AtomicUsize::new(0));
+    let original: Present1Fn = test_present1;
+    let first = ensure_present1_registry(
+      address,
+      address,
+      {
+        let creates = Arc::clone(&creates);
+        move || {
+          creates.fetch_add(1, Ordering::Relaxed);
+          Ok((original, 0xE102))
+        }
+      },
+      {
+        let enables = Arc::clone(&enables);
+        move || {
+          enables.fetch_add(1, Ordering::Relaxed);
+          Ok(())
+        }
+      }
+    )
+    .expect("probe Present1 arm");
+    let second = ensure_present1_registry(
+      address,
+      address,
+      || -> Result<(Present1Fn, usize), String> { panic!("DX12 reuse created a second Present1 hook") },
+      || -> Result<(), min_hook_rs::HookError> { panic!("DX12 reuse enabled Present1 twice") }
+    )
+    .expect("DX12 Present1 reuse");
+    assert_eq!(creates.load(Ordering::Relaxed), 1);
+    assert_eq!(enables.load(Ordering::Relaxed), 1);
+    assert_eq!(first.original as usize, original as usize);
+    assert_eq!(second.original as usize, original as usize);
+    assert!(ENABLED_PRESENT1_SLOTS.lock().unwrap().contains(&address));
+    ORIGINAL_PRESENT1S.lock().unwrap().remove(&address);
+    ENABLED_PRESENT1_SLOTS.lock().unwrap().remove(&address);
+    FAILED_PRESENT1_SLOTS.lock().unwrap().remove(&address);
+  }
+
+  #[test]
+  fn present1_enabled_error_is_failed_resident_without_retry() {
+    let _install = super::super::continuations::HOOK_INSTALL_LOCK.lock().unwrap();
+    let address = 0xE201usize;
+    let original: Present1Fn = test_present1;
+    ORIGINAL_PRESENT1S.lock().unwrap().insert(address, original);
+    ENABLED_PRESENT1_SLOTS.lock().unwrap().remove(&address);
+    FAILED_PRESENT1_SLOTS.lock().unwrap().remove(&address);
+    let result = ensure_present1_registry(
+      address,
+      address,
+      || -> Result<(Present1Fn, usize), String> { panic!("owned Present1 original was recreated") },
+      || Err(min_hook_rs::HookError::Enabled)
+    );
+    let error = result.err().expect("ambiguous enabled state must fail resident");
+    assert!(error.contains("Enabled"));
+    assert!(error.contains("code=5"));
+    assert!(!ENABLED_PRESENT1_SLOTS.lock().unwrap().contains(&address));
+    assert!(FAILED_PRESENT1_SLOTS.lock().unwrap().contains(&address));
+    let retry = ensure_present1_registry(
+      address,
+      address,
+      || -> Result<(Present1Fn, usize), String> { panic!("failed-resident Present1 hook was retried") },
+      || -> Result<(), min_hook_rs::HookError> { panic!("failed-resident Present1 enable was retried") }
+    );
+    assert!(retry.err().is_some_and(|error| error.contains("failed-resident")));
+    assert_eq!(
+      ORIGINAL_PRESENT1S.lock().unwrap().get(&address).copied().unwrap() as usize,
+      original as usize
+    );
+    ORIGINAL_PRESENT1S.lock().unwrap().remove(&address);
+    ENABLED_PRESENT1_SLOTS.lock().unwrap().remove(&address);
+    FAILED_PRESENT1_SLOTS.lock().unwrap().remove(&address);
+  }
 
   #[test]
   fn probe_scope_nested_and_unwind_cleanup() {

@@ -17,6 +17,16 @@ pub(crate) type Present1Fn = unsafe extern "system" fn(
 ) -> HRESULT;
 pub(crate) type ResizeBuffersFn =
   unsafe extern "system" fn(*mut windows::Win32::Graphics::Dxgi::IDXGISwapChain, u32, u32, u32, u32, u32) -> HRESULT;
+pub(crate) type ResizeBuffers1Fn = unsafe extern "system" fn(
+  *mut windows::Win32::Graphics::Dxgi::IDXGISwapChain3,
+  u32,
+  u32,
+  u32,
+  u32,
+  u32,
+  *const u32,
+  *const *mut c_void
+) -> HRESULT;
 pub(crate) type CreateSwapChainFn = unsafe extern "system" fn(
   *mut IDXGIFactory,
   *mut IUnknown,

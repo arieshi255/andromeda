@@ -10,8 +10,10 @@ use std::{
   ffi::c_void,
   rc::Rc
 };
+#[cfg(feature = "dx12")]
+use windows::Win32::Graphics::Direct3D12::{ID3D12CommandQueue, ID3D12Device};
 use windows::Win32::Graphics::Dxgi::IDXGISwapChain;
-use windows_core::{HRESULT, Interface};
+use windows_core::{HRESULT, IUnknown, Interface};
 
 use super::{swapchain_hooks, targets::next_swapchain_creation_ticket};
 
@@ -20,6 +22,7 @@ struct CreationNode {
   output_slot: usize,
   raw_result: Option<usize>,
   owned_result: Option<IDXGISwapChain>,
+  device: Option<IUnknown>,
   children: Vec<Rc<RefCell<CreationNode>>>
 }
 
@@ -31,14 +34,16 @@ pub(super) struct CreationGuard {
 
 struct PendingHandoff {
   swapchain: IDXGISwapChain,
-  creation_ticket: u64
+  creation_ticket: u64,
+  device: Option<IUnknown>
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SelectionKey {
   output_slot: usize,
   raw_result: usize,
-  path: Vec<usize>
+  path: Vec<usize>,
+  queue_lineage: Option<(usize, usize)>
 }
 
 thread_local! {
@@ -51,15 +56,30 @@ impl CreationGuard {
   /// Start tracking immediately before entering the original creation API.
   /// The output slot is an address only; no output pointer is read here.
   pub(super) fn enter(output_slot: *mut c_void) -> Self {
+    Self::enter_with_device(output_slot, std::ptr::null_mut())
+  }
+
+  pub(super) fn enter_with_device(output_slot: *mut c_void, device: *mut IUnknown) -> Self {
     let parent = CREATION_STACK.with(|stack| stack.borrow().last().cloned());
     let node = Rc::new(RefCell::new(CreationNode {
       ticket: next_swapchain_creation_ticket(),
       output_slot: output_slot as usize,
       raw_result: None,
       owned_result: None,
+      device: None,
       children: Vec::new()
     }));
     CREATION_STACK.with(|stack| stack.borrow_mut().push(Rc::clone(&node)));
+    // The node is visible before the native identity AddRef/QI.  Do not hold
+    // a RefCell borrow across COM: reentrant proxy callbacks must observe the
+    // active outer creation tree.
+    let captured_device = if device.is_null() {
+      None
+    } else {
+      let raw_device = device.cast::<c_void>();
+      unsafe { IUnknown::from_raw_borrowed(&raw_device).map(|unknown| unknown.clone()) }
+    };
+    node.borrow_mut().device = captured_device;
     Self {
       node,
       parent,
@@ -138,16 +158,44 @@ fn is_prefix(prefix: &[usize], path: &[usize]) -> bool {
   prefix.len() <= path.len() && prefix.iter().zip(path).all(|(left, right)| left == right)
 }
 
+fn queue_lineage(device: &Option<IUnknown>) -> Option<(usize, usize)> {
+  #[cfg(feature = "dx12")]
+  {
+    let device = device.as_ref()?;
+    let queue = device.cast::<ID3D12CommandQueue>().ok()?;
+    let queue_identity = queue.cast::<IUnknown>().ok()?.as_raw() as usize;
+    let mut queue_device = None;
+    unsafe {
+      queue.GetDevice::<ID3D12Device>(&mut queue_device).ok()?;
+    }
+    let device_identity = queue_device?.cast::<IUnknown>().ok()?.as_raw() as usize;
+    Some((device_identity, queue_identity))
+  }
+  #[cfg(not(feature = "dx12"))]
+  {
+    let _ = device;
+    None
+  }
+}
+
+#[cfg(feature = "dx12")]
+fn has_conflicting_queue_lineage(keys: &[SelectionKey]) -> bool {
+  let mut observed = std::collections::HashMap::<usize, usize>::new();
+  keys
+    .iter()
+    .filter_map(|key| key.queue_lineage)
+    .any(|(device, queue)| observed.insert(device, queue).is_some_and(|previous| previous != queue))
+}
+
 /// Fold only observations proven to be one writer lineage. Unsupported or
 /// incomparable observations remain visible to the target registry so its
 /// normal ambiguity policy can reject them rather than silently losing them.
 fn deduplicate_raw_indices(keys: &[SelectionKey]) -> Vec<usize> {
   let mut unique = Vec::<usize>::new();
   for (index, key) in keys.iter().enumerate() {
-    if let Some(existing_position) = unique
-      .iter()
-      .position(|existing| keys[*existing].raw_result == key.raw_result)
-    {
+    if let Some(existing_position) = unique.iter().position(|existing| {
+      keys[*existing].raw_result == key.raw_result && keys[*existing].queue_lineage == key.queue_lineage
+    }) {
       let existing = unique[existing_position];
       if key.path.len() < keys[existing].path.len() {
         unique[existing_position] = index;
@@ -196,15 +244,16 @@ fn select_candidate_indices(keys: &[SelectionKey]) -> Vec<usize> {
 fn collect_candidates(
   node: &Rc<RefCell<CreationNode>>,
   path: &mut Vec<usize>,
-  candidates: &mut Vec<(SelectionKey, IDXGISwapChain, u64)>
+  candidates: &mut Vec<(SelectionKey, IDXGISwapChain, u64, Option<IUnknown>)>
 ) {
-  let (ticket, output_slot, raw_result, owned_result, children) = {
+  let (ticket, output_slot, raw_result, owned_result, device, children) = {
     let mut node = node.borrow_mut();
     (
       node.ticket,
       node.output_slot,
       node.raw_result,
       node.owned_result.take(),
+      node.device.take(),
       node.children.clone()
     )
   };
@@ -213,10 +262,12 @@ fn collect_candidates(
       SelectionKey {
         output_slot,
         raw_result,
-        path: path.clone()
+        path: path.clone(),
+        queue_lineage: queue_lineage(&device)
       },
       owned_result,
-      ticket
+      ticket,
+      device
     ));
   }
   for (index, child) in children.iter().enumerate() {
@@ -233,6 +284,13 @@ fn select_handoffs(root: Rc<RefCell<CreationNode>>) -> Vec<PendingHandoff> {
     .iter()
     .map(|candidate| candidate.0.clone())
     .collect::<Vec<_>>();
+  #[cfg(feature = "dx12")]
+  {
+    if has_conflicting_queue_lineage(&keys) {
+      error!("rejecting creation tree: same DX12 device observed with conflicting queues");
+      return Vec::new();
+    }
+  }
   let selected = select_candidate_indices(&keys);
   if selected.len() > 1 {
     debug!(
@@ -243,10 +301,11 @@ fn select_handoffs(root: Rc<RefCell<CreationNode>>) -> Vec<PendingHandoff> {
   candidates
     .into_iter()
     .enumerate()
-    .filter_map(|(index, (_, swapchain, creation_ticket))| {
+    .filter_map(|(index, (_, swapchain, creation_ticket, device))| {
       selected.contains(&index).then_some(PendingHandoff {
         swapchain,
-        creation_ticket
+        creation_ticket,
+        device
       })
     })
     .collect()
@@ -273,7 +332,7 @@ pub(super) unsafe fn drain_creation_handoffs() {
     let handoff = PENDING_HANDOFFS.with(|pending| pending.borrow_mut().pop());
     let Some(handoff) = handoff else { break };
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
-      swapchain_hooks::on_owned_swapchain_created(handoff.swapchain, handoff.creation_ticket)
+      swapchain_hooks::on_owned_swapchain_created(handoff.swapchain, handoff.creation_ticket, handoff.device)
     }));
     match result {
       Ok(Ok(())) => {}
@@ -336,8 +395,19 @@ mod tests {
     SelectionKey {
       output_slot: slot,
       raw_result: raw,
-      path: path.to_vec()
+      path: path.to_vec(),
+      queue_lineage: None
     }
+  }
+
+  #[cfg(feature = "dx12")]
+  #[test]
+  fn same_device_with_distinct_queue_observations_is_rejected() {
+    let mut first = key(1, 10, &[]);
+    first.queue_lineage = Some((0xD, 0xA));
+    let mut second = key(1, 10, &[0]);
+    second.queue_lineage = Some((0xD, 0xB));
+    assert!(super::has_conflicting_queue_lineage(&[first, second]));
   }
 
   #[test]

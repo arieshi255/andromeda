@@ -28,13 +28,33 @@ pub(crate) unsafe fn hook_vtable_method(
 ) -> Result<*mut c_void, String> {
   let target = *vtable.add(index) as *mut c_void;
 
-  let trampoline =
-    min_hook_rs::create_hook(target, detour).map_err(|_| format!("Failed to hook vtable index {}", index))?;
+  let trampoline = min_hook_rs::create_hook(target, detour)
+    .map_err(|error| format_native_hook_error("create", target as usize, index, error))?;
   Ok(trampoline as *mut c_void)
 }
 
+pub(crate) unsafe fn enable_vtable_method_native(
+  vtable: *mut *mut c_void,
+  index: usize
+) -> Result<(), min_hook_rs::HookError> {
+  min_hook_rs::enable_hook(*vtable.add(index))
+}
+
 pub(crate) unsafe fn enable_vtable_method(vtable: *mut *mut c_void, index: usize) -> Result<(), String> {
-  min_hook_rs::enable_hook(*vtable.add(index)).map_err(|_| format!("Failed to enable hook {}", index))
+  let target = *vtable.add(index) as usize;
+  enable_vtable_method_native(vtable, index).map_err(|error| format_native_hook_error("enable", target, index, error))
+}
+
+pub(crate) fn format_native_hook_error(
+  operation: &str,
+  target: usize,
+  slot: usize,
+  error: min_hook_rs::HookError
+) -> String {
+  format!(
+    "{operation} hook target={target:#x} slot={slot} failed: {error:?} (code={})",
+    error as i32
+  )
 }
 
 #[repr(C)]

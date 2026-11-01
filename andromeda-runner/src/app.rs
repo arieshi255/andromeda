@@ -2,7 +2,8 @@ use std::ffi::{CString, c_void};
 
 use sokol::app as sapp;
 
-use crate::cli::{FrameworkMode, Options};
+use crate::cli::{Backend, FrameworkMode, Options};
+use crate::dx12;
 use crate::framework::{self, Framework};
 use crate::renderer::Renderer;
 use crate::scene;
@@ -149,6 +150,9 @@ pub fn run(options: Options) -> Result<RunSummary, AppError> {
     }
     FrameworkMode::Explicit(path) => Some(framework::load(path).map_err(|error| AppError(error.to_string()))?)
   };
+  if options.backend == Backend::Dx12 {
+    return dx12::run(options, framework).map_err(|error| AppError(error.to_string()));
+  }
   let title =
     CString::new(scene::WINDOW_TITLE).map_err(|_| AppError(String::from("scene window title contains a NUL byte")))?;
   let mut state = Box::new(State::new(options.clone(), framework));

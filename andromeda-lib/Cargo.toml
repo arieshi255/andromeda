@@ -10,6 +10,15 @@ crate-type = ["cdylib"]
 [features]
 default = []
 ffxiv = ["dep:andromeda-adapter-ffxiv"]
+# Experimental, opt-in only.  This is a bounded D3D11On12 bridge; it does
+# not enable the DX11 hook/UI path or claim DX12 game support.
+dx12 = [
+  "windows/Win32_Graphics_Direct3D12",
+  "windows/Win32_Graphics_Direct3D11on12"
+]
+# Fixture-only DX12 Present dispatch.  This is never part of the default or
+# shipping feature set; it inherits the bounded D3D11On12 bridge above.
+dx12-fixture = ["dx12"]
 
 [dependencies]
 andromeda-abi = { path = "../andromeda-abi" }

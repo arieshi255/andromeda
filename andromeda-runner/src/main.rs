@@ -3,6 +3,8 @@ mod cli;
 #[cfg(windows)]
 mod app;
 #[cfg(windows)]
+mod dx12;
+#[cfg(windows)]
 mod framework;
 #[cfg(windows)]
 mod renderer;
@@ -37,6 +39,6 @@ fn run(options: cli::Options) {
 
 #[cfg(not(windows))]
 fn run(_options: cli::Options) {
-  eprintln!("andromeda-runner is a Windows-only Sokol D3D11 host");
+  eprintln!("andromeda-runner is a Windows-only D3D11/D3D12 host");
   std::process::exit(1);
 }

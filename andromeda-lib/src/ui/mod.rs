@@ -37,10 +37,75 @@ pub(crate) struct UiHost {
   pub swapchain_key: usize,
   pub generation: u64,
   graphics: Dx11RenderResources,
-  pub egui: Context,
+  state: UiFrameState
+}
+
+pub(crate) struct UiFrameState {
+  pub(crate) egui: Context,
   in_frame: bool,
   frame_count: u64,
   draw_count: u64
+}
+
+impl UiFrameState {
+  pub(crate) fn new() -> Self {
+    let egui = Context::default();
+    egui.options_mut(|options| options.max_passes = NonZeroUsize::new(1).unwrap());
+    Self {
+      egui,
+      in_frame: false,
+      frame_count: 0,
+      draw_count: 0
+    }
+  }
+
+  pub(crate) fn frame<F, R, E>(
+    &mut self,
+    hwnd: HWND,
+    raw_input: RawInput,
+    fixture_frame_sequence: Option<u64>,
+    draw: F,
+    render: R
+  ) -> std::result::Result<FrameCompletion, E>
+  where
+    F: FnOnce(&Context),
+    R: FnOnce(&Context, egui_directx11::RendererOutput, f32) -> std::result::Result<bool, E>
+  {
+    if self.in_frame {
+      return Ok(FrameCompletion::Skipped);
+    }
+    let origin_generation = crate::platform::win32::window_generation(hwnd);
+    self.in_frame = true;
+    let _frame_guard = InFrameGuard(&mut self.in_frame as *mut bool);
+    self.frame_count += 1;
+    self.egui.begin_pass(raw_input);
+    input::begin_frame();
+    draw(&self.egui);
+    #[cfg(feature = "dx12-fixture")]
+    if let Some(frame_sequence) = fixture_frame_sequence {
+      draw_dx12_fixture_marker(&self.egui, frame_sequence);
+    }
+    let full = self.egui.end_pass();
+    let frame_input = input::finish_frame(&self.egui);
+    if let Some(origin_generation) = origin_generation {
+      crate::platform::win32::publish_interactive_snapshot(
+        hwnd,
+        origin_generation,
+        crate::platform::win32::pixels_per_point(hwnd),
+        &frame_input.regions,
+        frame_input.wants_keyboard
+      );
+    }
+    let (output, platform, _viewports) = egui_directx11::split_output(full);
+    if let Some(origin_generation) = origin_generation {
+      crate::platform::win32::marshal_platform_output(hwnd, origin_generation, platform);
+    }
+    let rendered = render(&self.egui, output, crate::platform::win32::pixels_per_point(hwnd))?;
+    if rendered {
+      self.draw_count += 1;
+    }
+    Ok(FrameCompletion::Completed)
+  }
 }
 
 impl UiHost {
@@ -51,17 +116,12 @@ impl UiHost {
     context: ID3D11DeviceContext,
     generation: u64
   ) -> Self {
-    let egui = Context::default();
-    egui.options_mut(|options| options.max_passes = NonZeroUsize::new(1).unwrap());
     Self {
       hwnd,
       swapchain_key: swapchain.as_raw() as usize,
       generation,
       graphics: Dx11RenderResources::new(device, context),
-      egui,
-      in_frame: false,
-      frame_count: 0,
-      draw_count: 0
+      state: UiFrameState::new()
     }
   }
 
@@ -87,49 +147,35 @@ impl UiHost {
   where
     F: FnOnce(&Context)
   {
-    if self.in_frame {
-      return Ok(FrameCompletion::Skipped);
-    }
-    // Capture the HWND lifecycle origin before plugin/UI code runs.  The
-    // resulting platform output must never be retagged with a later window
-    // generation after WM_NCDESTROY/rebind has happened.
-    let origin_generation = crate::platform::win32::window_generation(self.hwnd);
-    self.in_frame = true;
-    let _frame_guard = InFrameGuard(&mut self.in_frame as *mut bool);
-    self.frame_count += 1;
-    self.egui.begin_pass(raw_input);
-    input::begin_frame();
-    draw(&self.egui);
-    let full = self.egui.end_pass();
-    let frame_input = input::finish_frame(&self.egui);
-    if let Some(origin_generation) = origin_generation {
-      crate::platform::win32::publish_interactive_snapshot(
-        self.hwnd,
-        origin_generation,
-        crate::platform::win32::pixels_per_point(self.hwnd),
-        &frame_input.regions,
-        frame_input.wants_keyboard
-      );
-    }
-    let (output, platform, _viewports) = egui_directx11::split_output(full);
-    if let Some(origin_generation) = origin_generation {
-      crate::platform::win32::marshal_platform_output(self.hwnd, origin_generation, platform);
-    }
-    if let Some(rtv_ref) = rtv.as_ref() {
-      let render_result = self.graphics.render(
-        &self.egui,
-        rtv_ref,
-        output,
-        crate::platform::win32::pixels_per_point(self.hwnd)
-      );
-      let _ = rtv.take();
-      if render_result? {
-        self.draw_count += 1;
+    let (state, graphics) = (&mut self.state, &mut self.graphics);
+    state.frame(self.hwnd, raw_input, None, draw, |egui, output, pixels_per_point| {
+      if let Some(rtv_ref) = rtv.as_ref() {
+        let result = graphics.render(egui, rtv_ref, output, pixels_per_point);
+        let _ = rtv.take();
+        result
+      } else {
+        Ok(false)
       }
-    }
-    let _ = rtv.take();
-    Ok(FrameCompletion::Completed)
+    })
   }
+}
+
+#[cfg(feature = "dx12-fixture")]
+pub(crate) fn draw_dx12_fixture_marker(context: &Context, frame_sequence: u64) {
+  let pixels_per_point = context.pixels_per_point();
+  let color = if frame_sequence % 2 == 1 {
+    egui::Color32::from_rgb(230, 40, 60)
+  } else {
+    egui::Color32::from_rgb(30, 210, 70)
+  };
+  let min = egui::pos2(16.0 / pixels_per_point, 16.0 / pixels_per_point);
+  let max = egui::pos2(48.0 / pixels_per_point, 48.0 / pixels_per_point);
+  context
+    .layer_painter(egui::LayerId::new(
+      egui::Order::Foreground,
+      egui::Id::new("andromeda-dx12-fixture")
+    ))
+    .rect_filled(egui::Rect::from_min_max(min, max), 0.0, color);
 }
 
 struct InFrameGuard(*mut bool);

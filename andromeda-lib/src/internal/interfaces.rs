@@ -1,6 +1,7 @@
 use std::{cell::RefCell, sync::Arc, thread::ThreadId};
 
 use windows::Win32::Foundation::HWND;
+use windows_core::Interface;
 
 use crate::{
   graphics::dx11::{
@@ -9,7 +10,25 @@ use crate::{
   ui::{FrameCompletion, UiHost}
 };
 
+#[cfg(feature = "dx12")]
+use crate::{
+  graphics::dx12::{Dx12Bridge, Dx12Swapchain, TextureShape},
+  ui::UiFrameState
+};
+
 thread_local! { static UI_HOST: RefCell<Option<UiHost>> = const { RefCell::new(None) }; }
+
+#[cfg(feature = "dx12")]
+thread_local! { static DX12_UI_HOST: RefCell<Option<Dx12UiHost>> = const { RefCell::new(None) }; }
+
+#[cfg(feature = "dx12")]
+struct Dx12UiHost {
+  key: usize,
+  generation: u64,
+  queue_identity: usize,
+  state: UiFrameState,
+  bridge: Dx12Bridge
+}
 
 /// Cross-thread state contains only target identity. COM/context/UI ownership stays
 /// in the Present thread's TLS and is never moved with an unsafe Send/Sync impl.
@@ -35,14 +54,7 @@ impl Interfaces {
   }
 
   pub fn accept_target(&mut self, target: &DX11Swapchain) -> bool {
-    if let Some(selected_target) = self.selected_target {
-      let stale = find_dx11(selected_target)
-        .map(|meta| Some(meta.generation) != self.selected_generation)
-        .unwrap_or(true);
-      if stale {
-        self.retire_selected_target();
-      }
-    }
+    self.retire_stale_selection();
     if target.hwnd.0.is_null() {
       return false;
     }
@@ -62,6 +74,51 @@ impl Interfaces {
       }
     }
     accepted
+  }
+
+  #[cfg(feature = "dx12")]
+  pub fn accept_dx12_target(&mut self, hwnd: HWND, key: usize, generation: u64) -> bool {
+    self.retire_stale_selection();
+    if hwnd.0.is_null() {
+      return false;
+    }
+    let Some((candidate_hwnd, candidate_key)) = crate::graphics::dx11::candidate_dx12_target() else {
+      return false;
+    };
+    if candidate_hwnd != hwnd.0 as usize || candidate_key != key {
+      return false;
+    }
+    let accepted = self.accept_validated_selection(hwnd.0 as isize, key, generation, std::thread::current().id());
+    if accepted {
+      crate::platform::win32::bind_target(hwnd);
+      unsafe {
+        crate::platform::win32::request_wndproc_install(hwnd);
+      }
+    }
+    accepted
+  }
+
+  fn retire_stale_selection(&mut self) {
+    let Some(selected_target) = self.selected_target else {
+      return;
+    };
+    let stale = find_dx11(selected_target)
+      .map(|meta| Some(meta.generation) != self.selected_generation)
+      .or_else(|| {
+        #[cfg(feature = "dx12")]
+        {
+          crate::graphics::dx11::find_dx12(selected_target)
+            .map(|meta| Some(meta.generation) != self.selected_generation)
+        }
+        #[cfg(not(feature = "dx12"))]
+        {
+          None
+        }
+      })
+      .unwrap_or(true);
+    if stale {
+      self.retire_selected_target();
+    }
   }
 
   fn retire_selected_target(&mut self) {
@@ -154,6 +211,143 @@ pub(crate) unsafe fn render_on_present_thread(target: Arc<DX11Swapchain>, flags:
       Err(_) => {
         crate::ui::report_frame_completion(FrameCompletion::Error);
         host.reset_device();
+      }
+    }
+  });
+}
+
+#[cfg(feature = "dx12")]
+pub(crate) unsafe fn render_on_dx12_present_thread(target: &Dx12Swapchain) -> Result<(), String> {
+  let Some(interfaces) = crate::internal::INTERFACES.get() else {
+    return Err("shared interface selection is not initialized".to_string());
+  };
+  let (accepted, owner_change) = interfaces
+    .lock()
+    .ok()
+    .map(|mut interfaces| {
+      let accepted = interfaces.accept_dx12_target(target.hwnd, target.swapchain.as_raw() as usize, target.generation);
+      let owner_change = accepted.then(|| interfaces.take_owner_change()).flatten();
+      (accepted, owner_change)
+    })
+    .unwrap_or((false, None));
+  if let Some((previous_thread, replacement_thread)) = owner_change {
+    crate::plugins::notify_render_owner_change(previous_thread, replacement_thread);
+  }
+  if !accepted {
+    return Err("DX12 target rejected by shared selection policy".to_string());
+  }
+  let buffer_index = target.buffer_index;
+  let desc = target
+    .swapchain
+    .GetDesc()
+    .map_err(|error| format!("DX12 GetDesc failed: {error}"))?;
+  let shape = TextureShape {
+    width: desc.BufferDesc.Width,
+    height: desc.BufferDesc.Height,
+    format: desc.BufferDesc.Format
+  };
+  if shape.width == 0 || shape.height == 0 {
+    return Err("DX12 Present target has zero dimensions".to_string());
+  }
+  DX12_UI_HOST.with(|slot| {
+    let mut slot = slot.borrow_mut();
+    let replace = slot
+      .as_ref()
+      .map(|host| {
+        host.key != target.swapchain.as_raw() as usize ||
+          host.generation != target.generation ||
+          host.queue_identity != target.queue.queue_identity
+      })
+      .unwrap_or(true);
+    if replace {
+      let bridge = {
+        let _creation_scope = crate::graphics::dx12::CreationScope::enter();
+        Dx12Bridge::new(target.queue.device.clone(), target.queue.queue.clone())
+          .map_err(|error| format!("DX12 bridge creation failed: {error}"))?
+      };
+      *slot = Some(Dx12UiHost {
+        key: target.swapchain.as_raw() as usize,
+        generation: target.generation,
+        queue_identity: target.queue.queue_identity,
+        state: UiFrameState::new(),
+        bridge
+      });
+    }
+    let host = slot.as_mut().expect("DX12 UI host initialized");
+    let input = crate::platform::win32::take_input(target.hwnd);
+    let swapchain = target.swapchain.clone();
+    let (state, bridge) = (&mut host.state, &mut host.bridge);
+    let frame_result = state.frame(
+      target.hwnd,
+      input,
+      Some(target.frame_sequence),
+      |ctx| {
+        crate::ui::main_window::draw(ctx);
+        crate::plugins::draw_plugins(ctx);
+      },
+      |egui, output, pixels_per_point| {
+        let resource = swapchain
+          .GetBuffer::<windows::Win32::Graphics::Direct3D12::ID3D12Resource>(buffer_index)
+          .map_err(|error| format!("DX12 GetBuffer failed: {error}"))?;
+        let _creation_scope = crate::graphics::dx12::CreationScope::enter();
+        let frame_target = bridge
+          .prepare_present_target(resource, shape)
+          .map_err(|error| format!("DX12 PRESENT->RT preparation failed: {error}"))?;
+        let render_result = bridge.render(&frame_target, egui, output, pixels_per_point);
+        let fence_result = bridge.wait_for_gpu();
+        match (render_result, fence_result) {
+          (Ok(()), Ok(_)) => {
+            drop(frame_target);
+            bridge.flush_deferred();
+            Ok(true)
+          }
+          (Err(error), _) => {
+            bridge.retain_uncertain_target(frame_target);
+            Err(format!("DX12 egui render failed: {error}"))
+          }
+          (Ok(()), Err(error)) => {
+            bridge.retain_uncertain_target(frame_target);
+            Err(format!("DX12 fence completion failed: {error}"))
+          }
+        }
+      }
+    );
+    match frame_result {
+      Ok(completion) => {
+        crate::ui::report_frame_completion(completion);
+        Ok(())
+      }
+      Err(error) => {
+        let failed = slot.take().expect("DX12 host still present after frame failure");
+        // Never let an uncertain GPU owner be replaced or dropped.  The leak
+        // retains the bridge, wrappers, native resources, command lists,
+        // allocators, and pending completion events until process exit.
+        let _leaked: &'static mut Dx12UiHost = Box::leak(Box::new(failed));
+        Err(format!("DX12 UI frame failed: {error}"))
+      }
+    }
+  })
+}
+
+#[cfg(feature = "dx12")]
+pub(crate) fn retire_dx12_ui_host(key: usize) {
+  DX12_UI_HOST.with(|slot| {
+    if let Ok(mut slot) = slot.try_borrow_mut() {
+      if slot.as_ref().is_some_and(|host| host.key == key) {
+        let _ = slot.take();
+      }
+    }
+  });
+}
+
+#[cfg(feature = "dx12")]
+pub(crate) fn retain_failed_dx12_ui_host(key: usize) {
+  DX12_UI_HOST.with(|slot| {
+    if let Ok(mut slot) = slot.try_borrow_mut() {
+      if slot.as_ref().is_some_and(|host| host.key == key) {
+        if let Some(host) = slot.take() {
+          let _leaked: &'static mut Dx12UiHost = Box::leak(Box::new(host));
+        }
       }
     }
   });
@@ -265,6 +459,7 @@ mod tests {
     let key = 0xF00D;
     let hwnd = 0xF00E;
     register_swapchain(TargetMetadata {
+      backend: crate::graphics::dx11::Backend::DX11,
       key,
       hwnd,
       generation: 0,
@@ -273,7 +468,9 @@ mod tests {
       creation_ticket: 0xF02,
       present: test_present,
       resize: None,
-      gate: Arc::new(ResizeGate::new())
+      gate: Arc::new(ResizeGate::new()),
+      #[cfg(feature = "dx12")]
+      dx12_queue: None
     });
     let generation = find_dx11(key).expect("test target").generation;
 

@@ -1,13 +1,15 @@
 # Rendering test consumer
 
-Status: implementation in progress (2026-10-24).
+Status: DX11 default and explicit native DX12 runner validated under cached
+Wine/Proton hardware stack (2026-10-30); native Windows remains unverified.
 
 ## Contract
 
-`andromeda-runner` is a visible, game-independent D3D11 test host. It renders a
-spinning cube through maintained Sokol Rust APIs, not application-owned DirectX
-rendering. Scene geometry and animation remain independent of Sokol. Only DX11
-is implemented now; other framework backends are not implied.
+`andromeda-runner` is a visible, game-independent rendering host. Its default
+`--backend dx11` path renders through the maintained Sokol Rust APIs; explicit
+`--backend dx12` uses the runner's native D3D12 path. Both render the same
+backend-neutral spinning cube scene. The DX12 path is an ordinary runner
+backend, not the separate fixture host or its register/query ABI.
 
 The bgfx-rs 0.20.0 spike failed because its native package hard-codes MSVC inputs
 on Windows GNU. Official Sokol bindings at
@@ -23,20 +25,27 @@ application builds. The renderer dependency belongs only to the runner.
 ## Startup and CLI
 
 - Default: load `andromeda.dll` beside the executable, resolve and synchronously
-  call `inject_andromeda_entrypoint`, then enter Sokol's application loop. Device
-  creation must follow framework initialization to exercise the DX11 hooks.
+  call `inject_andromeda_entrypoint`, then enter the selected backend loop.
+  Device creation follows framework initialization for both backends.
 - `--framework PATH` selects an explicit payload. Missing DLL/export or false
   initialization is a failure, not silent standalone rendering.
 - `--standalone` deliberately skips framework loading. It conflicts with
   `--framework`.
+- `--backend dx11|dx12` selects the renderer; omission keeps DX11. For example:
+  `andromeda-runner.exe --backend dx12 --standalone --frames 120`.
 - `--frames N`, `--fixed-dt SECONDS`, `--width N`, `--height N`, and `--help`
   provide bounded, deterministic test runs and ordinary interactive operation.
 - Keep the payload resident, including after failed initialization. This direct
   payload test path does not replace the separately tested injection bootstrap.
-- The init callback must verify a valid graphics context and `Backend::D3d11`;
-  never silently select GL or DX12. All FFI callbacks contain Rust unwinding.
-- Clean up SGL, then Sokol graphics, then return normally from `sapp::run` and
-  main. Do not force process success from cleanup to hide native teardown errors.
+- The Sokol init callback verifies a valid graphics context and
+  `Backend::D3d11`; the explicit native path does not enter Sokol. Neither path
+  silently selects another backend. All Sokol FFI callbacks contain Rust
+  unwinding; the native Win32 window procedure is non-panicking and has no
+  Rust-owned callback state.
+- Clean up SGL, then Sokol graphics for DX11; the native DX12 path waits its
+  fence, releases swap-chain/depth resources, destroys its HWND, and returns
+  normally. Do not force process success from cleanup to hide native teardown
+  errors.
 - Emit a concise final result identifying backend, actual rendered frame count,
   framework mode, and successful cleanup/return. Report failures with nonzero exit.
 
@@ -59,9 +68,12 @@ pub const DEFAULT_WIDTH: u32;
 pub const DEFAULT_HEIGHT: u32;
 ```
 
-The renderer consumes these through Sokol's portable immediate-mode layer
+The DX11 renderer consumes these through Sokol's portable immediate-mode layer
 (`sokol::gl`, not an OpenGL backend), using its built-in shaders and matrices.
-Do not copy generated shader modules or implement DirectX state repair.
+The native DX12 renderer consumes the same constants directly with its own
+D3D12 vertex/index buffers, shaders, depth buffer, and projection matrix. Do
+not route the ordinary path through the fixture protocol or copy generated
+shader modules.
 
 ## Evidence path and ownership
 
@@ -72,6 +84,26 @@ Do not copy generated shader modules or implement DirectX state repair.
 - Parent verification: dedicated Wine runs on the existing Wayland session, time-separated cube
   images, F12 framework UI, actual example-plugin frame activity, resize and
   minimize/restore, missing-DLL failure, and process exit.
+- Parent-controlled native DX12 acceptance now passes through the actual Cargo
+  test harness: cube pixels changed (`10406` first frame, `12828` after resize),
+  all six fences completed, and the minimize/restore resize path executed.
+  The reversible draw-disabled mutant failed the substantial non-clear pixel
+  assertion, confirming that the acceptance is not draw-count-only. This is
+  evidence for the ordinary runner's native renderer path only; it does not
+  establish payload hook, game, or deployment behavior.
+- The ignored close-event regression is a separate native lifecycle gate. It
+  submits one real frame, posts `WM_CLOSE` through the owned window, observes
+  `WM_DESTROY`/`WM_QUIT`, verifies `IsWindow=false`, performs shutdown with a
+  completed fence, and passes without a second `DestroyWindow`. Its reversible
+  old-shutdown mutant fails with
+  `shutdown.DestroyWindow failed HRESULT=0x80070005`, identifying the dead-HWND
+  double-destroy path that produces `E_ACCESSDENIED`.
+- A separate user runtime using a different Wine/DXVK/vkd3d-proton stack now
+  confirms that framework mode (without `--standalone`) reaches the Andromeda
+  UI and renders, while the remaining `E_ACCESSDENIED` occurs on exit. That
+  user-runtime observation is separate from the cached-Proton regression
+  evidence above; parent review must still confirm the same stage on the user
+  runtime. No startup workaround is implied.
 - Deliberately disabling cube submission or framework loading should invalidate
   the corresponding rendering or interoperability proof where practical.
 
@@ -80,6 +112,18 @@ host's confirmed display is `WAYLAND_DISPLAY=wayland-1` with
 `XDG_RUNTIME_DIR=/run/user/1000`; `wayland-0` is absent. Capture only the runner
 window, never an unrelated active window or the full user desktop. Historical
 Xvfb probes are not current visual acceptance evidence.
+
+## Current runner verification
+
+Latest ordinary-runner evidence: `/tmp/opencode/andromeda-runner-dx12/parent/`.
+DX12 standalone, default DX11 standalone, and DX12 with a non-fixture
+`andromeda.dll` each submitted five frames and returned zero with
+`cleanup=true returned=true`. The payload case reports `framework_loaded=true`
+and DX12 hook adoption, not independent overlay-pixel or plugin proof.
+The actual native-renderer test verified pre-Present cube pixels, changed poses,
+background preservation, window minimize/restore, resize, and completed fences.
+Its draw-disabled mutant failed the positive pixel assertion. Workspace check,
+formatting, architecture and isolation guards passed.
 
 ## MinHook relative-displacement regression
 

@@ -95,7 +95,12 @@ enum ResizeState {
   Resizing {
     owner: ThreadId
   },
-  Suspended
+  Suspended {
+    present_owner: Option<ThreadId>
+  },
+  Disabled {
+    present_owner: Option<ThreadId>
+  }
 }
 
 impl ResizeGate {
@@ -118,7 +123,8 @@ impl ResizeGate {
       ResizeState::Open { owner: Some(_) } |
       ResizeState::Draining { .. } |
       ResizeState::Resizing { .. } |
-      ResizeState::Suspended => None
+      ResizeState::Suspended { .. } |
+      ResizeState::Disabled { .. } => None
     }
   }
 
@@ -135,10 +141,11 @@ impl ResizeGate {
     };
     loop {
       match *state {
-        ResizeState::Open { owner: None } | ResizeState::Suspended => {
+        ResizeState::Open { owner: None } | ResizeState::Suspended { .. } => {
           *state = ResizeState::Resizing { owner: current };
           return ResizeBegin::Owned;
         }
+        ResizeState::Disabled { .. } => return ResizeBegin::Rejected,
         ResizeState::Open { owner: Some(owner) } if owner == current => {
           return ResizeBegin::Rejected;
         }
@@ -196,11 +203,42 @@ impl ResizeGate {
 
   pub(crate) fn finish_resize(&self, succeeded: bool) {
     if let Ok(mut state) = self.state.lock() {
-      *state = if succeeded {
-        ResizeState::Open { owner: None }
-      } else {
-        ResizeState::Suspended
+      *state = match *state {
+        // A nested ResizeBuffers1 may permanently disable the chain while
+        // the ordinary outer resize is still forwarding.  The outer success
+        // must never reopen that chain.
+        ResizeState::Disabled { present_owner } => ResizeState::Disabled { present_owner },
+        _ if succeeded => ResizeState::Open { owner: None },
+        _ => ResizeState::Suspended { present_owner: None }
       };
+      self.changed.notify_all();
+    }
+  }
+
+  pub(crate) fn suspend(&self) {
+    if let Ok(mut state) = self.state.lock() {
+      let owner = match *state {
+        ResizeState::Open { owner } => owner,
+        ResizeState::Draining { present_owner, .. } => present_owner,
+        // A resize owner is not a Present lease; it must not block the
+        // permanently disabled forward-only path after the outer call drains.
+        ResizeState::Resizing { .. } => None,
+        ResizeState::Suspended { present_owner } | ResizeState::Disabled { present_owner } => present_owner
+      };
+      *state = ResizeState::Disabled { present_owner: owner };
+      self.changed.notify_all();
+    }
+  }
+
+  pub(crate) fn disable_permanently(&self) {
+    if let Ok(mut state) = self.state.lock() {
+      let owner = match *state {
+        ResizeState::Open { owner } => owner,
+        ResizeState::Draining { present_owner, .. } => present_owner,
+        ResizeState::Resizing { .. } => None,
+        ResizeState::Suspended { present_owner } | ResizeState::Disabled { present_owner } => present_owner
+      };
+      *state = ResizeState::Disabled { present_owner: owner };
       self.changed.notify_all();
     }
   }
@@ -224,6 +262,10 @@ impl Drop for PresentLease {
           self.gate.changed.notify_all();
         }
         ResizeState::Draining { present_owner, .. } if present_owner.is_some() => {
+          *present_owner = None;
+          self.gate.changed.notify_all();
+        }
+        ResizeState::Suspended { present_owner } | ResizeState::Disabled { present_owner } => {
           *present_owner = None;
           self.gate.changed.notify_all();
         }
@@ -290,6 +332,38 @@ mod tests {
     assert!(matches!(gate.begin_resize(), ResizeBegin::Owned));
     gate.finish_resize(true);
     assert!(gate.acquire_present().is_some());
+  }
+
+  #[test]
+  fn permanent_suspend_retains_frame_owner_and_never_reopens() {
+    let gate = Arc::new(ResizeGate::new());
+    let lease = gate.acquire_present().expect("present lease");
+    gate.suspend();
+    assert!(gate.acquire_present().is_none());
+    drop(lease);
+    assert!(matches!(gate.begin_resize(), ResizeBegin::Rejected));
+    assert!(gate.acquire_present().is_none());
+  }
+
+  #[test]
+  fn failed_resize_suspend_can_recover_only_through_supported_resize() {
+    let gate = Arc::new(ResizeGate::new());
+    assert!(matches!(gate.begin_resize(), ResizeBegin::Owned));
+    gate.finish_resize(false);
+    assert!(gate.acquire_present().is_none());
+    assert!(matches!(gate.begin_resize(), ResizeBegin::Owned));
+    gate.finish_resize(true);
+    assert!(gate.acquire_present().is_some());
+  }
+
+  #[test]
+  fn nested_ordinary_resize_cannot_reopen_resize_buffers1_disabled_gate() {
+    let gate = Arc::new(ResizeGate::new());
+    assert!(matches!(gate.begin_resize(), ResizeBegin::Owned));
+    gate.disable_permanently();
+    gate.finish_resize(true);
+    assert!(matches!(gate.begin_resize(), ResizeBegin::Rejected));
+    assert!(gate.acquire_present().is_none());
   }
 
   #[test]
