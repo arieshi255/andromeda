@@ -17,6 +17,11 @@ public static class Program
                 Console.WriteLine("ffxiv-api-gen self-tests: passed");
                 return 0;
             }
+            if (args.Contains("--framework-layout-witnesses", StringComparer.Ordinal))
+            {
+                FrameworkLayoutWitness.Emit(Value(args, "--output") ?? throw new ArgumentException("framework witness requires --output"));
+                return 0;
+            }
             string clone = Value(args, "--clone") ?? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../.slim/clonedeps/repos/aers__FFXIVClientStructs"));
             string output = Value(args, "--output") ?? "/tmp/opencode/andromeda-full-ffxiv-api/run";
             bool emit = args.Contains("--emit", StringComparer.Ordinal); bool strict = args.Contains("--strict", StringComparer.Ordinal);
@@ -26,6 +31,7 @@ public static class Program
              bool emitCApi = args.Contains("--emit-c-api", StringComparer.Ordinal);
              bool emitHookBindings = args.Contains("--emit-hook-bindings", StringComparer.Ordinal);
              bool emitCandidateMetadata = args.Contains("--emit-candidate-metadata", StringComparer.Ordinal);
+             bool emitLegacyLayoutCandidate = args.Contains("--emit-legacy-layout-candidate", StringComparer.Ordinal);
              string? cApiRoot = Value(args, "--c-api-root");
              string? cApiInventory = Value(args, "--c-api-inventory");
              string? hookRoot = Value(args, "--hook-bindings-root");
@@ -41,7 +47,7 @@ public static class Program
                 : null;
             if (diagnosticOwnerLimit is <= 0) throw new ArgumentException("--diagnostic-owner-limit must be positive");
             GeneratorDiagnostics? diagnostics = diagnostic ? new GeneratorDiagnostics(output, diagnosticOwnerLimit) : null;
-            if (emitCandidateMetadata)
+            if (emitCandidateMetadata || emitLegacyLayoutCandidate)
                 CandidateBindingMetadataEmitter.ValidateDestination(output, Value(args, "--candidate-rust-root") ?? Path.Combine(output, "rust"));
             Directory.CreateDirectory(output);
             string? irInput = Value(args, "--ir");
@@ -57,6 +63,14 @@ public static class Program
                 diagnostics?.End("ir-deserialization", ir is null ? null : new { types = ir.Types.Count, members = ir.Members.Count, unsupported = ir.Unsupported.Count });
                 if (ir is null || ir.SchemaVersion != IrDocument.CurrentSchema) throw new InvalidOperationException("--ir must contain the current schema");
                 if (!emit) throw new ArgumentException("--ir requires --emit");
+                if (emitLegacyLayoutCandidate)
+                {
+                    LegacyLayoutCandidateEmitter.Emit(ir, irInput, output,
+                        Value(args, "--legacy-metadata") ?? throw new ArgumentException("--legacy-metadata is required"),
+                        Value(args, "--legacy-layout-plan") ?? throw new ArgumentException("--legacy-layout-plan is required"),
+                        Value(args, "--legacy-framework-witness") ?? throw new ArgumentException("--legacy-framework-witness is required"));
+                    return 0;
+                }
                  if (emitFrozenRouting)
                 {
                     string frozenCoverage = Value(args, "--frozen-coverage") ?? Path.Combine(Path.GetDirectoryName(irInput)!, "coverage.json");

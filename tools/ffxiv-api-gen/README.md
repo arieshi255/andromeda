@@ -28,6 +28,39 @@ closed `LinkList` layout assertions. This establishes compile-time checks only:
 independent contract/provenance validation, linked/native execution, MSVC and
 runtime-profile authorization remain separate gates.
 
+## Isolated legacy-layout repair
+
+This path derives **layout data only**, without changing shipping files or
+authorizing a profile. It requires the retained IR, original frozen Rust
+metadata, and an explicit plan made by the independent Python reader.
+
+1. Build this existing project using verified cached inputs. Execute
+   `dotnet "$GENERATOR" --framework-layout-witnesses --output "$EVIDENCE/framework"`.
+   This probes `Vector3`, `Vector4` and `Point` with the existing CLR
+   size/stride/alignment/field-address oracle. Archive the witness hash and exact
+   generator/runtime/assembly identities; these are CLR observations, not game
+   memory or native-call evidence.
+2. Use `tools/ffxiv-api-validation/legacy_layout_candidate.py plan` with explicit
+   `--baseline`, `--ir`, `--witness`, `--generator`, `--witness-sha256` and
+   `--output` arguments. No field values are copied from the compatibility
+   mapping into expected facts.
+3. Execute the cached generator with `--ir "$IR" --emit
+   --emit-legacy-layout-candidate --output "$CANDIDATE" --legacy-metadata
+   "$BASELINE" --legacy-layout-plan "$PLAN" --legacy-framework-witness
+   "$WITNESS"`. The output must be isolated and its `metadata/` destination new.
+4. Run the Python tool's `validate` action with the same evidence arguments plus
+   `--candidate` and `--plan`. Run `test_legacy_layout_candidate.py` with those
+   inputs as the mutation gate. Validation consumes the actual Rust values and
+   requires canonical ordered field correspondence, unchanged schemas/owner
+   dimensions, and byte-identical non-layout Rust files.
+
+The candidate discriminator is `andromeda.legacy-layout-candidate.v1`, always
+with `authorized: false`. Binding IDs, signatures, ABI/hash declarations, routes
+and registry/profile files must remain unchanged. Corrected metadata may be
+compiled as a data module in the existing generated candidate crate; it must
+not be selected by a runtime adapter. Native C/Rust execution, receiver lifetime
+and thread/affinity proof, MSVC and profile promotion remain separate gates.
+
 ## Selected lifecycle supplement
 
 `scripts/ffxiv-api-coverage/lifecycle-selection.v1.json` uses the existing isolated

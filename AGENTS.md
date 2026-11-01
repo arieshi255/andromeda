@@ -6,6 +6,12 @@
 - Use `cargo fmt --all -- --check` for a non-writing format check. Nightly rustfmt settings include two-space indentation, no trailing commas, and 120-column width.
 - MSVC is a separate explicit target (`--target x86_64-pc-windows-msvc`); its static-CRT flags and XWIN environment settings live in `.cargo/config.toml`, not in the default GNU target configuration.
 
+## Generator preflight and evidence
+- Reuse the verified wrapper/toolchain inputs and populated caches. Use absolute scratch MSBuild intermediate/output paths; use `--no-restore` only when matching assets are present. Otherwise use the verified preparation path with the existing cache; fetching new dependencies or changing toolchains still requires approval.
+- Before broad emission, verify a small genuine metadata-to-selected-wrapper path through the Windows-target compile. Do not substitute a synthetic placeholder or a zero-test compile for positive execution of the intended test body.
+- Keep emission, semantic equality, compilation, execution, and authorization as distinct claims. A successful emitter or semantic comparison does not establish compiled ABI, native execution, executable/profile authorization, or deployment safety.
+- Archive exact commands, CWD/environment, exits, raw diagnostics, input/output and source hashes, and test-body observability for each accepted gate. Preserve baseline/profile trust boundaries and do not modify, build, vendor, or wholesale-copy the read-only cloned FFXIVClientStructs source.
+
 ## DLL execution boundaries
 - `andromeda-entry/src/lib.rs` is the generic bootstrap DLL (`cdylib`); with its optional, off-by-default `ffxiv` feature it composes `andromeda-bootstrap-ffxiv` before loading the payload `andromeda.dll`. For `ffxiv_dx11.exe` on amd64, that early plan restores the three required FFXIV compatibility policies before every payload `LoadLibrary` path. Feature-disabled, unknown-executable, and wrong-basename paths perform no game patches; wrong architecture fails closed. The gate is OS-compatibility selection, not verified-build trust, and does not read game files.
 - `andromeda-lib` produces **`andromeda.dll`**, not `andromeda_lib.dll` (`[lib].name = "andromeda"`). Its entrypoint installs DX11 hooks; shared startup/config/API types live in `andromeda-common`.
