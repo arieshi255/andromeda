@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 use andromeda_ffxiv_api::native::bindings::{FROZEN_BINDING_COUNT, PINNED_BINDING_PROFILE, PINNED_PROFILE_ID};
 use andromeda_native::GenericBuildProfile;
 
-use super::{BuildProfile, CATALOG, PROVENANCE, SOURCE_VERSION, canonical_chat_projection, ffxiv_identity};
+use super::{canonical_chat_projection, ffxiv_identity, BuildProfile, CATALOG, PROVENANCE, SOURCE_VERSION};
 
 pub const REVIEWED_IMAGE_SHA256: [u8; 32] = [
   0x46, 0xa5, 0x2a, 0xb1, 0xdb, 0xe8, 0x0b, 0x9a, 0x8d, 0x6c, 0x4d, 0x45, 0x31, 0xbf, 0x66, 0x69, 0x39, 0x04, 0x20,
@@ -45,7 +45,7 @@ pub fn reviewed_production_profiles() -> &'static [BuildProfile] {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::profiles::{CALLABLE_BINDING_COUNT, ProfileError, select_profile};
+  use crate::profiles::{select_profile, ProfileError, CALLABLE_BINDING_COUNT};
 
   const REVIEWED_IDENTITY_HEX: &str = "46a52ab1dbe80b9a8d6c4d4531bf66693904200c5135facacd053ef28a5de14a";
   const PREVIOUS_WRONG_IDENTITY_HEX: &str = "46a52ab1dbe80be98ad6c4531bf66693904200c5135facacd053ef28a5de140a";

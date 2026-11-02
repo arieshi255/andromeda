@@ -13,6 +13,15 @@ public sealed class EmissionResult
     public int EmittedMembers { get; init; }
 }
 
+internal static class CandidateChatSelection
+{
+    internal const string Purpose = "chat-selection-v1";
+    internal const string PrintMessageId = "M:FFXIVClientStructs.FFXIV.Client.UI.Misc.RaptureLogModule.PrintMessage(FFXIVClientStructs.FFXIV.Client.UI.Misc.LogInfo,FFXIVClientStructs.FFXIV.Client.System.String.Utf8String*,FFXIVClientStructs.FFXIV.Client.System.String.Utf8String*,System.Int32,System.Boolean)~System.UInt32";
+    internal const string LogInfoTypeId = "T:FFXIVClientStructs.FFXIV.Client.UI.Misc.LogInfo";
+    internal const string LogInfoSignature = "global::FFXIVClientStructs.FFXIV.Client.UI.Misc.LogInfo";
+    internal const string PinnedSourceHash = "92e28e9a826e513b336246235e065182d91f4b0c22fb903b8ddea01eaaa0bd20";
+}
+
 internal sealed class GeneratorDiagnostics
 {
     private sealed class StageRecord
@@ -177,13 +186,13 @@ public static class RustEmitter
     public static EmissionResult Emit(IrDocument ir, string output, string? helperMapPath = null, string? supportPath = null)
         => Emit(ir, output, helperMapPath, supportPath, null, null);
 
-    internal static EmissionResult EmitCandidate(IrDocument ir, string output, IReadOnlySet<string> selectedCallableIds, string? helperMapPath = null, string? supportPath = null)
-        => Emit(ir, output, helperMapPath, supportPath, null, selectedCallableIds);
+    internal static EmissionResult EmitCandidate(IrDocument ir, string output, IReadOnlySet<string> selectedCallableIds, string? helperMapPath = null, string? supportPath = null, string? bindingModule = null)
+        => Emit(ir, output, helperMapPath, supportPath, null, selectedCallableIds, bindingModule);
 
     internal static EmissionResult Emit(IrDocument ir, string output, string? helperMapPath, string? supportPath, GeneratorDiagnostics? diagnostics)
         => Emit(ir, output, helperMapPath, supportPath, diagnostics, null);
 
-    internal static EmissionResult Emit(IrDocument ir, string output, string? helperMapPath, string? supportPath, GeneratorDiagnostics? diagnostics, IReadOnlySet<string>? selectedCallableIds)
+    internal static EmissionResult Emit(IrDocument ir, string output, string? helperMapPath, string? supportPath, GeneratorDiagnostics? diagnostics, IReadOnlySet<string>? selectedCallableIds, string? bindingModule = null)
     {
         string root = Path.Combine(output, "rust");
         Directory.CreateDirectory(root);
@@ -201,6 +210,16 @@ public static class RustEmitter
         var emissionMembers = ir.Members.Concat(frameworkMembers).ToList();
         var membersByOwner = emissionMembers.GroupBy(static x => x.ContainingTypeId).ToDictionary(static x => x.Key, static x => x.ToList(), StringComparer.Ordinal);
         var allTypesById = ir.Types.Concat(frameworkTypes).ToDictionary(static x => x.Id, StringComparer.Ordinal);
+        bool candidatePrintMessage = selectedCallableIds?.Contains(CandidateChatSelection.PrintMessageId) == true;
+        bool narrowSourceViews = selectedCallableIds is not null && bindingModule is not null;
+        if (candidatePrintMessage)
+        {
+            string witnessReason = "type missing";
+            bool witnessed = infos.TryGetValue(CandidateChatSelection.LogInfoTypeId, out RustTypeInfo? logInfo) &&
+                WitnessedLogInfoValue(logInfo.Record, membersByOwner, out witnessReason);
+            if (!witnessed)
+                throw new InvalidOperationException("candidate PrintMessage requires witnessed LogInfo value: " + witnessReason);
+        }
         diagnostics?.End("indexing", new { types = infos.Count, members = emissionMembers.Count, owners = membersByOwner.Count });
         IReadOnlyList<RustTypeInfo> plannedInfos = diagnostics?.OwnerLimit is int ownerLimit
             ? infos.Values.OrderBy(static x => x.RustPath, StringComparer.Ordinal).Take(ownerLimit).ToList()
@@ -214,7 +233,16 @@ public static class RustEmitter
             plannedIndex++;
             int ownerMembers = membersByOwner.TryGetValue(info.Record.Id, out List<MemberRecord>? sourceOwnerMembers) ? sourceOwnerMembers.Count : 0;
             diagnostics?.OwnerBegin("source-planning", info.RustPath, plannedIndex, plannedInfos.Count, ownerMembers);
-            if (SourceLayoutViews.TryCreate(info.Record, typeIndex, membersByOwner, allTypesById, out SourceLayoutViews.Plan sourcePlan, out _))
+            // The normal source-view refusal remains global.  The one selected
+            // PrintMessage lane is allowed to use LogInfo as a value only after
+            // the retained IR witness has passed the exact structural checks
+            // above; every other source explicit type remains a view.
+            if (candidatePrintMessage && info.Record.Id == CandidateChatSelection.LogInfoTypeId)
+            {
+                info.SourceLayoutView = false;
+                info.SourceExtent = null;
+            }
+            else if (SourceLayoutViews.TryCreate(info.Record, typeIndex, membersByOwner, allTypesById, narrowSourceViews, out SourceLayoutViews.Plan sourcePlan, out _))
             {
                 info.SourceLayoutView = true;
                 info.SourceExtent = sourcePlan.Extent;
@@ -247,7 +275,7 @@ public static class RustEmitter
             {
                 string? readinessReason = readiness.TryGetValue(info.Record.Id, out string? knownReason) ? knownReason : null;
                 string? rejection = null;
-                string text = readinessReason is null ? EmitType(ir, info, typeIndex, emittedFields, membersByOwner, allTypesById, out rejection) : "";
+                string text = readinessReason is null ? EmitType(ir, info, typeIndex, emittedFields, membersByOwner, allTypesById, narrowSourceViews, out rejection) : "";
                 string? finalReason = readinessReason ?? rejection;
                 if (finalReason is null)
                 {
@@ -255,7 +283,7 @@ public static class RustEmitter
                     AddDefinition(domain, info.ModulePath, SourceFileName(info.Record), text);
                     string evidence;
                     string status = "emitted";
-                    if (info.SourceLayoutView && SourceLayoutViews.TryCreate(info.Record, typeIndex, membersByOwner, allTypesById, out SourceLayoutViews.Plan sourcePlan, out _))
+                    if (info.SourceLayoutView && SourceLayoutViews.TryCreate(info.Record, typeIndex, membersByOwner, allTypesById, narrowSourceViews, out SourceLayoutViews.Plan sourcePlan, out _))
                     {
                         evidence = SourceLayoutViews.CoverageReason(info.Record, sourcePlan);
                         if (sourcePlan.Fields.Any(field => !field.Typed)) status = "partial";
@@ -283,7 +311,7 @@ public static class RustEmitter
         }
 
         diagnostics?.Start("member-emission");
-        int emittedMembers = EmitBindingsAndCoverage(ir, infos, typeIndex, allTypesById, membersByOwner, emittedFields, readiness, domainRoots, coverageMembers, helperMapPath, plannedOwnerIds, selectedCallableIds, diagnostics);
+        int emittedMembers = EmitBindingsAndCoverage(ir, infos, typeIndex, allTypesById, membersByOwner, emittedFields, readiness, domainRoots, coverageMembers, helperMapPath, plannedOwnerIds, selectedCallableIds, bindingModule, diagnostics);
         diagnostics?.End("member-emission", new { emittedMembers, coverageMembers = coverageMembers.Count });
         diagnostics?.Start("writing");
         WriteNativeFiles(root, domainRoots, supportPath);
@@ -473,7 +501,7 @@ public static class RustEmitter
         return result;
     }
 
-    private static string EmitType(IrDocument ir, RustTypeInfo info, IReadOnlyDictionary<string, RustTypeInfo> types, Dictionary<string, HashSet<string>> emittedFields, IReadOnlyDictionary<string, List<MemberRecord>> membersByOwner, IReadOnlyDictionary<string, TypeRecord> allTypesById, out string? rejection)
+    private static string EmitType(IrDocument ir, RustTypeInfo info, IReadOnlyDictionary<string, RustTypeInfo> types, Dictionary<string, HashSet<string>> emittedFields, IReadOnlyDictionary<string, List<MemberRecord>> membersByOwner, IReadOnlyDictionary<string, TypeRecord> allTypesById, bool narrowSourceViews, out string? rejection)
     {
         TypeRecord type = info.Record;
         if (type.IsGenericInstance && type.GenericArguments.Count == 0) return Reject("generic-arguments-missing", out rejection);
@@ -482,7 +510,7 @@ public static class RustEmitter
         if (type.Kind != "struct") return Reject("unsupported-native-kind-" + type.Kind, out rejection);
         if (info.SourceLayoutView)
         {
-            if (!SourceLayoutViews.TryCreate(type, types, membersByOwner, allTypesById, out SourceLayoutViews.Plan sourcePlan, out string sourceReason))
+            if (!SourceLayoutViews.TryCreate(type, types, membersByOwner, allTypesById, narrowSourceViews, out SourceLayoutViews.Plan sourcePlan, out string sourceReason))
                 return Reject(sourceReason, out rejection);
             emittedFields[type.Id] = sourcePlan.Fields.Where(field => field.Typed).Select(field => field.Field.Name).ToHashSet(StringComparer.Ordinal);
             rejection = null;
@@ -817,7 +845,7 @@ public static class RustEmitter
         b.AppendLine($"    pub const fn from_raw(value: {underlying}) -> Self {{ Self(value) }}"); b.AppendLine($"    pub const fn raw(self) -> {underlying} {{ self.0 }}"); b.AppendLine("}"); rejection = null; return b.ToString();
     }
 
-    private static int EmitBindingsAndCoverage(IrDocument ir, IReadOnlyDictionary<string, RustTypeInfo> infos, IReadOnlyDictionary<string, RustTypeInfo> types, IReadOnlyDictionary<string, TypeRecord> typeRecords, IReadOnlyDictionary<string, List<MemberRecord>> membersByOwner, IReadOnlyDictionary<string, HashSet<string>> emittedFields, IReadOnlyDictionary<string, string?> readiness, IReadOnlyDictionary<string, NamespaceNode> roots, List<CoverageRecord> coverage, string? helperMapPath, IReadOnlySet<string>? plannedOwnerIds, IReadOnlySet<string>? selectedCallableIds, GeneratorDiagnostics? diagnostics)
+    private static int EmitBindingsAndCoverage(IrDocument ir, IReadOnlyDictionary<string, RustTypeInfo> infos, IReadOnlyDictionary<string, RustTypeInfo> types, IReadOnlyDictionary<string, TypeRecord> typeRecords, IReadOnlyDictionary<string, List<MemberRecord>> membersByOwner, IReadOnlyDictionary<string, HashSet<string>> emittedFields, IReadOnlyDictionary<string, string?> readiness, IReadOnlyDictionary<string, NamespaceNode> roots, List<CoverageRecord> coverage, string? helperMapPath, IReadOnlySet<string>? plannedOwnerIds, IReadOnlySet<string>? selectedCallableIds, string? bindingModule, GeneratorDiagnostics? diagnostics)
     {
         var helperMap = LoadHelperMap(helperMapPath);
         IReadOnlyDictionary<string, string> rustPaths = infos.ToDictionary(pair => pair.Key, pair => pair.Value.RustPath, StringComparer.Ordinal);
@@ -852,7 +880,7 @@ public static class RustEmitter
                     reason = "not-selected-candidate-callable";
                 }
                 else if (!owner.Emitted) { status = "rejected"; reason = owner.Rejection ?? "containing-type-rejected"; }
-                else if (CallableIntegration.TryEmit(member, owner.RustPath, (display, shape) => LowerCallableType(display, shape, types, readiness, owner.Record), abiProjection, selectedCallableIds is null ? "crate::native::binding_metadata" : "crate::native::candidate_metadata", out string code, out reason))
+                else if (CallableIntegration.TryEmit(member, owner.RustPath, (display, shape) => LowerCallableType(display, shape, types, readiness, owner.Record), abiProjection, bindingModule ?? (selectedCallableIds is null ? "crate::native::binding_metadata" : "crate::native::candidate_metadata"), out string code, out reason))
                 {
                     code = AddCallableSourceName(code, member.Name);
                     if (roots.TryGetValue(owner.Domain, out NamespaceNode? root)) AddDefinition(root, owner.ModulePath, SourceFileName(owner.Record), code);
@@ -882,6 +910,36 @@ public static class RustEmitter
             if (readiness.TryGetValue(referenced.Record.Id, out string? rejection) && rejection is not null) return null;
         }
         return lowered;
+    }
+
+    private static bool WitnessedLogInfoValue(TypeRecord type, IReadOnlyDictionary<string, List<MemberRecord>> membersByOwner, out string reason)
+    {
+        reason = "";
+        if (type.Id != CandidateChatSelection.LogInfoTypeId || type.Signature != CandidateChatSelection.LogInfoSignature || type.Origin != "source" || type.Kind != "struct" || type.LayoutKind != "explicit")
+            return Fail("type identity/layout", out reason);
+        if (type.SourceSha256 != CandidateChatSelection.PinnedSourceHash)
+            return Fail("pinned source hash", out reason);
+        if (type.DeclaredSize != 2 || type.EffectiveSize != 2 || type.EffectiveStride != 2 || type.Alignment != 2)
+            return Fail("size/stride/alignment witness", out reason);
+        if (string.IsNullOrWhiteSpace(type.LayoutSizeEvidence) || string.IsNullOrWhiteSpace(type.LayoutStrideEvidence) || string.IsNullOrWhiteSpace(type.LayoutAlignmentEvidence))
+            return Fail("attributed layout witness", out reason);
+        if (type.LayoutSizeFailure.Length != 0 || type.LayoutStrideFailure.Length != 0 || type.LayoutAlignmentFailure.Length != 0 || type.LayoutFieldOffsetFailures.Count != 0 || type.BaseTypes.Count != 0 || type.Inheritance.Count != 0)
+            return Fail("layout failure, padding, or inheritance evidence", out reason);
+        if (!membersByOwner.TryGetValue(type.Id, out List<MemberRecord>? members))
+            return Fail("storage member inventory", out reason);
+        List<MemberRecord> storage = members.Where(member => member.Kind == "Field" && !member.IsStatic && member.ConstantValue is null).ToList();
+        if (storage.Count != 1)
+            return Fail("exactly one storage field", out reason);
+        MemberRecord field = storage[0];
+        if (field.Name != "Value" || field.Type != "ushort" || field.TypeShape != "ushort" || field.FieldOffset != 0 || !field.FieldOffsetVerified)
+            return Fail("ushort Value at offset zero", out reason);
+        return true;
+    }
+
+    private static bool Fail(string value, out string reason)
+    {
+        reason = value;
+        return false;
     }
 
     private static string AddCallableSourceName(string code, string sourceName)

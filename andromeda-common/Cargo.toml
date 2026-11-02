@@ -3,6 +3,12 @@ name = "andromeda-common"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = []
+# Host-only deterministic contention control for integration tests. This is
+# never enabled by the default runtime and is not exposed through the plugin ABI.
+host-test-seam = []
+
 [dependencies]
 andromeda-abi = { path = "../andromeda-abi" }
 andromeda-native = { path = "../andromeda-native" }

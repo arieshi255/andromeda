@@ -273,6 +273,18 @@ typedef AnStatus (AN_CALL *AnUiSliderF32Fn)(
     float *value,
     float min,
     float max);
+/**
+ * @brief Edit a caller-owned, bounded UTF-8 byte buffer.
+ *
+ * `*len` is the input and output byte length. `capacity` is the complete
+ * caller-owned byte capacity and must be large enough for the initial value;
+ * it is also the hard output bound. The host writes `*changed` as zero when
+ * the value did not change and one only after committing a complete UTF-8
+ * value. On an error, the host does not modify the buffer, length, or flag.
+ */
+typedef AnStatus (AN_CALL *AnUiInputTextFn)(
+    uint64_t frame_token, uint64_t scope_token, uint64_t id, AnStr label,
+    uint8_t *bytes, uint32_t *len, uint32_t capacity, uint8_t *changed);
 typedef AnStatus (AN_CALL *AnUiCloseFn)(uint64_t frame_token, uint64_t scope_token, void *user);
 typedef AnStatus (AN_CALL *AnUiPanelExFn)(
     uint64_t frame_token, uint64_t scope_token, uint64_t id, AnStr title,
@@ -289,6 +301,8 @@ typedef struct AnUiV1 {
     AnUiCheckboxFn checkbox;
     AnUiSliderF32Fn slider_f32;
     AnUiPanelExFn panel_ex;
+    /* Additive nullable field; callers must use an initialized-prefix check. */
+    AnUiInputTextFn input_text;
 } AnUiV1;
 
 /**

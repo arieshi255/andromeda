@@ -114,6 +114,7 @@ pub fn draw_plugins(ctx: &egui::Context) {
   if !owns_render_thread() {
     return;
   }
+  super::session::sweep_retained_message_closes();
   let Some(_dispatch_guard) = DispatchGuard::enter() else {
     log_message("reentrant plugin dispatch rejected");
     return;
@@ -445,6 +446,28 @@ pub(super) fn consume_disable_request(id: &str) -> bool {
 }
 
 pub(super) fn normal_stop(mut record: PluginRecord) {
+  // Close the host message route before checking adapter state or invoking
+  // native stop.  Close is admission-only and never waits on the render
+  // thread; quiescence is polled below with the adapter callbacks.
+  match record.session.close_message_endpoint() {
+    Ok(()) => {}
+    Err(andromeda_abi::AN_STATUS_NOT_READY) => {
+      record.lifecycle = Lifecycle::Draining;
+      record.session.lifecycle.drain();
+      record.session.close_adapter_events();
+      record.detail = Some("disable pending; waiting for plugin message close".to_string());
+      insert_record(record);
+      return;
+    }
+    Err(status) => {
+      record.inventory_state = Some(PluginState::Failed);
+      quarantine(
+        record,
+        format!("plugin message close failed before stop: status {status}")
+      );
+      return;
+    }
+  }
   if let Some(status) = record.session.adapter_failure() {
     quarantine(record, format!("adapter callback returned status {status}"));
     return;
@@ -459,8 +482,8 @@ pub(super) fn normal_stop(mut record: PluginRecord) {
   record.session.close_adapter_events();
   // A native callback may already own this plugin's userdata. Do not call stop
   // concurrently, and never wait for it on the render/game thread. Poll later.
-  if !record.session.adapter_quiescent() {
-    record.detail = Some("disable pending; waiting for admitted adapter callbacks".to_string());
+  if !record.session.session_quiescent() {
+    record.detail = Some("disable pending; waiting for admitted plugin message/adapter callbacks".to_string());
     insert_record(record);
     return;
   }
@@ -647,6 +670,15 @@ pub(super) fn activate_candidate(candidate: LoadedCandidate) {
       quarantine(record, format!("adapter event activation returned status {status}"));
       return;
     }
+  }
+  let message_status = record.session.activate_message_endpoint();
+  if message_status != AN_OK {
+    record.inventory_state = Some(PluginState::Failed);
+    quarantine(
+      record,
+      format!("plugin message activation returned status {message_status}")
+    );
+    return;
   }
   record.lifecycle = Lifecycle::Active;
   log_message(format!("plugin {id} active"));

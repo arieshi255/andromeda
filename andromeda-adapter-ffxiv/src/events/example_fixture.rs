@@ -112,7 +112,8 @@ static UI: AnUiV1 = AnUiV1 {
   button: None,
   checkbox: None,
   slider_f32: None,
-  panel_ex: None
+  panel_ex: None,
+  input_text: None
 };
 
 pub(super) struct Example {

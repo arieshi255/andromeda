@@ -1,14 +1,98 @@
-use std::{ffi::c_void, mem::size_of, sync::Arc};
+use std::{ffi::c_void, mem::size_of, path::PathBuf, sync::Arc};
 
 use andromeda_abi::{ABI_MAJOR, ABI_MINOR, AN_STATUS_REVOKED, AnHeader, AnHostV1, AnRuntimeV1, AnStatus, AnStr};
 use andromeda_common::lifecycle::LifecycleRuntime;
+use andromeda_common::{
+  config::AndromedaConfig,
+  plugin_messages::{InstallationKey, PluginMessagesService, RouteCapabilities, SessionIdentity}
+};
 
 use super::{
   interfaces::{host_log, host_query},
-  model::*
+  model::*,
+  policy::MessagePolicy
 };
 
 struct SessionBridge;
+
+static PLUGIN_MESSAGES: OnceLock<Arc<PluginMessagesService>> = OnceLock::new();
+static PLUGIN_MESSAGE_POLICY: OnceLock<MessagePolicy> = OnceLock::new();
+static RETAINED_MESSAGE_CLOSES: OnceLock<Mutex<Vec<Arc<Session>>>> = OnceLock::new();
+
+fn retained_message_closes() -> &'static Mutex<Vec<Arc<Session>>> {
+  RETAINED_MESSAGE_CLOSES.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+pub(super) fn retain_failed_message_close(id: u64) {
+  let session = lock_sessions().values().find(|session| session.id == id).cloned();
+  let Some(session) = session else { return };
+  let mut retained = retained_message_closes()
+    .lock()
+    .unwrap_or_else(|poisoned| poisoned.into_inner());
+  if !retained.iter().any(|old| old.id == id) {
+    retained.push(session);
+  }
+}
+
+/// Retry only one nonblocking close per retained session.  Failed closes stay
+/// retained so a revoked session cannot silently leak an authorized route.
+pub(super) fn sweep_retained_message_closes() {
+  let pending = {
+    let mut retained = retained_message_closes()
+      .lock()
+      .unwrap_or_else(|poisoned| poisoned.into_inner());
+    std::mem::take(&mut *retained)
+  };
+  for session in pending {
+    let close_result = session.close_message_endpoint();
+    let retired = close_result.is_ok() && session.message_quiescent();
+    if !retired {
+      if let Err(status) = close_result {
+        log::warn!(
+          "[plugins] message route close still pending for session {}: status {status}",
+          session.id
+        );
+      } else {
+        log::debug!(
+          "[plugins] message route retirement still pending for session {}",
+          session.id
+        );
+      }
+      let mut retained = retained_message_closes()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+      if !retained.iter().any(|old| old.id == session.id) {
+        retained.push(session);
+      }
+    }
+  }
+}
+
+pub(crate) fn install_plugin_messages(service: Arc<PluginMessagesService>) -> bool {
+  PLUGIN_MESSAGES.set(service).is_ok()
+}
+
+pub(crate) fn plugin_messages_service() -> Option<Arc<PluginMessagesService>> {
+  PLUGIN_MESSAGES.get().cloned()
+}
+
+pub(crate) fn plugin_messages_interface_publication() -> Option<andromeda_common::adapters::InterfacePublication> {
+  plugin_messages_service().map(|service| service.interface_publication())
+}
+
+pub(crate) fn install_plugin_message_policy(config: &AndromedaConfig) -> bool {
+  PLUGIN_MESSAGE_POLICY.set(MessagePolicy::from_config(config)).is_ok()
+}
+
+pub(crate) fn close_plugin_messages() {
+  if let Some(service) = plugin_messages_service() {
+    service.close();
+  }
+}
+
+fn plugin_message_policy() -> &'static MessagePolicy {
+  PLUGIN_MESSAGE_POLICY.get_or_init(MessagePolicy::default)
+}
 
 impl andromeda_common::adapters::SessionAccess for SessionBridge {
   fn validate(&self, context: *mut c_void) -> Result<u64, AnStatus> {
@@ -35,6 +119,27 @@ pub(crate) fn session_runtime_access() -> Arc<dyn crate::adapters::SessionRuntim
 }
 
 pub(super) fn create_session() -> Result<Arc<Session>, AnStatus> {
+  create_session_inner(None)
+}
+
+pub(super) fn create_plugin_session(
+  manifest: &PluginManifest,
+  manifest_path: PathBuf,
+  binary_path: PathBuf
+) -> Result<Arc<Session>, AnStatus> {
+  let route_capabilities =
+    plugin_message_policy().capabilities_for(manifest, manifest_path.clone(), binary_path.clone());
+  create_session_inner(Some((
+    manifest.id.clone(),
+    manifest_path,
+    binary_path,
+    route_capabilities
+  )))
+}
+
+fn create_session_inner(
+  binding: Option<(String, PathBuf, PathBuf, RouteCapabilities)>
+) -> Result<Arc<Session>, AnStatus> {
   #[cfg(test)]
   if TEST_SESSION_CREATION_FAILURE.swap(false, Ordering::AcqRel) {
     return Err(andromeda_abi::AN_STATUS_FAULT);
@@ -91,9 +196,33 @@ pub(super) fn create_session() -> Result<Arc<Session>, AnStatus> {
     lifecycle,
     event_drain,
     lifecycle_interest: AtomicBool::new(false),
+    message_bound: AtomicBool::new(false),
+    message_closed: AtomicBool::new(false),
     owner: Mutex::new(None)
   });
   lock_sessions().insert(session.context_addr, session.clone());
+  if let Some((plugin_id, manifest_path, binary_path, route_capabilities)) = binding {
+    if let Some(service) = plugin_messages_service() {
+      let identity = SessionIdentity {
+        session_id: id,
+        plugin_id: plugin_id.clone(),
+        installation_key: InstallationKey {
+          manifest_id: plugin_id,
+          manifest_path,
+          binary_path
+        },
+        route_capabilities,
+        session_generation: id
+      };
+      if let Err(status) = service.bind_session(session.context(), identity) {
+        lock_sessions().remove(&session.context_addr);
+        session.close_adapter_events();
+        session.lifecycle.revoke();
+        return Err(status);
+      }
+      session.message_bound.store(true, Ordering::Release);
+    }
+  }
   Ok(session)
 }
 

@@ -3,7 +3,7 @@
 use std::{
   cell::Cell,
   ffi::c_void,
-  panic::{AssertUnwindSafe, catch_unwind},
+  panic::{catch_unwind, AssertUnwindSafe},
   sync::atomic::{AtomicBool, Ordering},
   sync::{Arc, Mutex, OnceLock}
 };
@@ -11,7 +11,7 @@ use std::{
 use andromeda_abi::AnStatus;
 use andromeda_common::adapters::{UiRequest, UiRequestSink};
 use andromeda_common::commands::{CommandDispatchOutcome, CommandService};
-use andromeda_common::services::{HookAccess, HookGroup, InstalledHook, MinHookBackend, PublishError, install};
+use andromeda_common::services::{install, HookAccess, HookGroup, InstalledHook, MinHookBackend, PublishError};
 use andromeda_ffxiv_api::native::bindings::{
   ShellCommandsTryInvokeDebugCommandBinding, ShellCommandsTryInvokeDebugCommandFn
 };
@@ -375,7 +375,11 @@ unsafe fn dispatch_chat_command(
   }
   let mut callback = || dispatch_post_original(handler, message);
   let handled = handler.admission.with_admission(&mut callback);
-  if handled { 0 } else { result }
+  if handled {
+    0
+  } else {
+    result
+  }
 }
 
 fn dispatch_post_original(handler: &ChatHandler, message: *const c_void) -> bool {
@@ -507,8 +511,8 @@ unsafe fn read_current(address: u64, output: &mut [u8]) -> bool {
 mod tests {
   use super::*;
   use andromeda_abi::{
-    AN_OK, AnStr,
-    commands::{AnCommandInvocationV1, AnCommandsV1}
+    commands::{AnCommandInvocationV1, AnCommandsV1},
+    AnStr, AN_OK
   };
   use andromeda_common::adapters::SessionAccess;
   use andromeda_common::services::{CommonServices, CreateError, HookBackend, HookCreationBackend};
@@ -523,8 +527,8 @@ mod tests {
     NativeProvider, ProviderError, Signature, TargetDomain, ValueCarrier
   };
   use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicI32, AtomicUsize, Ordering}
+    atomic::{AtomicI32, AtomicUsize, Ordering},
+    Arc, Mutex
   };
 
   static MOCK_RESULT: AtomicI32 = AtomicI32::new(-1);
@@ -1313,3 +1317,7 @@ mod tests {
 #[cfg(all(test, target_arch = "x86_64", target_os = "windows"))]
 #[path = "chat/integration_tests.rs"]
 mod integration_tests;
+
+#[cfg(test)]
+#[path = "chat/se_string_fixture.rs"]
+mod se_string_fixture;

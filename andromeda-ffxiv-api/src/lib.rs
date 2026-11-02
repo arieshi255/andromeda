@@ -12,3 +12,4 @@ pub mod condition;
 pub mod interception;
 pub mod native;
 pub mod object_lifecycle;
+pub mod presence_state;

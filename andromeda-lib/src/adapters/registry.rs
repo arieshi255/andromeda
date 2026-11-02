@@ -431,6 +431,17 @@ fn validate_namespace(namespace: &str, major: u32) -> Result<InterfaceKey, Strin
 fn common_publications(sessions: Arc<dyn SessionRuntimeAccess>) -> HashMap<InterfaceKey, Published> {
   let common_sessions: Arc<dyn SessionAccess> = sessions.clone();
   let mut common = HashMap::new();
+  if let Some(publication) = crate::plugins::plugin_messages_interface_publication() {
+    common.insert(
+      InterfaceKey {
+        namespace: publication.namespace,
+        major: publication.major
+      },
+      Published {
+        provider: publication.provider
+      }
+    );
+  }
   common.insert(
     InterfaceKey {
       namespace: "common.runtime".to_string(),

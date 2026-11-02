@@ -1,11 +1,12 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using System.Text.Json;
 
 namespace Andromeda.FfxivApiGen;
 
 internal static class RegressionTests
 {
-    public static void Run()
+    public static void Run(bool includeCachedIntegration = false)
     {
         RustCheckConfiguration();
         var globalCompilation = CSharpCompilation.Create("global-layout-name",
@@ -78,6 +79,9 @@ internal static class RegressionTests
         ExternalSupportFormattingIsolation();
         DescriptorArrayTransportFixture();
         SourceExplicitLayoutViewFixture();
+        CandidatePrintMessageLogInfoFixture();
+        CandidatePrintMessageWitnessNegativeFixture();
+        if (includeCachedIntegration) LegacySelectionCliFixture();
         SourcePlanningIndexFixture();
         DelegateMappingIndexFixture();
         InheritedBaseStorageFixture();
@@ -767,6 +771,7 @@ internal static class RegressionTests
         string generated = string.Join("\n", Directory.GetFiles(result.RustRoot, "*.rs", SearchOption.AllDirectories).Select(File.ReadAllText));
         Check(result.Coverage.Types.Where(record => record.Id is "T:UIState" or "T:UIModule").All(record => record.Status == "emitted") && result.Coverage.Types.Single(record => record.Id == nested.Id).Status == "partial", "source explicit views distinguish pending fields");
         Check(generated.Contains("pub struct UIStateView<'a>", StringComparison.Ordinal) && generated.Contains("SOURCE_DECLARED_EXTENT: usize = 107520", StringComparison.Ordinal), "UIState source view extent");
+        Check(generated.Contains("UNK4378_SOURCE_OFFSET: usize = 17272", StringComparison.Ordinal) && generated.Contains("from_address_range", StringComparison.Ordinal), "source offset constants and bounded address range");
         Check(generated.Contains("pub struct UIModuleView<'a>", StringComparison.Ordinal) && generated.Contains("pub struct UIStateView<'a>", StringComparison.Ordinal) && !generated.Contains("pub struct UIModuleBytes", StringComparison.Ordinal) && !generated.Contains("pub struct UIStateBytes", StringComparison.Ordinal) && !generated.Contains("[u8; 1043600]", StringComparison.Ordinal) && !generated.Contains("[u8; 107520]", StringComparison.Ordinal), "large UI records avoid stack transport");
         Check(generated.Contains("pub fn nested(&self) -> core::option::Option<crate::native::client::source_layout_views::Nested33Bytes>", StringComparison.Ordinal), "nested source descriptor uses owned typed transport");
         Check(generated.Contains("pub fn unsupported_bytes(&self) -> core::option::Option<&'a [u8]>", StringComparison.Ordinal), "unsupported source field remains bounded raw view");
@@ -777,6 +782,127 @@ internal static class RegressionTests
         Check(result.Coverage.Types.Single(record => record.Id == unknownGeneratedOwner.Id).Status == "rejected", "unknown generated no-offset storage fails closed");
         Check(result.Coverage.Types.Single(record => record.Id == uiState.Id).Reason.Contains("no-measured-native-alignment-or-stride", StringComparison.Ordinal), "source view does not claim measured alignment");
         Check(result.Coverage.Types.Single(record => record.Id == uiState.Id).Reason.Contains("declared-extent", StringComparison.Ordinal), "source declared extent retained");
+    }
+
+    private static void CandidatePrintMessageLogInfoFixture()
+    {
+        const string ownerSignature = "global::FFXIVClientStructs.FFXIV.Client.UI.Misc.RaptureLogModule";
+        TypeRecord owner = new()
+        {
+            Id = "T:candidate-rapture-log", Name = "RaptureLogModule", Namespace = "FFXIVClientStructs.FFXIV.Client.UI.Misc",
+            Signature = ownerSignature, Kind = "struct", Classification = "native-source", Origin = "source", LayoutKind = "sequential",
+            EffectiveSize = 8, EffectiveStride = 8, Alignment = 8
+        };
+        TypeRecord logInfo = new()
+        {
+            Id = CandidateChatSelection.LogInfoTypeId, Name = "LogInfo", Namespace = "FFXIVClientStructs.FFXIV.Client.UI.Misc",
+            Signature = CandidateChatSelection.LogInfoSignature, Kind = "struct", Classification = "native-source", Origin = "source", LayoutKind = "explicit",
+            DeclaredSize = 2, EffectiveSize = 2, EffectiveStride = 2, Alignment = 2,
+            SourceSha256 = CandidateChatSelection.PinnedSourceHash,
+            LayoutSizeEvidence = "il-sizeof", LayoutStrideEvidence = "array-index-stride-pinned", LayoutAlignmentEvidence = "embedding-offset-pack128"
+        };
+        MemberRecord value = new() { Id = "F:candidate-log-info.Value", ContainingTypeId = logInfo.Id, Name = "Value", Kind = "Field", Type = "ushort", TypeShape = "ushort", Origin = "source", FieldOffset = 0, FieldOffsetVerified = true };
+        ParameterRecord Parameter(string name, string type, string shape) => new() { Name = name, Type = type, TypeShape = shape, RefKind = "None" };
+        MemberRecord print = new()
+        {
+            Id = CandidateChatSelection.PrintMessageId, ContainingTypeId = owner.Id, Name = "PrintMessage", Kind = "Method", MethodKind = "Ordinary",
+            Type = "uint", TypeShape = "uint", ReturnType = "uint", BindingKind = "member", BindingAddress = "E8 ?? ?? ?? ?? 44 39 AE ?? ?? ?? ?? 7E",
+            AutoRelativeFollow = true, IsStatic = false, Origin = "source", Parameters = [
+                Parameter("logInfo", logInfo.Signature, logInfo.Signature), Parameter("senderName", "void*", "pointer(void)"),
+                Parameter("message", "void*", "pointer(void)"), Parameter("timestamp", "int", "int"), Parameter("silent", "bool", "bool")
+            ]
+        };
+        string output = Path.Combine(Path.GetTempPath(), "andromeda-ffxiv-api-regression-candidate-print-message");
+        if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+        MemberRecord unselected = new() { Id = "M:candidate-unselected", ContainingTypeId = owner.Id, Name = "Other", Kind = "Method", Type = "void", TypeShape = "void", ReturnType = "void", BindingKind = "member", BindingAddress = "C3", IsStatic = false, Origin = "source" };
+        EmissionResult result = RustEmitter.EmitCandidate(new IrDocument { Types = [owner, logInfo], Members = [value, print, unselected] }, output, new[] { print.Id }.ToHashSet(StringComparer.Ordinal));
+        string generated = string.Join("\n", Directory.GetFiles(result.RustRoot, "*.rs", SearchOption.AllDirectories).Select(File.ReadAllText));
+        Check(result.Coverage.Members.Single(record => record.Id == print.Id).Status == "callable-emitted", "candidate PrintMessage selected coverage");
+        Check(result.Coverage.Members.Single(record => record.Id == unselected.Id).Status == "candidate-excluded", "candidate selection excludes incidental callable");
+        Check(generated.Contains("pub struct LogInfo", StringComparison.Ordinal) && generated.Contains("pub value: u16", StringComparison.Ordinal), "candidate LogInfo emits witnessed native value");
+        Check(CompactRust(generated).Contains(CompactRust("unsafe extern \"win64\" fn(*mut Self, u16, *mut core::ffi::c_void, *mut core::ffi::c_void, i32, u8,) -> u32"), StringComparison.Ordinal), "candidate PrintMessage receiver-first ABI");
+    }
+
+    private static void CandidatePrintMessageWitnessNegativeFixture()
+    {
+        TypeRecord logInfo = new()
+        {
+            Id = CandidateChatSelection.LogInfoTypeId, Name = "LogInfo", Namespace = "FFXIVClientStructs.FFXIV.Client.UI.Misc",
+            Signature = CandidateChatSelection.LogInfoSignature, Kind = "struct", Classification = "native-source", Origin = "source", LayoutKind = "explicit",
+            DeclaredSize = 2, EffectiveSize = 2, EffectiveStride = 2, Alignment = 2, SourceSha256 = "0" + CandidateChatSelection.PinnedSourceHash[1..],
+            LayoutSizeEvidence = "il-sizeof", LayoutStrideEvidence = "array-index-stride-pinned", LayoutAlignmentEvidence = "embedding-offset-pack128"
+        };
+        TypeRecord owner = new() { Id = "T:candidate-negative-owner", Name = "RaptureLogModule", Namespace = "FFXIVClientStructs.FFXIV.Client.UI.Misc", Signature = "global::FFXIVClientStructs.FFXIV.Client.UI.Misc.RaptureLogModule", Kind = "struct", Classification = "native-source", Origin = "source", LayoutKind = "sequential", EffectiveSize = 8, EffectiveStride = 8, Alignment = 8 };
+        MemberRecord value = new() { Id = "F:candidate-negative-log-info.Value", ContainingTypeId = logInfo.Id, Name = "Value", Kind = "Field", Type = "ushort", TypeShape = "ushort", Origin = "source", FieldOffset = 0, FieldOffsetVerified = true };
+        MemberRecord print = new() { Id = CandidateChatSelection.PrintMessageId, ContainingTypeId = owner.Id, Name = "PrintMessage", Kind = "Method", Type = "uint", TypeShape = "uint", ReturnType = "uint", BindingKind = "member", BindingAddress = "C3", IsStatic = false, Origin = "source", Parameters = [new ParameterRecord { Name = "logInfo", Type = logInfo.Signature, TypeShape = logInfo.Signature }] };
+        string output = Path.Combine(Path.GetTempPath(), "andromeda-ffxiv-api-regression-candidate-print-message-negative");
+        if (Directory.Exists(output)) Directory.Delete(output, recursive: true);
+        bool rejected = false;
+        try { RustEmitter.EmitCandidate(new IrDocument { Types = [owner, logInfo], Members = [value, print] }, output, new[] { print.Id }.ToHashSet(StringComparer.Ordinal)); }
+        catch (InvalidOperationException error) when (error.Message.Contains("pinned source hash", StringComparison.Ordinal)) { rejected = true; }
+        Check(rejected, "candidate PrintMessage rejects stale LogInfo source witness");
+    }
+
+    private static void LegacySelectionCliFixture()
+    {
+        string repository = FindRepositoryRoot();
+        string phase3 = Path.Combine(repository, "target", "plugin-lifecycle", "phase3-generator");
+        string selection = Path.Combine(phase3, "metadata-supplement", "selection.v1.json");
+        string output = Path.Combine(repository, "target", "discordbridge-generator", "legacy-purpose-" + Guid.NewGuid().ToString("N"));
+        Check(File.Exists(selection), "legacy purpose-less selection fixture is present");
+        Directory.CreateDirectory(output);
+
+        string ir = Path.Combine(phase3, "baseline", "ir.v2.json");
+        string coverage = Path.Combine(phase3, "callback-compatibility", "coverage.json");
+        string routing = Path.Combine(phase3, "remediation-final", "contract", "frozen-routing.v1.json");
+        string semantic = Path.Combine(phase3, "proof", "frozen-semantic-baseline.jsonl");
+        string metadata = Path.Combine(repository, "andromeda-ffxiv-api", "src", "native", "binding_metadata");
+        string support = Path.Combine(repository, "andromeda-ffxiv-api", "src", "native", "support", "mod.rs");
+        string[] args = [
+            "--ir", ir, "--emit", "--skip-rust-check", "--emit-candidate-metadata",
+            "--candidate-coverage", coverage, "--candidate-selection", selection,
+            "--candidate-baseline-routing", routing, "--candidate-baseline-semantic", semantic,
+            "--candidate-baseline-metadata", metadata, "--output", output, "--support", support
+        ];
+        int exit = Program.Main(args);
+        Check(exit == 0, "legacy purpose-less candidate CLI succeeds");
+        string manifestPath = Path.Combine(output, "candidate-manifest.json");
+        string metadataPath = Path.Combine(output, "candidate-metadata.rs");
+        Check(File.Exists(manifestPath) && File.Exists(metadataPath), "legacy candidate CLI writes observable metadata");
+        using (JsonDocument manifest = JsonDocument.Parse(File.ReadAllText(manifestPath)))
+        {
+            JsonElement root = manifest.RootElement;
+            Check(root.GetProperty("selectedIds").GetArrayLength() == 3, "legacy selection keeps its three selected IDs");
+            Check(root.GetProperty("excludedIncidentalCallableCount").GetInt32() == 540, "legacy selection keeps historical exclusion count");
+            Check(root.GetProperty("coverageSha256").GetString() == Sha256File(coverage), "legacy selection uses supplied historical coverage");
+        }
+        Check(!File.Exists(Path.Combine(output, "candidate-replay-coverage.json")), "legacy selection does not switch to fresh replay coverage");
+        File.WriteAllText(Path.Combine(output, "legacy-cli-evidence.json"), System.Text.Json.JsonSerializer.Serialize(new
+        {
+            cwd = Directory.GetCurrentDirectory(), process = Environment.ProcessPath, exit,
+            dotnetCliHome = Environment.GetEnvironmentVariable("DOTNET_CLI_HOME"), nugetPackages = Environment.GetEnvironmentVariable("NUGET_PACKAGES"),
+            args
+        }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }) + "\n");
+
+        string malformedSelection = Path.Combine(output, "malformed-selection.json");
+        File.WriteAllText(malformedSelection, "{\n  \"schemaVersion\": 1,\n  \"discriminator\": \"andromeda.candidate-binding-metadata.v1\",\n  \"purpose\": 7,\n  \"selectedIds\": []\n}\n");
+        string[] malformedArgs = args.ToArray();
+        malformedArgs[Array.IndexOf(malformedArgs, "--candidate-selection") + 1] = malformedSelection;
+        malformedArgs[Array.IndexOf(malformedArgs, "--output") + 1] = Path.Combine(output, "malformed-output");
+        Check(Program.Main(malformedArgs) == 1, "malformed explicit candidate purpose fails closed");
+    }
+
+    private static string FindRepositoryRoot()
+    {
+        for (DirectoryInfo? directory = new(Directory.GetCurrentDirectory()); directory is not null; directory = directory.Parent)
+            if (File.Exists(Path.Combine(directory.FullName, ".git", "HEAD")) || Directory.Exists(Path.Combine(directory.FullName, ".git"))) return directory.FullName;
+        throw new InvalidOperationException("repository root not found for legacy CLI fixture");
+    }
+
+    private static string Sha256File(string path)
+    {
+        using FileStream stream = File.OpenRead(path);
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)).ToLowerInvariant();
     }
 
     private static void RequiredRouteEmission()

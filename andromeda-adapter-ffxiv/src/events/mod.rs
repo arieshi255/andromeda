@@ -23,7 +23,7 @@ pub(crate) mod lifecycle;
 mod lifecycle_binding_fixture;
 #[cfg(all(test, target_arch = "x86_64", target_os = "windows"))]
 mod lifecycle_fixture;
-mod native;
+pub(crate) mod native;
 mod presentation;
 pub(crate) mod stream;
 
@@ -47,13 +47,19 @@ use std::sync::{
 
 static NEXT_CONDITION_OWNER: AtomicU64 = AtomicU64::new(1);
 
-/// Internal execution profile only. The frozen catalog and C table stay 2,831.
+/// Internal execution profile only. The frozen canonical catalog and C table
+/// stay 2,831. The accepted f4f PrintMessage candidate is a separately
+/// provenanced execution supplement; it does not relabel or alter canonical
+/// f155 provenance or the canonical binding count.
 pub(crate) fn binding_profile() -> &'static BindingProfile {
   static PROFILE: LazyLock<BindingProfile> = LazyLock::new(|| {
     let mut entries = binding_metadata::PINNED_PROFILE_ENTRIES.to_vec();
     entries.extend_from_slice(EVENT_ENTRIES);
     entries.extend_from_slice(andromeda_ffxiv_api::native::lifecycle_bindings::metadata::LIFECYCLE_ENTRIES);
     entries.extend_from_slice(andromeda_ffxiv_api::native::addon_initialization::ADDON_INITIALIZATION_ENTRIES);
+    // User-approved authoritative candidate supplement (IR f4f1...). Keep it
+    // outside the generated canonical profile/catalog (IR f155...).
+    entries.extend_from_slice(andromeda_ffxiv_api::native::chat_candidate::CANDIDATE_ENTRIES);
     BindingProfile::new(
       binding_metadata::PINNED_PROFILE_ID,
       Box::leak(entries.into_boxed_slice())
@@ -91,6 +97,7 @@ pub(crate) struct Producer {
   tick_hook: OnceLock<InstalledHook<FrameworkTickFn>>,
   logout_hook: OnceLock<InstalledHook<LogoutFn>>,
   framework: OnceLock<Arc<andromeda_common::framework::FrameworkService>>,
+  presence_state: OnceLock<Arc<crate::presence_state::Service>>,
   presentation: OnceLock<Arc<presentation::Presentation>>,
   lifecycle: OnceLock<Arc<lifecycle::Lifecycle>>
 }
@@ -118,6 +125,7 @@ impl Producer {
       tick_hook: OnceLock::new(),
       logout_hook: OnceLock::new(),
       framework: OnceLock::new(),
+      presence_state: OnceLock::new(),
       presentation: OnceLock::new(),
       lifecycle: OnceLock::new()
     }))
@@ -131,6 +139,13 @@ impl Producer {
       return Err(AN_STATUS_FAULT);
     }
     self.framework.set(framework).map_err(|_| AN_STATUS_FAULT)
+  }
+
+  pub fn attach_presence_state(&self, presence_state: Arc<crate::presence_state::Service>) -> Result<(), AnStatus> {
+    if self.started.load(Ordering::Acquire) {
+      return Err(AN_STATUS_FAULT);
+    }
+    self.presence_state.set(presence_state).map_err(|_| AN_STATUS_FAULT)
   }
 
   pub fn attach_interception(
@@ -370,7 +385,32 @@ impl Producer {
         }
       }
     }
-    let Some(condition_flags) = condition_flags else { return };
+    let Some(condition_flags) = condition_flags else {
+      if let (Some(presence), Some(epoch)) = (self.presence_state.get(), sample_epoch) {
+        presence.clear_sample(epoch);
+      }
+      return;
+    };
+    if let Some(presence) = self.presence_state.get() {
+      // Fence the native read window against logout. The final epoch and
+      // admission check in Service::sample prevents a stale callback from
+      // resurrecting a logged-out character.
+      if let Some(sample_epoch) = sample_epoch {
+        if presence.begin_sample(sample_epoch) {
+          match unsafe { native::lobby(this, &context) } {
+            Ok(Some(lobby)) => match unsafe { native::presence_sample(&context, &lobby, condition_flags) } {
+              Ok(Some(sample)) if context.ensure_live().is_ok() => presence.sample(sample_epoch, sample),
+              _ => presence.clear_sample(sample_epoch)
+            },
+            _ => {
+              // Missing optional native projections make this sample unknown;
+              // they do not tear down unrelated event routes.
+              presence.clear_sample(sample_epoch);
+            }
+          }
+        }
+      }
+    }
     match unsafe { native::local_player_sample(&context) } {
       Ok(Some(local)) => sample_login(
         &self.stream,
@@ -409,6 +449,9 @@ impl Producer {
         })
     };
     self.stream.logout(copied);
+    if let Some(presence) = self.presence_state.get() {
+      presence.logout();
+    }
   }
 
   pub fn deactivate(&self) {
@@ -416,6 +459,9 @@ impl Producer {
     self.callbacks.close();
     self.stream.close();
     self.condition_stream.close();
+    if let Some(presence) = self.presence_state.get() {
+      presence.deactivate();
+    }
     if let Some(lifecycle) = self.lifecycle.get() {
       lifecycle.deactivate();
     }
@@ -472,6 +518,35 @@ unsafe extern "win64" fn logout_detour(this: *mut LogoutCallbackInterface, param
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn approved_candidate_is_admitted_only_to_execution_supplement() {
+    let exact = crate::profiles::ffxiv_identity(crate::profiles::REVIEWED_IMAGE_SHA256);
+    let selected = crate::profiles::select_profile(crate::profiles::reviewed_production_profiles(), &exact)
+      .expect("the reviewed exact fingerprint must select the accepted profile");
+    assert!(selected.selectable);
+    assert!(!selected.test_only);
+
+    let wrong = crate::profiles::ffxiv_identity([0xa5; 32]);
+    assert!(crate::profiles::select_profile(crate::profiles::reviewed_production_profiles(), &wrong).is_err());
+
+    let canonical = &andromeda_ffxiv_api::native::binding_metadata::PINNED_BINDING_PROFILE;
+    let candidate_id = andromeda_ffxiv_api::native::chat_candidate::ID_bbac454dc957;
+    assert!(
+      canonical.entry(candidate_id).is_err(),
+      "canonical profile remains candidate-free"
+    );
+    assert_eq!(
+      andromeda_ffxiv_api::native::binding_metadata::PINNED_PROFILE_ENTRIES.len(),
+      andromeda_ffxiv_api::native::bindings::FROZEN_BINDING_COUNT
+    );
+
+    let execution_entry = binding_profile()
+      .entry(candidate_id)
+      .expect("approved execution supplement entry");
+    assert!(execution_entry.compatible_with(&andromeda_ffxiv_api::native::chat_candidate::SPEC_bbac454dc957));
+    assert!(binding_profile().validate().is_ok());
+  }
 
   #[test]
   fn login_sample_epoch_fence_rejects_forced_logout_gap() {

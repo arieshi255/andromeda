@@ -393,8 +393,8 @@ The canonical `common.runtime` table is `AnRuntimeV1`: after its `AnHeader`,
 architecture, `reserved` is zero, and `game_fingerprint` and `human_version` are
 host-resident `AnStr` values valid through host shutdown. The canonical
 `ui.immediate` table is `AnUiV1`: after its `AnHeader`, its nullable function
-fields are `panel`, `label`, `button`, `checkbox`, `slider_f32`, and additive
-minor-version `panel_ex`. Their
+fields are `panel`, `label`, `button`, `checkbox`, `slider_f32`, additive
+minor-version `panel_ex`, and additive `input_text`. Their
 arguments and synchronous status-returning callback are defined in
 `andromeda-abi/include/andromeda.h`; absent optional fields are never called.
 
@@ -424,9 +424,15 @@ callback returns an error. The callback receives the restored parent/root
 scope; it may synchronously perform parent/root panel operations, but must not
 use the closed window's expired child UI scope. `AN_UI_WINDOW_NO_CLOSE_BUTTON`
 and `AN_UI_WINDOW_NO_TITLE_BAR` opt out independently for deliberate HUD-style
-decoration. The function is appended to `AnUiV1`; old prefixes and the original
+decoration. The functions are appended to `AnUiV1`; old prefixes and the original
 `panel` signature remain valid. A bounded host state registry fails closed with
 `AN_STATUS_NOT_READY` for a new key rather than evicting an older window.
+
+`input_text` accepts a caller-owned UTF-8 byte buffer, an in/out byte length,
+and a caller-owned capacity. The host validates the frame/scope/id, label,
+UTF-8 input, pointers, and a 64 KiB limit. It sets `changed` to one only after
+committing a complete edited value that fits; a short buffer, invalid UTF-8,
+or other error leaves the bytes, length, and changed flag untouched.
 
 ### Unsafe common memory and scan contracts
 

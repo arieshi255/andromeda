@@ -1,0 +1,47 @@
+[package]
+name = "andromeda-discordbridge-plugin"
+version = "0.1.0"
+edition = "2024"
+description = "Fixture-only game.chat consumer for the Andromeda DiscordBridge port"
+license = "AGPL-3.0-only"
+
+[features]
+default = []
+fixture = []
+game-data = ["dep:physis"]
+named-local-schema = ["game-data", "dep:sha2"]
+bot = [
+    "dep:rustls",
+    "dep:serde_json",
+    "dep:tokio",
+    "dep:twilight-gateway",
+    "dep:twilight-http",
+    "dep:twilight-model",
+    "dep:twilight-util",
+    "dep:windows-sys",
+]
+
+[dependencies]
+andromeda-abi = { path = "../../../andromeda-abi" }
+andromeda-discord-bridge = { path = "../relay" }
+andromeda-sdk = { path = "../../../andromeda-sdk" }
+physis = { version = "=0.7.1", optional = true, default-features = false }
+sha2 = { version = "=0.10.9", optional = true }
+rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
+serde_json = { workspace = true, optional = true }
+tokio = { version = "1", optional = true, default-features = false, features = ["rt-multi-thread", "sync", "time"] }
+twilight-gateway = { version = "0.17.1", optional = true, default-features = false, features = ["rustls-native-roots"] }
+twilight-http = { version = "0.17.1", optional = true, default-features = false, features = ["rustls-native-roots"] }
+twilight-model = { version = "0.17.1", optional = true, default-features = false }
+twilight-util = { version = "0.17.0", optional = true, default-features = false, features = ["link"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", optional = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_Memory", "Win32_UI_Shell", "Win32_System_Com"] }
+
+[dev-dependencies]
+# Used only by the cfg(test) bundle evidence; it is not linked into the plugin.
+sha2 = "=0.10.9"
+
+[lib]
+name = "andromeda_discordbridge"
+crate-type = ["cdylib"]

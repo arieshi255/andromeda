@@ -8,6 +8,7 @@ mod event_budget;
 mod interfaces;
 mod model;
 mod native_loader;
+mod policy;
 mod session;
 
 pub use catalog::installed_plugins;
@@ -18,6 +19,10 @@ pub use dispatch::draw_plugins;
 pub(crate) use dispatch::initialize_test_host;
 pub(crate) use dispatch::{lifecycle_event_active, publish_host_init_complete, publish_render_available};
 pub(crate) use session::{checked_session_id, session_access, session_runtime_access};
+pub(crate) use session::{
+  close_plugin_messages, install_plugin_message_policy, install_plugin_messages, plugin_messages_interface_publication,
+  plugin_messages_service
+};
 
 #[cfg(test)]
 mod tests;

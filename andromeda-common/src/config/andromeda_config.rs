@@ -13,6 +13,34 @@ pub struct AndromedaPlugin {
   id: String
 }
 
+/// The installation tuple used when authorizing a native plugin message route.
+/// These values are intentionally not display labels: the loader compares all
+/// three fields exactly after it has canonicalized the discovered paths.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct PluginMessageInstallation {
+  #[serde(rename = "manifestId", default)]
+  pub manifest_id: String,
+  #[serde(rename = "manifestPath", default)]
+  pub manifest_path: std::path::PathBuf,
+  #[serde(rename = "binaryPath", default)]
+  pub binary_path: std::path::PathBuf
+}
+
+/// One host-owned publisher route.  A route is usable only when `publish` is
+/// explicitly true and its selected receiver is present with `receive` true.
+/// Duplicate publisher tuples are rejected by the loader rather than resolved
+/// by ordering.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct PluginMessageRoute {
+  pub publisher: PluginMessageInstallation,
+  #[serde(default)]
+  pub publish: bool,
+  #[serde(default)]
+  pub receiver: Option<PluginMessageInstallation>,
+  #[serde(default)]
+  pub receive: bool
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct AndromedaConfig {
   #[serde(rename = "devBuild")]
@@ -28,7 +56,9 @@ pub struct AndromedaConfig {
   #[serde(rename = "uiShortcut", default)]
   ui_shortcut: UiShortcut,
   #[serde(rename = "overrideHostCursor", default = "default_override_host_cursor")]
-  override_host_cursor: bool
+  override_host_cursor: bool,
+  #[serde(rename = "pluginMessages", default)]
+  plugin_messages: Vec<PluginMessageRoute>
 }
 
 fn default_override_host_cursor() -> bool {
@@ -44,7 +74,8 @@ impl Default for AndromedaConfig {
       plugins: Default::default(),
       seen_plugins: Default::default(),
       ui_shortcut: UiShortcut::default(),
-      override_host_cursor: true
+      override_host_cursor: true,
+      plugin_messages: Vec::new()
     }
   }
 }
@@ -56,6 +87,10 @@ impl AndromedaConfig {
 
   pub fn override_host_cursor(&self) -> bool {
     self.override_host_cursor
+  }
+
+  pub fn plugin_messages(&self) -> &[PluginMessageRoute] {
+    &self.plugin_messages
   }
 }
 

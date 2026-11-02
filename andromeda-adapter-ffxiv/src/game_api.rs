@@ -4,19 +4,23 @@
 //! remain the native surface; this module only composes identity and the
 //! selective chat hook.
 
+use andromeda_abi::chat::{ENRICHED_CHAT_ABI_MAJOR, ENRICHED_CHAT_NAMESPACE};
 use andromeda_abi::AN_STATUS_NOT_READY;
 use andromeda_common::adapters::{
-  ActiveAdapter, AdapterFactory, AdapterServices, BuildIdentity, GameId, GameRequirement, InterfacePublication,
-  ProbeResult, ProcessObservation, UiRequestSink
+  ActiveAdapter, AdapterEventDrain, AdapterEventOutcome, AdapterEventPass, AdapterFactory, AdapterServices,
+  BuildIdentity, GameId, GameRequirement, InterfacePublication, ProbeResult, ProcessObservation, UiRequestSink
 };
+use andromeda_common::chat::{enriched::EnrichedChatReader, EnrichedChatService};
 use andromeda_common::commands::CommandService;
+use andromeda_common::notifications::NotificationService;
 use andromeda_common::services::HookGroup;
 #[cfg(test)]
 use andromeda_common::services::{CommonServices, RetainedModuleHandle};
 use andromeda_native::support::Admission;
+use std::collections::HashSet;
 use std::sync::{
-  Arc, Mutex,
-  atomic::{AtomicBool, Ordering}
+  atomic::{AtomicBool, Ordering},
+  Arc, Mutex
 };
 #[cfg(test)]
 use std::sync::{OnceLock, Weak};
@@ -25,7 +29,7 @@ use crate::{
   chat, native_interface_owner,
   native_runtime::FfxivNativeRuntime,
   registry::{
-    FFXIV_EXE, GameRegistry, HookDiagnosticReason, hook_diagnostic_context, read_game_version, report_hook_failure
+    hook_diagnostic_context, read_game_version, report_hook_failure, GameRegistry, HookDiagnosticReason, FFXIV_EXE
   }
 };
 use andromeda_common::native_api::NativeInterfaceOwner;
@@ -40,14 +44,299 @@ struct FfxivAdapter {
   events: Arc<crate::events::Producer>,
   client_state: Arc<crate::events::delivery::Service>,
   condition: Arc<crate::events::condition_delivery::Service>,
+  presence_state: Arc<crate::presence_state::Service>,
   framework: Arc<andromeda_common::framework::FrameworkService>,
   interception: Arc<andromeda_common::interception::InterceptionService>,
   lifecycle: Arc<andromeda_common::object_lifecycle::ObjectLifecycleService>,
   commands: Arc<CommandService>,
   event_services: Arc<andromeda_common::adapters::EventDrainGroup>,
   chat_group: HookGroup,
+  incoming_chat_group: HookGroup,
+  notification_group: HookGroup,
+  enriched_chat: Arc<EnrichedChatService>,
+  enriched_gate: Admission,
+  enriched_interface: Arc<crate::incoming_chat::EnrichedChatInterface>,
+  notifications: Arc<NotificationService>,
+  retainer_sale: Arc<crate::retainer_sale::RetainerSale>,
   active: Arc<AtomicBool>,
   ui: Arc<dyn UiRequestSink>
+}
+
+/// Adapter glue for the render-owned retainer-sale reader.  The producer
+/// remains independent of host session cursors; this wrapper only schedules
+/// its bounded derivation in the real event pass.
+struct RetainerSaleDrain {
+  sale: Arc<crate::retainer_sale::RetainerSale>,
+  lifecycle: Mutex<RetainerSaleLifecycle>,
+  failed: AtomicBool
+}
+
+#[derive(Default)]
+struct RetainerSaleLifecycle {
+  active_sessions: HashSet<u64>
+}
+
+impl RetainerSaleLifecycle {
+  fn activate(&mut self, id: u64) {
+    self.active_sessions.insert(id);
+  }
+
+  fn close(&mut self, id: u64) -> bool {
+    self.active_sessions.remove(&id) && self.active_sessions.is_empty()
+  }
+
+  fn has_active(&self) -> bool {
+    !self.active_sessions.is_empty()
+  }
+}
+
+impl AdapterEventDrain for RetainerSaleDrain {
+  fn bind_session(&self, _id: u64, _context: usize) -> Result<(), andromeda_abi::AnStatus> {
+    Ok(())
+  }
+
+  fn activate_session(&self, id: u64) -> andromeda_abi::AnStatus {
+    let Ok(mut lifecycle) = self.lifecycle.lock() else {
+      self.failed.store(true, Ordering::Release);
+      return andromeda_abi::AN_STATUS_FAULT;
+    };
+    if self.failed.load(Ordering::Acquire) {
+      return andromeda_abi::AN_STATUS_FAULT;
+    }
+    let status = self.sale.activate_on_render();
+    if status == andromeda_abi::AN_OK {
+      lifecycle.activate(id);
+    }
+    status
+  }
+
+  fn close_session(&self, id: u64) {
+    let Ok(mut lifecycle) = self.lifecycle.lock() else {
+      self.failed.store(true, Ordering::Release);
+      return;
+    };
+    if self.failed.load(Ordering::Acquire) {
+      return;
+    }
+    if lifecycle.close(id) {
+      self.sale.deactivate();
+    }
+  }
+
+  fn begin_pass(&self) -> Result<Box<dyn AdapterEventPass + '_>, andromeda_abi::AnStatus> {
+    let lifecycle = self.lifecycle.lock().map_err(|_| {
+      self.failed.store(true, Ordering::Release);
+      andromeda_abi::AN_STATUS_FAULT
+    })?;
+    if self.failed.load(Ordering::Acquire) {
+      return Err(andromeda_abi::AN_STATUS_FAULT);
+    }
+    if !lifecycle.has_active() {
+      return Err(andromeda_abi::AN_STATUS_NOT_READY);
+    }
+    let _ = self.sale.process_on_render()?;
+    Ok(Box::new(RetainerSaleEventPass))
+  }
+}
+
+struct RetainerSaleEventPass;
+
+impl AdapterEventPass for RetainerSaleEventPass {
+  fn step(&mut self) -> Result<Option<AdapterEventOutcome>, andromeda_abi::AnStatus> {
+    Ok(None)
+  }
+}
+
+#[cfg(test)]
+mod retainer_sale_lifecycle_tests {
+  use super::*;
+  use andromeda_abi::{
+    chat::{
+      AnEnrichedChatKindV1, AN_CHAT_ENCODING_OPAQUE_SESTRING, AN_CHAT_KIND_PRESENCE_VALUE,
+      AN_CHAT_KIND_PROVENANCE_ADAPTER, AN_ENRICHED_CHAT_PRESENCE_MESSAGE
+    },
+    notifications::AnNotificationV1,
+    AN_OK
+  };
+  use andromeda_common::{
+    adapters::SessionAccess, chat::enriched::EnrichedChatService, notifications::NotificationService
+  };
+  use std::{
+    collections::HashMap,
+    ffi::c_void,
+    sync::{Arc, Barrier}
+  };
+
+  const SALE_MESSAGE: &[u8] = &[0x02, 0x27, 0x07, 0x03, 0xf2, 0x30, 0xf9, 0x02, 0x01, 0x03];
+
+  struct DrainSessions(Mutex<HashMap<usize, u64>>);
+
+  impl DrainSessions {
+    fn register(&self, context: usize, id: u64) {
+      self.0.lock().unwrap().insert(context, id);
+    }
+  }
+
+  impl SessionAccess for DrainSessions {
+    fn validate(&self, context: *mut c_void) -> Result<u64, andromeda_abi::AnStatus> {
+      self
+        .0
+        .lock()
+        .map_err(|_| andromeda_abi::AN_STATUS_FAULT)?
+        .get(&(context as usize))
+        .copied()
+        .ok_or(andromeda_abi::AN_STATUS_REVOKED)
+    }
+  }
+
+  struct ActualDrainFixture {
+    drain: Arc<RetainerSaleDrain>,
+    chat: Arc<EnrichedChatService>,
+    notifications: Arc<NotificationService>,
+    context_one: usize,
+    context_two: usize
+  }
+
+  impl Drop for ActualDrainFixture {
+    fn drop(&mut self) {
+      unsafe {
+        drop(Box::from_raw(self.context_one as *mut u8));
+        drop(Box::from_raw(self.context_two as *mut u8));
+      }
+    }
+  }
+
+  fn actual_fixture() -> ActualDrainFixture {
+    let sessions = Arc::new(DrainSessions(Mutex::new(HashMap::new())));
+    let chat = EnrichedChatService::new(Admission::new(), sessions.clone()).unwrap();
+    let notifications = NotificationService::new(Admission::new(), sessions.clone()).unwrap();
+    let context_one = Box::into_raw(Box::new(1u8)) as usize;
+    let context_two = Box::into_raw(Box::new(2u8)) as usize;
+    sessions.register(context_one, 1);
+    sessions.register(context_two, 2);
+    notifications.bind_session(1, context_one).unwrap();
+    notifications.bind_session(2, context_two).unwrap();
+    assert_eq!(notifications.activate_session(1), AN_OK);
+    assert_eq!(notifications.activate_session(2), AN_OK);
+    let sale = Arc::new(crate::retainer_sale::RetainerSale::new(
+      EnrichedChatReader::new(chat.clone()),
+      notifications.clone()
+    ));
+    ActualDrainFixture {
+      drain: Arc::new(RetainerSaleDrain {
+        sale,
+        lifecycle: Mutex::new(RetainerSaleLifecycle::default()),
+        failed: AtomicBool::new(false)
+      }),
+      chat,
+      notifications,
+      context_one,
+      context_two
+    }
+  }
+
+  fn bind_and_activate_first(fixture: &ActualDrainFixture) {
+    fixture.drain.bind_session(1, fixture.context_one).unwrap();
+    fixture.drain.bind_session(2, fixture.context_two).unwrap();
+    assert_eq!(fixture.drain.activate_session(1), AN_OK);
+  }
+
+  fn publish_sale_and_pull(fixture: &ActualDrainFixture) {
+    fixture
+      .chat
+      .publish(
+        AnEnrichedChatKindV1 {
+          namespace: crate::incoming_chat::FFXIV_CHAT_KIND_NAMESPACE,
+          value: crate::retainer_sale::RETAINER_SALE_CHAT_KIND,
+          provenance: AN_CHAT_KIND_PROVENANCE_ADAPTER,
+          presence: AN_CHAT_KIND_PRESENCE_VALUE
+        },
+        AN_ENRICHED_CHAT_PRESENCE_MESSAGE,
+        0,
+        &[],
+        AN_CHAT_ENCODING_OPAQUE_SESTRING,
+        SALE_MESSAGE
+      )
+      .unwrap();
+    let mut pass = fixture.drain.begin_pass().unwrap();
+    assert!(pass.step().unwrap().is_none());
+    let mut notification = AnNotificationV1::default();
+    assert_eq!(
+      fixture
+        .notifications
+        .pull(fixture.context_two as *mut c_void, &mut notification),
+      AN_OK
+    );
+    assert_eq!(
+      notification.kind.value,
+      crate::retainer_sale::RETAINER_SALE_NOTIFICATION_KIND
+    );
+    assert_eq!(notification.subject_id, 12_537);
+  }
+
+  #[test]
+  fn actual_drain_overlapping_last_close_and_new_activation_delivers_sale() {
+    let fixture = actual_fixture();
+    bind_and_activate_first(&fixture);
+    let barrier = Arc::new(Barrier::new(2));
+    let close_drain = Arc::clone(&fixture.drain);
+    let close_barrier = Arc::clone(&barrier);
+    let close = std::thread::spawn(move || {
+      close_barrier.wait();
+      close_drain.close_session(1);
+    });
+    barrier.wait();
+    assert_eq!(fixture.drain.activate_session(2), AN_OK);
+    close.join().unwrap();
+    publish_sale_and_pull(&fixture);
+  }
+
+  #[test]
+  fn actual_drain_close_first_then_owner_activation_delivers_sale() {
+    let fixture = actual_fixture();
+    bind_and_activate_first(&fixture);
+    let start = Arc::new(Barrier::new(2));
+    let finished = Arc::new(Barrier::new(2));
+    let close_drain = Arc::clone(&fixture.drain);
+    let close_start = Arc::clone(&start);
+    let close_finished = Arc::clone(&finished);
+    let close = std::thread::spawn(move || {
+      close_start.wait();
+      close_drain.close_session(1);
+      close_finished.wait();
+    });
+    start.wait();
+    finished.wait();
+    assert_eq!(fixture.drain.activate_session(2), AN_OK);
+    close.join().unwrap();
+    publish_sale_and_pull(&fixture);
+  }
+
+  #[test]
+  fn actual_drain_owner_activation_first_then_close_delivers_sale() {
+    let fixture = actual_fixture();
+    bind_and_activate_first(&fixture);
+    let start = Arc::new(Barrier::new(2));
+    let close_drain = Arc::clone(&fixture.drain);
+    let close_start = Arc::clone(&start);
+    let close = std::thread::spawn(move || {
+      close_start.wait();
+      close_drain.close_session(1);
+    });
+    assert_eq!(fixture.drain.activate_session(2), AN_OK);
+    start.wait();
+    close.join().unwrap();
+    publish_sale_and_pull(&fixture);
+  }
+
+  #[test]
+  fn actual_drain_closing_unbound_session_preserves_active_reader() {
+    let fixture = actual_fixture();
+    bind_and_activate_first(&fixture);
+    assert_eq!(fixture.drain.activate_session(2), AN_OK);
+    fixture.drain.close_session(3);
+    publish_sale_and_pull(&fixture);
+  }
 }
 
 impl FfxivAdapter {
@@ -63,6 +352,16 @@ impl FfxivAdapter {
       fingerprint: observed.sha256.iter().map(|byte| format!("{byte:02x}")).collect()
     };
     let chat_group = HookGroup::new().map_err(|_| andromeda_abi::AN_STATUS_FAULT)?;
+    let incoming_chat_group = HookGroup::new().map_err(|_| andromeda_abi::AN_STATUS_FAULT)?;
+    let notification_group = HookGroup::new().map_err(|_| andromeda_abi::AN_STATUS_FAULT)?;
+    let enriched_gate = Admission::new();
+    let enriched_chat = EnrichedChatService::new(enriched_gate.clone(), services.sessions.clone())?;
+    let enriched_interface = crate::incoming_chat::EnrichedChatInterface::new(enriched_chat.clone());
+    let notifications = NotificationService::new(Admission::new(), services.sessions.clone())?;
+    let retainer_sale = Arc::new(crate::retainer_sale::RetainerSale::new(
+      EnrichedChatReader::new(enriched_chat.clone()),
+      notifications.clone()
+    ));
     let native_owner = native_interface_owner(Arc::clone(&runtime), services.memory.clone(), services.sessions.clone())
       .map_err(|_| andromeda_abi::AN_STATUS_FAULT)?;
     let events = crate::events::Producer::new(Arc::clone(&runtime))?;
@@ -76,9 +375,11 @@ impl FfxivAdapter {
       events.callbacks.clone(),
       services.sessions.clone()
     )?;
+    let presence_state = crate::presence_state::Service::new(services.sessions.clone())?;
     let framework =
       andromeda_common::framework::FrameworkService::new(events.callbacks.clone(), services.sessions.clone())?;
     events.attach_framework(framework.clone())?;
+    events.attach_presence_state(presence_state.clone())?;
     let interception = andromeda_common::interception::InterceptionService::new(
       &[andromeda_common::interception::InterceptionOperation {
         id: andromeda_ffxiv_api::interception::CLASS_CHANGE_PRESENTATION,
@@ -100,9 +401,17 @@ impl FfxivAdapter {
       commands.clone(),
       client_state.clone(),
       condition.clone(),
+      presence_state.clone(),
       framework.clone(),
       interception.clone(),
       lifecycle.clone(),
+      enriched_chat.clone(),
+      Arc::new(RetainerSaleDrain {
+        sale: retainer_sale.clone(),
+        lifecycle: Mutex::new(RetainerSaleLifecycle::default()),
+        failed: AtomicBool::new(false)
+      }),
+      notifications.clone(),
     ]));
     let adapter = Arc::new(Self {
       identity,
@@ -112,12 +421,20 @@ impl FfxivAdapter {
       events,
       client_state,
       condition,
+      presence_state,
       framework,
       interception,
       lifecycle,
       commands: commands.clone(),
       event_services,
       chat_group,
+      incoming_chat_group,
+      notification_group,
+      enriched_chat,
+      enriched_gate,
+      enriched_interface,
+      notifications,
+      retainer_sale,
       active: Arc::new(AtomicBool::new(true)),
       ui: services.ui.clone()
     });
@@ -150,6 +467,9 @@ impl ActiveAdapter for FfxivAdapter {
   }
 
   fn interfaces(&self) -> Vec<InterfacePublication> {
+    // The host snapshots providers before install_hooks().  The stable gate
+    // is published now, but resolve returns NOT_READY until the candidate
+    // hook has completed installation; no table is exposed before then.
     vec![
       self.native_owner.publication("game.ffxiv.native", 1),
       InterfacePublication {
@@ -178,6 +498,17 @@ impl ActiveAdapter for FfxivAdapter {
         major: 1,
         provider: self.condition.clone()
       },
+      InterfacePublication {
+        namespace: andromeda_ffxiv_api::presence_state::PRESENCE_STATE_NAMESPACE.to_owned(),
+        major: andromeda_ffxiv_api::presence_state::PRESENCE_STATE_ABI_MAJOR,
+        provider: self.presence_state.clone()
+      },
+      InterfacePublication {
+        namespace: ENRICHED_CHAT_NAMESPACE.to_owned(),
+        major: ENRICHED_CHAT_ABI_MAJOR,
+        provider: self.enriched_interface.clone()
+      },
+      self.notifications.interface_publication(),
     ]
   }
 
@@ -188,13 +519,22 @@ impl ActiveAdapter for FfxivAdapter {
   fn deactivate(&self) {
     self.events.deactivate();
     self.chat_group.cancel();
+    self.incoming_chat_group.cancel();
+    self.notification_group.cancel();
     self.active.store(false, Ordering::Release);
+    self.retainer_sale.deactivate();
+    self.notifications.close();
+    self.presence_state.deactivate();
+    self.enriched_interface.deactivate();
+    self.enriched_gate.close();
     // Retire the published C owner before closing the factory runtime. Both
     // gates are non-blocking; admitted calls retain their endpoint/runtime
     // arcs until they return.
     self.native_owner.deactivate();
     let _ = self.runtime.deactivate();
     chat::deactivate_chat_hooks();
+    crate::incoming_chat::deactivate();
+    crate::duty_ready::deactivate();
   }
 
   fn install_hooks(&self) -> Result<(), andromeda_abi::AnStatus> {
@@ -241,6 +581,37 @@ impl ActiveAdapter for FfxivAdapter {
     )
     .map(|_| ())
     .map_err(|_| andromeda_abi::AN_STATUS_FAULT)?;
+    let incoming_target = self
+      .registry
+      .lock()
+      .map_err(|_| AN_STATUS_NOT_READY)?
+      .verified_incoming_chat_target(Arc::clone(&self.runtime));
+    if let Ok(incoming_target) = incoming_target {
+      let installed = crate::incoming_chat::try_install(
+        Ok(incoming_target),
+        self.enriched_chat.clone(),
+        self.incoming_chat_group.clone()
+      )
+      .map_err(|_| andromeda_abi::AN_STATUS_FAULT)?;
+      if installed {
+        self.enriched_interface.mark_installed();
+      }
+    }
+    match crate::duty_ready::try_install(
+      Arc::clone(&self.runtime),
+      Arc::clone(&self.notifications),
+      self.notification_group.clone()
+    ) {
+      Ok(true) => log::debug!("FFXIV duty-ready hook installed"),
+      Ok(false) => log::debug!("FFXIV duty-ready binding is absent; optional route unavailable"),
+      Err(error) => {
+        // A reviewed duty binding was present but could not be installed.
+        // Close only that optional route and leave the independent chat route
+        // resident; the explicit error is the observable failed-duty gate.
+        self.notification_group.cancel();
+        log::error!("FFXIV duty-ready binding was present but installation failed; duty route disabled: {error}");
+      }
+    }
     self.events.start()
   }
 }

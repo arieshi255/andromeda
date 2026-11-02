@@ -5,6 +5,7 @@ use log::info;
 pub mod adapters;
 pub mod bootstrap;
 mod callbacks;
+pub mod chat;
 pub mod commands;
 pub mod config;
 pub mod errors;
@@ -13,7 +14,9 @@ pub mod framework;
 pub mod interception;
 pub mod lifecycle;
 pub mod native_api;
+pub mod notifications;
 pub mod object_lifecycle;
+pub mod plugin_messages;
 pub mod services;
 pub mod utils;
 

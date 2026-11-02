@@ -10,8 +10,8 @@ use crate::factory_runtime_tests::external_fixture::{
 };
 use andromeda_abi::native::AnNativeApiV1;
 use andromeda_abi::{
-  ABI_MAJOR, ABI_MINOR, AN_OK, AN_STATUS_INVALID_ARGUMENT, AN_STATUS_NOT_FOUND, AN_STATUS_VERSION, AnHeader, AnHostV1,
-  AnPluginV1, AnStatus, AnStr, AnUiV1
+  AnHeader, AnHostV1, AnPluginV1, AnStatus, AnStr, AnUiV1, ABI_MAJOR, ABI_MINOR, AN_OK, AN_STATUS_INVALID_ARGUMENT,
+  AN_STATUS_NOT_FOUND, AN_STATUS_VERSION
 };
 use andromeda_common::adapters::InterfaceProvider;
 use andromeda_common::services::CommonServices;
@@ -19,9 +19,9 @@ use std::ffi::c_void;
 use std::mem::size_of;
 use std::ptr;
 use std::sync::{Arc, Mutex, OnceLock};
+use windows::core::{PCSTR, PCWSTR};
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-use windows::core::{PCSTR, PCWSTR};
 
 const GAME_NAMESPACE: &[u8] = b"game.ffxiv.native";
 const UI_NAMESPACE: &[u8] = b"ui.immediate";
@@ -174,7 +174,8 @@ static UI: AnUiV1 = AnUiV1 {
   button: Some(button),
   checkbox: Some(checkbox),
   slider_f32: Some(slider),
-  panel_ex: None
+  panel_ex: None,
+  input_text: None
 };
 
 struct HostState {

@@ -1,0 +1,20 @@
+{
+  "id": "andromeda.richpresence",
+  "binary": "andromeda_richpresence.dll",
+  "abi_major": 1,
+  "required_interfaces": [
+    {
+      "name": "ffxiv.presence_state",
+      "major": 1,
+      "min_minor": 1,
+      "min_size": 24
+    },
+    {
+      "name": "ui.immediate",
+      "major": 1,
+      "min_minor": 0,
+      "min_size": 12
+    }
+  ],
+  "permissions": ["presence_state", "ui"]
+}

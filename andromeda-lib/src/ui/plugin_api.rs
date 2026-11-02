@@ -11,9 +11,9 @@ use std::{
 };
 
 use andromeda_abi::{
-  AN_OK, AN_STATUS_FAULT, AN_STATUS_INVALID_ARGUMENT, AN_STATUS_NOT_READY, AN_STATUS_STALE,
-  AN_UI_WINDOW_NO_CLOSE_BUTTON, AN_UI_WINDOW_NO_TITLE_BAR, AnHeader, AnStatus, AnStr, AnUiCloseFn, AnUiPanelExFn,
-  AnUiScopeFn, AnUiV1
+  AN_OK, AN_STATUS_BUFFER_TOO_SMALL, AN_STATUS_FAULT, AN_STATUS_INVALID_ARGUMENT, AN_STATUS_NOT_READY, AN_STATUS_STALE,
+  AN_UI_WINDOW_NO_CLOSE_BUTTON, AN_UI_WINDOW_NO_TITLE_BAR, AnHeader, AnStatus, AnStr, AnUiCloseFn, AnUiInputTextFn,
+  AnUiPanelExFn, AnUiScopeFn, AnUiV1
 };
 
 const MAX_STRING: u64 = 64 * 1024;
@@ -121,7 +121,8 @@ pub(crate) static TABLE: AnUiV1 = AnUiV1 {
   button: Some(button),
   checkbox: Some(checkbox),
   slider_f32: Some(slider_f32),
-  panel_ex: Some(panel_ex)
+  panel_ex: Some(panel_ex),
+  input_text: Some(input_text)
 };
 
 #[cfg(test)]
@@ -694,6 +695,81 @@ unsafe extern "C" fn slider_f32(
   })
 }
 
+unsafe extern "C" fn input_text(
+  frame: u64,
+  scope: u64,
+  raw_id: u64,
+  raw_label: AnStr,
+  bytes: *mut u8,
+  len: *mut u32,
+  capacity: u32,
+  changed: *mut u8
+) -> AnStatus {
+  protect(|| {
+    // Validate every caller-owned pointer and bound before reading or writing
+    // any output. A changed edit is committed atomically from the ABI's point
+    // of view: an over-capacity result leaves all caller outputs untouched.
+    if len.is_null() || changed.is_null() || capacity as u64 > MAX_STRING {
+      return AN_STATUS_INVALID_ARGUMENT;
+    }
+    let input_len = unsafe { *len };
+    if input_len > capacity || (capacity != 0 && bytes.is_null()) {
+      return AN_STATUS_INVALID_ARGUMENT;
+    }
+    let Ok(entry) = lookup(frame, scope) else {
+      return AN_STATUS_STALE;
+    };
+    let Ok(label) = copy_text(raw_label) else {
+      return AN_STATUS_INVALID_ARGUMENT;
+    };
+    let initial = if input_len == 0 {
+      String::new()
+    } else {
+      let source = unsafe { std::slice::from_raw_parts(bytes, input_len as usize) };
+      let Ok(source) = std::str::from_utf8(source) else {
+        return AN_STATUS_INVALID_ARGUMENT;
+      };
+      source.to_owned()
+    };
+    let Ok(id) = widget_id(&entry, raw_id) else {
+      return AN_STATUS_INVALID_ARGUMENT;
+    };
+    if entry.kind != ScopeKind::Ui || entry.ui.is_null() {
+      return AN_STATUS_INVALID_ARGUMENT;
+    }
+    let mut current = initial;
+    let response = unsafe {
+      (*entry.ui)
+        .scope_builder(egui::UiBuilder::new().id_salt(id), |ui| {
+          ui.add(egui::TextEdit::singleline(&mut current).hint_text(label))
+        })
+        .inner
+    };
+    #[cfg(test)]
+    LAST_WIDGET_RECT.with(|rect| *rect.borrow_mut() = Some(response.rect));
+    if response.changed() {
+      let output = current.as_bytes();
+      if output.len() > capacity as usize {
+        return AN_STATUS_BUFFER_TOO_SMALL;
+      }
+      if !output.is_empty() {
+        unsafe {
+          std::ptr::copy_nonoverlapping(output.as_ptr(), bytes, output.len());
+        }
+      }
+      unsafe {
+        *len = output.len() as u32;
+        *changed = 1;
+      }
+    } else {
+      unsafe {
+        *changed = 0;
+      }
+    }
+    AN_OK
+  })
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -776,6 +852,35 @@ mod tests {
     unsafe { (TABLE.checkbox.unwrap())(frame, scope, 10, text, &mut state.checked) }
   }
 
+  struct InputState {
+    bytes: [u8; 64],
+    len: u32,
+    capacity: u32,
+    changed: u8,
+    status: AnStatus
+  }
+
+  unsafe extern "C" fn input_body(frame: u64, scope: u64, user: *mut c_void) -> AnStatus {
+    let state = unsafe { &mut *(user as *mut InputState) };
+    let label = AnStr {
+      ptr: b"Presence".as_ptr(),
+      len: 8
+    };
+    state.status = unsafe {
+      (TABLE.input_text.unwrap())(
+        frame,
+        scope,
+        11,
+        label,
+        state.bytes.as_mut_ptr(),
+        &mut state.len,
+        state.capacity,
+        &mut state.changed
+      )
+    };
+    state.status
+  }
+
   fn draw_panel(context: &egui::Context, callback: AnUiScopeFn, state: &mut ClickState, input: egui::RawInput) {
     let mut input = input;
     input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
@@ -790,6 +895,22 @@ mod tests {
           unsafe { (TABLE.panel.unwrap())(frame, root, 1, title, Some(callback), state as *mut _ as *mut c_void) },
           AN_OK
         );
+      });
+    });
+  }
+
+  fn draw_input(context: &egui::Context, state: &mut InputState, input: egui::RawInput) {
+    let mut input = input;
+    input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
+    input.time = Some(1.0);
+    context.run(input, |ctx| {
+      with_scope(ctx, 45, |frame, root| {
+        let title = AnStr {
+          ptr: b"Panel".as_ptr(),
+          len: 5
+        };
+        let _ =
+          unsafe { (TABLE.panel.unwrap())(frame, root, 1, title, Some(input_body), state as *mut _ as *mut c_void) };
       });
     });
   }
@@ -1062,6 +1183,151 @@ mod tests {
       }
     );
     assert_eq!(state.checked, 1);
+  }
+
+  #[test]
+  fn input_text_edit_is_observable_and_changed_is_explicit() {
+    let context = egui::Context::default();
+    let mut state = InputState {
+      bytes: {
+        let mut bytes = [0; 64];
+        bytes[..3].copy_from_slice(b"old");
+        bytes
+      },
+      len: 3,
+      capacity: 64,
+      changed: 9,
+      status: AN_STATUS_FAULT
+    };
+    draw_input(&context, &mut state, egui::RawInput::default());
+    draw_input(&context, &mut state, egui::RawInput::default());
+    let rect = LAST_WIDGET_RECT.with(|rect| rect.borrow().expect("input response rect"));
+    let center = rect.center();
+    draw_input(
+      &context,
+      &mut state,
+      egui::RawInput {
+        events: vec![
+          egui::Event::PointerMoved(center),
+          egui::Event::PointerButton {
+            pos: center,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::default()
+          },
+        ],
+        ..Default::default()
+      }
+    );
+    draw_input(
+      &context,
+      &mut state,
+      egui::RawInput {
+        events: vec![
+          egui::Event::PointerMoved(center),
+          egui::Event::PointerButton {
+            pos: center,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::default()
+          },
+        ],
+        ..Default::default()
+      }
+    );
+    draw_input(
+      &context,
+      &mut state,
+      egui::RawInput {
+        events: vec![egui::Event::Text("-edited".to_owned())],
+        ..Default::default()
+      }
+    );
+    assert_eq!(state.status, AN_OK);
+    assert_eq!(state.changed, 1);
+    assert_eq!(&state.bytes[..state.len as usize], b"old-edited");
+  }
+
+  #[test]
+  fn input_text_rejects_invalid_utf8_without_partial_write() {
+    let context = egui::Context::default();
+    let mut state = InputState {
+      bytes: [0xff; 64],
+      len: 1,
+      capacity: 8,
+      changed: 7,
+      status: AN_STATUS_FAULT
+    };
+    draw_input(&context, &mut state, egui::RawInput::default());
+    assert_eq!(state.status, AN_STATUS_INVALID_ARGUMENT);
+    assert_eq!(state.bytes[0], 0xff);
+    assert_eq!(state.len, 1);
+    assert_eq!(state.changed, 7);
+  }
+
+  #[test]
+  fn input_text_short_buffer_returns_without_partial_write() {
+    let context = egui::Context::default();
+    let mut state = InputState {
+      bytes: {
+        let mut bytes = [0; 64];
+        bytes[..3].copy_from_slice(b"old");
+        bytes
+      },
+      len: 3,
+      capacity: 3,
+      changed: 7,
+      status: AN_STATUS_FAULT
+    };
+    draw_input(&context, &mut state, egui::RawInput::default());
+    draw_input(&context, &mut state, egui::RawInput::default());
+    let rect = LAST_WIDGET_RECT.with(|rect| rect.borrow().expect("input response rect"));
+    let center = rect.center();
+    draw_input(
+      &context,
+      &mut state,
+      egui::RawInput {
+        events: vec![
+          egui::Event::PointerMoved(center),
+          egui::Event::PointerButton {
+            pos: center,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::default()
+          },
+        ],
+        ..Default::default()
+      }
+    );
+    draw_input(
+      &context,
+      &mut state,
+      egui::RawInput {
+        events: vec![
+          egui::Event::PointerMoved(center),
+          egui::Event::PointerButton {
+            pos: center,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::default()
+          },
+        ],
+        ..Default::default()
+      }
+    );
+    state.changed = 7;
+    draw_input(
+      &context,
+      &mut state,
+      egui::RawInput {
+        events: vec![egui::Event::Text("x".to_owned())],
+        ..Default::default()
+      }
+    );
+    assert_eq!(state.status, AN_STATUS_BUFFER_TOO_SMALL);
+    assert_eq!(&state.bytes[..3], b"old");
+    assert_eq!(state.len, 3);
+    assert_eq!(state.changed, 7);
   }
 
   fn draw_ex(

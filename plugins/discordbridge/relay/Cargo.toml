@@ -1,0 +1,14 @@
+[package]
+name = "andromeda-discord-bridge"
+version = "0.1.0"
+edition = "2024"
+description = "Game-neutral, offline outbound webhook relay core"
+license = "AGPL-3.0-only"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lib]
+name = "andromeda_discord_bridge"
+path = "src/lib.rs"

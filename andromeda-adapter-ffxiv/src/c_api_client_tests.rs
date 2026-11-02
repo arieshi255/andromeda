@@ -12,9 +12,9 @@ mod windows {
   use std::ffi::c_void;
   use std::mem::size_of;
   use std::sync::Arc;
+  use windows::core::{PCSTR, PCWSTR};
   use windows::Win32::Foundation::HMODULE;
   use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-  use windows::core::{PCSTR, PCWSTR};
 
   #[repr(C)]
   #[derive(Clone, Copy)]
@@ -219,12 +219,10 @@ mod windows {
     assert_eq!(result.wrong_context, andromeda_abi::AN_STATUS_STALE);
     assert_eq!(result.cross_session, andromeda_abi::AN_STATUS_REVOKED);
     assert_eq!(result.closed_context, andromeda_abi::AN_STATUS_STALE);
-    assert!(
-      result
-        .callback_statuses
-        .iter()
-        .all(|status| *status == andromeda_abi::AN_STATUS_UNSUPPORTED)
-    );
+    assert!(result
+      .callback_statuses
+      .iter()
+      .all(|status| *status == andromeda_abi::AN_STATUS_UNSUPPORTED));
   }
 
   #[test]

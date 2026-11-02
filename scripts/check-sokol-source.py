@@ -125,8 +125,11 @@ def verify_runner_dependency(root: Path) -> list[str]:
   findings: list[str] = []
   root_manifest = load_toml(root / "Cargo.toml")
   excludes = root_manifest.get("workspace", {}).get("exclude", [])
-  if excludes != ["third_party/sokol-rust"]:
-    findings.append(f"workspace exclude must be exactly ['third_party/sokol-rust'], got {excludes!r}")
+  if excludes != ["third_party/sokol-rust", "plugins/discordbridge"]:
+    findings.append(
+      "workspace exclude must be exactly ['third_party/sokol-rust', 'plugins/discordbridge'], "
+      f"got {excludes!r}"
+    )
 
   packages = workspace_manifests(root)
   sokol_users: list[str] = []

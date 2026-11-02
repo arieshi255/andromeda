@@ -11,8 +11,8 @@ mod windows {
   use std::ffi::c_void;
   use std::mem::size_of;
   use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering}
+    atomic::{AtomicBool, Ordering},
+    Arc
   };
 
   struct ToggleSession {

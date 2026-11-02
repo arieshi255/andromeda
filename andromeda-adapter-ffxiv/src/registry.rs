@@ -8,21 +8,25 @@
 use std::str::FromStr;
 
 use andromeda_abi::{
-  AN_OK, AN_STATUS_AMBIGUOUS, AN_STATUS_FAULT, AN_STATUS_NOT_FOUND, AN_STATUS_NOT_READY, AnMemoryRegionV1, AnModuleV1,
-  AnStatus
+  AnMemoryRegionV1, AnModuleV1, AnStatus, AN_OK, AN_STATUS_AMBIGUOUS, AN_STATUS_FAULT, AN_STATUS_NOT_FOUND,
+  AN_STATUS_NOT_READY
 };
 use andromeda_common::services::{CommonServices, RetainedModuleHandle};
-use andromeda_native::GenericBuildFingerprint;
 use andromeda_native::support::PreparedHook;
+use andromeda_native::GenericBuildFingerprint;
 use std::sync::{Arc, OnceLock};
 
 use crate::native_runtime::{FfxivNativeRuntime, RuntimeError};
 use crate::profiles::{BuildProfile, IR_SCHEMA, IR_SHA256, PROFILE_MANIFEST_PATH};
-use andromeda_ffxiv_api::native::bindings::{PINNED_PROFILE_ID, ShellCommandsTryInvokeDebugCommandBinding};
+use andromeda_ffxiv_api::native::{
+  bindings::{ShellCommandsTryInvokeDebugCommandBinding, PINNED_PROFILE_ID},
+  chat_candidate
+};
 use andromeda_native::support::{Binding, BindingId, ContextError};
 
 pub const FFXIV_EXE: &str = "ffxiv_dx11.exe";
 pub(crate) static FFXIV_CHAT_BINDING_ID: BindingId = ShellCommandsTryInvokeDebugCommandBinding::SPEC.id;
+pub(crate) static FFXIV_INCOMING_CHAT_BINDING_ID: BindingId = chat_candidate::Binding_bbac454dc957::SPEC.id;
 const AMD64_MACHINE: u32 = 0x8664;
 const MEM_COMMIT: u32 = 0x1000;
 const MAX_TEXT_BYTES: u64 = 64 * 1024 * 1024;
@@ -108,8 +112,17 @@ pub(crate) fn report_hook_failure(
   context: HookDiagnosticContext,
   reason: HookDiagnosticReason
 ) -> AnStatus {
+  report_hook_failure_for(FFXIV_CHAT_BINDING_ID, stage, context, reason)
+}
+
+pub(crate) fn report_hook_failure_for(
+  binding: BindingId,
+  stage: &str,
+  context: HookDiagnosticContext,
+  reason: HookDiagnosticReason
+) -> AnStatus {
   if HOOK_DIAGNOSTIC_WARNED.set(()).is_ok() {
-    log::warn!("{}", format_hook_failure(stage, FFXIV_CHAT_BINDING_ID, context, reason));
+    log::warn!("{}", format_hook_failure(stage, binding, context, reason));
   }
   AN_STATUS_NOT_READY
 }
@@ -412,6 +425,10 @@ impl MemoryReader for ServicesReader {
 
 trait ChatProvider: Send + Sync {
   fn verified_chat_target(&self, runtime: Arc<FfxivNativeRuntime<'static>>) -> Result<VerifiedChatTarget, AnStatus>;
+  fn verified_incoming_chat_target(
+    &self,
+    runtime: Arc<FfxivNativeRuntime<'static>>
+  ) -> Result<VerifiedChatTarget, AnStatus>;
 }
 
 struct FfxivProvider<R> {
@@ -425,12 +442,17 @@ impl<R: MemoryReader> FfxivProvider<R> {
     Ok(Self { reader, module })
   }
 
-  fn resolve_chat_target(&self, runtime: Arc<FfxivNativeRuntime<'static>>) -> Result<VerifiedChatTarget, AnStatus> {
+  fn resolve_hook_target<B: Binding>(
+    &self,
+    runtime: Arc<FfxivNativeRuntime<'static>>,
+    binding: BindingId
+  ) -> Result<VerifiedChatTarget, AnStatus> {
     let context = match runtime.context() {
       Ok(context) => context,
       Err(error) => {
         let status = runtime_status(error);
-        report_hook_failure(
+        report_hook_failure_for(
+          binding,
           "context",
           hook_diagnostic_context(&runtime, None),
           runtime_diagnostic_reason(error)
@@ -438,10 +460,11 @@ impl<R: MemoryReader> FfxivProvider<R> {
         return Err(status);
       }
     };
-    let hook = match context.prepare_hook::<ShellCommandsTryInvokeDebugCommandBinding>(None) {
+    let hook = match context.prepare_hook::<B>(None) {
       Ok(hook) => hook,
       Err(error) => {
-        return Err(report_hook_failure(
+        return Err(report_hook_failure_for(
+          binding,
           "prepare_hook",
           hook_diagnostic_context(&runtime, None),
           HookDiagnosticReason::Context(error)
@@ -451,7 +474,8 @@ impl<R: MemoryReader> FfxivProvider<R> {
     let target = match hook.revalidate(&context) {
       Ok(target) => target,
       Err(error) => {
-        return Err(report_hook_failure(
+        return Err(report_hook_failure_for(
+          binding,
           "prepare_hook_revalidate",
           hook_diagnostic_context(&runtime, None),
           HookDiagnosticReason::Context(error)
@@ -468,11 +492,29 @@ impl<R: MemoryReader> FfxivProvider<R> {
       hook: Some(Arc::new(hook))
     })
   }
+
+  fn resolve_chat_target(&self, runtime: Arc<FfxivNativeRuntime<'static>>) -> Result<VerifiedChatTarget, AnStatus> {
+    self.resolve_hook_target::<ShellCommandsTryInvokeDebugCommandBinding>(runtime, FFXIV_CHAT_BINDING_ID)
+  }
+
+  fn resolve_incoming_chat_target(
+    &self,
+    runtime: Arc<FfxivNativeRuntime<'static>>
+  ) -> Result<VerifiedChatTarget, AnStatus> {
+    self.resolve_hook_target::<chat_candidate::Binding_bbac454dc957>(runtime, FFXIV_INCOMING_CHAT_BINDING_ID)
+  }
 }
 
 impl<R: MemoryReader> ChatProvider for FfxivProvider<R> {
   fn verified_chat_target(&self, runtime: Arc<FfxivNativeRuntime<'static>>) -> Result<VerifiedChatTarget, AnStatus> {
     self.resolve_chat_target(runtime)
+  }
+
+  fn verified_incoming_chat_target(
+    &self,
+    runtime: Arc<FfxivNativeRuntime<'static>>
+  ) -> Result<VerifiedChatTarget, AnStatus> {
+    self.resolve_incoming_chat_target(runtime)
   }
 }
 
@@ -540,6 +582,20 @@ impl GameRegistry {
         Availability::Ready => AN_STATUS_NOT_READY
       })?
       .verified_chat_target(runtime)
+  }
+
+  pub(crate) fn verified_incoming_chat_target(
+    &self,
+    runtime: Arc<FfxivNativeRuntime<'static>>
+  ) -> Result<VerifiedChatTarget, AnStatus> {
+    self
+      .provider
+      .as_ref()
+      .ok_or(match self.availability {
+        Availability::Unavailable(status) => status,
+        Availability::Ready => AN_STATUS_NOT_READY
+      })?
+      .verified_incoming_chat_target(runtime)
   }
 
   pub fn from_services(services: CommonServices, session_id: u64, version: &str) -> Result<Self, AnStatus> {

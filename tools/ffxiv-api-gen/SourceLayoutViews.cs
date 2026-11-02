@@ -35,6 +35,7 @@ internal static class SourceLayoutViews
         IReadOnlyDictionary<string, RustTypeInfo> types,
         IReadOnlyDictionary<string, List<MemberRecord>> membersByOwner,
         IReadOnlyDictionary<string, TypeRecord> allTypesById,
+        bool rawFields,
         out Plan plan,
         out string reason)
     {
@@ -96,7 +97,7 @@ internal static class SourceLayoutViews
                 return false;
             }
 
-            if (TryTypedField(field, type, types, out string rustType, out int size))
+            if (!rawFields && TryTypedField(field, type, types, out string rustType, out int size))
             {
                 if (!Fits(offset, size, extent))
                 {
@@ -173,6 +174,8 @@ internal static class SourceLayoutViews
         b.AppendLine($"impl {info.Name} {{");
         b.AppendLine($"    pub const SOURCE_DECLARED_EXTENT: usize = {plan.Extent};");
         b.AppendLine($"    pub unsafe fn from_address(address: *mut u8) -> *mut Self {{ address.cast() }}");
+        foreach (FieldPlan field in plan.Fields)
+            b.AppendLine($"    pub const {RustFormatting.UpperSnakeCase(field.Name)}_SOURCE_OFFSET: usize = {field.Offset};");
         b.AppendLine("}");
         var functionFields = plan.Fields.Where(field => field.Field.TypeShape.StartsWith("function-pointer(", StringComparison.Ordinal)).ToList();
         if (functionFields.Count != 0)
@@ -235,6 +238,7 @@ internal static class SourceLayoutViews
         b.AppendLine($"    pub const SOURCE_DECLARED_EXTENT: usize = {plan.Extent};");
         b.AppendLine("    /// Constructed from the original native object address; no byte copy is made.");
          b.AppendLine($"    pub unsafe fn from_address(address: *mut u8, available: usize) -> core::option::Option<Self> {{ if address.is_null() || available < Self::SOURCE_DECLARED_EXTENT {{ None }} else {{ Some(Self {{ address, available }}) }} }}");
+         b.AppendLine("    pub unsafe fn from_address_range(address: *mut u8, available: usize) -> core::option::Option<Self> { if address.is_null() || available == 0 { None } else { Some(Self { address, available }) } }");
         b.AppendLine("    pub fn address(&self) -> *mut u8 { self.address }");
          b.AppendLine("    fn field_address(&self, offset: usize, width: usize) -> core::option::Option<*mut u8> { if self.address.is_null() || offset > self.available || width > self.available - offset { None } else { Some(unsafe { self.address.add(offset) }) } }");
         b.AppendLine("}");
@@ -272,7 +276,11 @@ internal static class SourceLayoutViews
             RustTypeInfo? target = SourceTarget(field.Field.Type, types);
             if (target is null) continue;
             bool pointer = RustLowering.IsPointerLike(field.Field.TypeShape) || RustLowering.IsPointerLike(field.Field.Type);
-            int width = pointer ? 8 : target.SourceExtent ?? target.Record.EffectiveSize ?? 1;
+            // An address view returns the field's native address; it does not
+            // decode or copy the pointee. For aggregate fields, one readable
+            // byte at the source offset is sufficient and lets callers request
+            // only the selected range they actually inspect.
+            int width = pointer ? 8 : 1;
             string targetPath = target.RustPath;
             string method = field.Name + "_address";
             b.AppendLine(RustFormatting.BoundaryMarker);

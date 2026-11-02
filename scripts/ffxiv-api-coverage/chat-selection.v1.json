@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "discriminator": "andromeda.candidate-binding-metadata.v1",
+  "purpose": "chat-selection-v1",
+  "selectedIds": [
+    "M:FFXIVClientStructs.FFXIV.Client.UI.Misc.RaptureLogModule.PrintMessage(FFXIVClientStructs.FFXIV.Client.UI.Misc.LogInfo,FFXIVClientStructs.FFXIV.Client.System.String.Utf8String*,FFXIVClientStructs.FFXIV.Client.System.String.Utf8String*,System.Int32,System.Boolean)~System.UInt32"
+  ]
+}

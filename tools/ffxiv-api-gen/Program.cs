@@ -11,9 +11,9 @@ public static class Program
     {
         try
         {
-            if (args.Contains("--self-test", StringComparer.Ordinal))
+            if (args.Contains("--self-test", StringComparer.Ordinal) || args.Contains("--self-test-cached-integration", StringComparer.Ordinal))
             {
-                RegressionTests.Run();
+                RegressionTests.Run(args.Contains("--self-test-cached-integration", StringComparer.Ordinal));
                 Console.WriteLine("ffxiv-api-gen self-tests: passed");
                 return 0;
             }
@@ -36,8 +36,11 @@ public static class Program
              string? cApiInventory = Value(args, "--c-api-inventory");
              string? hookRoot = Value(args, "--hook-bindings-root");
              string? hookInventory = Value(args, "--hook-bindings-inventory");
-            string? frozenRoutingPath = Value(args, "--frozen-routing");
-            string? rustSourceRoot = Value(args, "--rust-source");
+             string? frozenRoutingPath = Value(args, "--frozen-routing");
+             string? rustSourceRoot = Value(args, "--rust-source");
+             string? selectedCallablesPath = Value(args, "--selected-callables");
+             IReadOnlySet<string>? selectedCallableIds = selectedCallablesPath is null ? null : ReadSelectedCallables(selectedCallablesPath);
+             string? selectedBindingModule = Value(args, "--selected-binding-module");
             supportPath ??= Path.Combine(Directory.GetCurrentDirectory(), "andromeda-ffxiv-api", "src", "native", "support", "mod.rs");
             if (!File.Exists(supportPath)) supportPath = null;
             bool skipRustCheck = args.Contains("--skip-rust-check", StringComparer.Ordinal);
@@ -93,18 +96,43 @@ public static class Program
                      string baselineSemantic = Value(args, "--candidate-baseline-semantic") ?? throw new ArgumentException("--candidate-baseline-semantic is required for candidate metadata");
                      string baselineMetadata = Value(args, "--candidate-baseline-metadata") ?? throw new ArgumentException("--candidate-baseline-metadata is required for candidate metadata");
                      string? candidateRustRoot = Value(args, "--candidate-rust-root");
-                     CoverageDocument candidateCoverage = JsonSerializer.Deserialize<CoverageDocument>(File.ReadAllText(candidateCoveragePath), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
-                         ?? throw new InvalidOperationException("--candidate-coverage is not a coverage document");
-                     CandidateSelectionIds selected = ReadCandidateSelection(selectionPath);
-                     EmissionResult candidateReplay = candidateRustRoot is null
-                         ? RustEmitter.EmitCandidate(ir, output, selected.Ids.ToHashSet(StringComparer.Ordinal), helperMap, supportPath)
-                         : new EmissionResult { RustRoot = Path.GetFullPath(candidateRustRoot), Coverage = candidateCoverage, EmittedTypes = candidateCoverage.EmittedTypes, RejectedTypes = candidateCoverage.RejectedTypes, EmittedMembers = candidateCoverage.EmittedMembers };
-                     CandidateEmissionResult candidate = CandidateBindingMetadataEmitter.Emit(ir, candidateCoverage, output, irInput, candidateCoveragePath, selectionPath, baselineRouting, baselineSemantic, baselineMetadata, candidateReplay.RustRoot);
+                      CoverageDocument suppliedCandidateCoverage = JsonSerializer.Deserialize<CoverageDocument>(File.ReadAllText(candidateCoveragePath), new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+                          ?? throw new InvalidOperationException("--candidate-coverage is not a coverage document");
+                      CandidateSelectionIds selected = ReadCandidateSelection(selectionPath);
+                      EmissionResult candidateReplay;
+                      CoverageDocument candidateCoverage;
+                      string actualCandidateCoveragePath;
+                      if (candidateRustRoot is null)
+                      {
+                           candidateReplay = RustEmitter.EmitCandidate(ir, output, selected.Ids.ToHashSet(StringComparer.Ordinal), helperMap, supportPath, selectedBindingModule);
+                          if (selected.Purpose == CandidateChatSelection.Purpose)
+                          {
+                              CoverageRecord selectedCoverage = candidateReplay.Coverage.Members.SingleOrDefault(member => member.Id == CandidateChatSelection.PrintMessageId)
+                                  ?? throw new InvalidOperationException("fresh chat candidate coverage is missing selected PrintMessage");
+                              if (selectedCoverage.Status != "callable-emitted")
+                                  throw new InvalidOperationException("fresh chat candidate coverage did not emit selected PrintMessage: " + selectedCoverage.Status);
+                              candidateCoverage = candidateReplay.Coverage;
+                              actualCandidateCoveragePath = Path.Combine(output, "candidate-replay-coverage.json");
+                              File.WriteAllText(actualCandidateCoveragePath, JsonSerializer.Serialize(candidateCoverage, new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase }) + "\n");
+                          }
+                          else
+                          {
+                              candidateCoverage = suppliedCandidateCoverage;
+                              actualCandidateCoveragePath = candidateCoveragePath;
+                          }
+                      }
+                      else
+                      {
+                          candidateCoverage = suppliedCandidateCoverage;
+                          actualCandidateCoveragePath = candidateCoveragePath;
+                          candidateReplay = new EmissionResult { RustRoot = Path.GetFullPath(candidateRustRoot), Coverage = candidateCoverage, EmittedTypes = candidateCoverage.EmittedTypes, RejectedTypes = candidateCoverage.RejectedTypes, EmittedMembers = candidateCoverage.EmittedMembers };
+                      }
+                      CandidateEmissionResult candidate = CandidateBindingMetadataEmitter.Emit(ir, candidateCoverage, output, irInput, actualCandidateCoveragePath, selectionPath, baselineRouting, baselineSemantic, baselineMetadata, candidateReplay.RustRoot, selectedBindingModule);
                      File.WriteAllText(Path.Combine(output, "candidate-emission-summary.json"), JsonSerializer.Serialize(new { selected = candidate.Records.Count, emittedTypes = candidateReplay.EmittedTypes, emittedMembers = candidateReplay.EmittedMembers, rustRoot = candidateReplay.RustRoot }, new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase }) + "\n");
                      Console.WriteLine($"candidate-metadata selected={candidate.Records.Count} output={candidate.Output}");
                      return 0;
                  }
-                 EmissionResult replay = RustEmitter.Emit(ir, output, helperMap, supportPath, diagnostics);
+                 EmissionResult replay = RustEmitter.Emit(ir, output, helperMap, supportPath, diagnostics, selectedCallableIds, selectedBindingModule);
                 string replayIr = Path.Combine(output, $"ir.v{IrDocument.CurrentSchema}.json");
                 if (!emitNoIrCopy) CopyAndBindIr(irInput, replayIr);
                 string provenanceIr = File.Exists(replayIr) ? replayIr : irInput;
@@ -175,6 +203,21 @@ public static class Program
         int index = Array.IndexOf(args, name); return index >= 0 && index + 1 < args.Length ? args[index + 1] : null;
     }
 
+    private static IReadOnlySet<string> ReadSelectedCallables(string path)
+    {
+        if (!File.Exists(path)) throw new FileNotFoundException("selected callable list is missing", path);
+        string text = File.ReadAllText(path);
+        string[] ids = text.TrimStart().StartsWith('{')
+            ? ReadCandidateSelection(path).Ids.Distinct(StringComparer.Ordinal).ToArray()
+            : text.Split('\n')
+                .Select(line => line.Trim())
+                .Where(line => line.Length != 0 && !line.StartsWith('#'))
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+        if (ids.Length == 0) throw new InvalidOperationException("selected callable list is empty");
+        return ids.ToHashSet(StringComparer.Ordinal);
+    }
+
     private static CandidateSelectionIds ReadCandidateSelection(string path)
     {
         using JsonDocument document = JsonDocument.Parse(File.ReadAllText(path));
@@ -182,10 +225,17 @@ public static class Program
         if (root.GetProperty("schemaVersion").GetInt32() != 1 || root.GetProperty("discriminator").GetString() != "andromeda.candidate-binding-metadata.v1")
             throw new InvalidOperationException("candidate selection discriminator/schema mismatch");
         List<string> ids = root.GetProperty("selectedIds").EnumerateArray().Select(element => element.GetString() ?? "").ToList();
-        return new CandidateSelectionIds(ids);
+        string purpose = "";
+        if (root.TryGetProperty("purpose", out JsonElement purposeElement))
+        {
+            if (purposeElement.ValueKind != JsonValueKind.String)
+                throw new InvalidOperationException("candidate selection purpose must be a string");
+            purpose = purposeElement.GetString() ?? "";
+        }
+        return new CandidateSelectionIds(purpose, ids);
     }
 
-    private sealed record CandidateSelectionIds(IReadOnlyList<string> Ids);
+    private sealed record CandidateSelectionIds(string Purpose, IReadOnlyList<string> Ids);
 
     private static bool VerifyRust(string rustRoot, string output)
     {

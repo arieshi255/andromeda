@@ -21,6 +21,8 @@ use windows::Win32::System::LibraryLoader::GetProcAddress;
 use windows::core::PCSTR;
 
 static MOCK_STARTS: AtomicU64 = AtomicU64::new(0);
+#[path = "chat_plugin_tests.rs"]
+mod chat_plugin_tests;
 #[path = "commands_plugin_tests.rs"]
 mod commands_plugin_tests;
 #[path = "commands_tests.rs"]
@@ -33,6 +35,8 @@ mod framework_tests;
 mod interception_tests;
 #[path = "object_lifecycle_tests.rs"]
 mod object_lifecycle_tests;
+#[path = "plugin_message_tests.rs"]
+mod plugin_message_tests;
 static MOCK_ENTRIES: AtomicU64 = AtomicU64::new(0);
 static MOCK_FRAMES: AtomicU64 = AtomicU64::new(0);
 static MOCK_STOPS: AtomicU64 = AtomicU64::new(0);
@@ -570,12 +574,22 @@ fn inventory_retains_manifest_discovery_failures_and_game_gating() {
   assert_eq!(missing.name, "Missing");
   assert_eq!(missing.state, PluginState::Failed);
   assert!(missing.detail.is_some());
-  let duplicate = views
+  let duplicates = views
     .iter()
-    .find(|view| view.id.starts_with("duplicate.plugin#duplicate-"))
-    .unwrap();
-  assert_eq!(duplicate.state, PluginState::Incompatible);
-  assert!(duplicate.detail.as_deref().unwrap().contains("duplicate plugin id"));
+    .filter(|view| view.id == "duplicate.plugin")
+    .collect::<Vec<_>>();
+  assert_eq!(duplicates.len(), 2);
+  assert!(
+    duplicates
+      .iter()
+      .all(|duplicate| duplicate.state == PluginState::Incompatible)
+  );
+  assert!(
+    duplicates
+      .iter()
+      .all(|duplicate| duplicate.detail.as_deref().unwrap().contains("duplicate plugin id"))
+  );
+  assert!(lock_manager().pending.is_empty());
   let bad_abi = views.iter().find(|view| view.id == "old.plugin").unwrap();
   assert_eq!(bad_abi.state, PluginState::Incompatible);
 

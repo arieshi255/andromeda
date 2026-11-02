@@ -160,6 +160,8 @@ pub(super) struct Session {
   pub(super) lifecycle: LifecycleSession,
   pub(super) event_drain: Option<andromeda_common::adapters::SharedEventDrain>,
   pub(super) lifecycle_interest: AtomicBool,
+  pub(super) message_bound: AtomicBool,
+  pub(super) message_closed: AtomicBool,
   pub(super) owner: Mutex<Option<ThreadId>>
 }
 
@@ -178,6 +180,20 @@ impl Session {
 
   pub(super) fn revoke(&self) {
     self.revoked.store(true, Ordering::Release);
+    let close_result = self.close_message_endpoint();
+    if let Err(status) = close_result {
+      crate::plugins::loader::session::retain_failed_message_close(self.id);
+      log::warn!(
+        "[plugins] message route close failed while revoking session {}: status {status}",
+        self.id
+      );
+    } else if !self.message_quiescent() {
+      crate::plugins::loader::session::retain_failed_message_close(self.id);
+      log::debug!(
+        "[plugins] message route retirement deferred for revoked session {}",
+        self.id
+      );
+    }
     self.close_adapter_events();
     self.lifecycle.revoke();
     crate::plugins::common_api::revoke_session(self.id);
@@ -199,6 +215,41 @@ impl Session {
 
   pub(super) fn adapter_quiescent(&self) -> bool {
     self.event_drain.as_ref().is_none_or(|d| d.session_quiescent(self.id))
+  }
+
+  pub(super) fn close_message_endpoint(&self) -> Result<(), AnStatus> {
+    if !self.message_bound.load(Ordering::Acquire) || self.message_closed.load(Ordering::Acquire) {
+      return Ok(());
+    }
+    let Some(service) = crate::plugins::loader::session::plugin_messages_service() else {
+      return Err(andromeda_abi::AN_STATUS_REVOKED);
+    };
+    service.close_session(self.id)?;
+    self.message_closed.store(true, Ordering::Release);
+    Ok(())
+  }
+
+  pub(super) fn activate_message_endpoint(&self) -> AnStatus {
+    if !self.message_bound.load(Ordering::Acquire) || self.message_closed.load(Ordering::Acquire) {
+      return andromeda_abi::AN_OK;
+    }
+    crate::plugins::loader::session::plugin_messages_service()
+      .map(|service| service.activate_session(self.id))
+      .unwrap_or(andromeda_abi::AN_STATUS_REVOKED)
+  }
+
+  pub(super) fn message_quiescent(&self) -> bool {
+    if !self.message_bound.load(Ordering::Acquire) {
+      return true;
+    }
+    if !self.message_closed.load(Ordering::Acquire) {
+      return false;
+    }
+    crate::plugins::loader::session::plugin_messages_service().is_some_and(|service| service.session_quiescent(self.id))
+  }
+
+  pub(super) fn session_quiescent(&self) -> bool {
+    self.adapter_quiescent() && self.message_quiescent()
   }
 
   pub(super) fn bind_owner(&self, owner: ThreadId) {

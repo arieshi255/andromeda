@@ -30,8 +30,12 @@ class CandidateMetadataTests(unittest.TestCase):
                      'baseline-semantic': base / 'proof/frozen-semantic-baseline.jsonl',
                      'baseline-metadata': repo / 'andromeda-ffxiv-api/src/native/binding_metadata'}
         cls.clone = repo / '.slim/clonedeps/repos/aers__FFXIVClientStructs'
-        cls.text = (cls.root / 'candidate-metadata.rs').read_text()
         cls.manifest = json.loads((cls.root / 'candidate-manifest.json').read_text())
+        cls.chat = cls.manifest['selectedIds'] == ["M:FFXIVClientStructs.FFXIV.Client.UI.Misc.RaptureLogModule.PrintMessage(FFXIVClientStructs.FFXIV.Client.UI.Misc.LogInfo,FFXIVClientStructs.FFXIV.Client.System.String.Utf8String*,FFXIVClientStructs.FFXIV.Client.System.String.Utf8String*,System.Int32,System.Boolean)~System.UInt32"]
+        if cls.chat:
+            cls.paths['coverage'] = cls.root / 'candidate-replay-coverage.json'
+            cls.paths['selection'] = repo / 'scripts/ffxiv-api-coverage/chat-selection.v1.json'
+        cls.text = (cls.root / 'candidate-metadata.rs').read_text()
         cls.contracts = parse_metadata(cls.text)
 
     def test_real_supplement_passes_independent_validation(self):
@@ -52,7 +56,7 @@ class CandidateMetadataTests(unittest.TestCase):
             else:
                 self.assertNotEqual(result, self.contracts, match.group())
             count += 1
-        self.assertGreater(count, 500, 'the real field/route/hash mutation bodies must run')
+        self.assertGreater(count, 100 if self.chat else 500, 'the real field/route/hash mutation bodies must run')
         print(f'numeric-contract mutation controls executed: {count}')
 
     def test_duplicate_or_unknown_rust_items_fail_closed(self):
@@ -75,15 +79,27 @@ class CandidateMetadataTests(unittest.TestCase):
                 validate(root, self.paths, self.clone)
 
     def test_rust_correspondence_and_hook_mutations_are_rejected(self):
-        cases = [
-            ('return carrier', 'candidate-metadata.rs', 'ValueCarrier::Integer(8)', 'ValueCarrier::Integer(16)'),
-            ('hidden return', 'candidate-metadata.rs', 'HiddenReturn::None', 'HiddenReturn::MemberThisFirst'),
-            ('module ID', 'candidate-metadata.rs', '0x4646_585f_4d41_494e', '0x4646_585f_4d41_494f'),
-            ('receiver adjustment', 'candidate-metadata.rs', 'receiver_adjustment: 0i64', 'receiver_adjustment: 8i64'),
-            ('static length', 'candidate-metadata.rs', 'length: 13784u64', 'length: 8u64'),
-            ('hook ABI', 'candidate-hooks.rs', '-> u8', '-> u16'),
-            ('hook linkage', 'candidate-hooks.rs', 'type Function = Binding_bd062a609896Fn;', 'type Function = Binding_21b1ff199ed6Fn;'),
-        ]
+        if not self.chat:
+            cases = [
+                ('return carrier', 'candidate-metadata.rs', 'ValueCarrier::Integer(8)', 'ValueCarrier::Integer(16)'),
+                ('hidden return', 'candidate-metadata.rs', 'HiddenReturn::None', 'HiddenReturn::MemberThisFirst'),
+                ('module ID', 'candidate-metadata.rs', '0x4646_585f_4d41_494e', '0x4646_585f_4d41_494f'),
+                ('receiver adjustment', 'candidate-metadata.rs', 'receiver_adjustment: 0i64', 'receiver_adjustment: 8i64'),
+                ('static length', 'candidate-metadata.rs', 'length: 13784u64', 'length: 8u64'),
+                ('hook ABI', 'candidate-hooks.rs', '-> u8', '-> u16'),
+                ('hook linkage', 'candidate-hooks.rs', 'type Function = Binding_bd062a609896Fn;', 'type Function = Binding_21b1ff199ed6Fn;'),
+            ]
+        else:
+            hook = (self.root / 'candidate-hooks.rs').read_text()
+            marker = re.search(r'type Function = (Binding_[a-f0-9]{12})Fn;', hook)
+            self.assertIsNotNone(marker)
+            cases = [
+                ('LogInfo carrier', 'candidate-metadata.rs', 'ValueCarrier::Integer(16)', 'ValueCarrier::Integer(8)'),
+                ('hidden return', 'candidate-metadata.rs', 'HiddenReturn::None', 'HiddenReturn::MemberThisFirst'),
+                ('module ID', 'candidate-metadata.rs', '0x4646_585f_4d41_494e', '0x4646_585f_4d41_494f'),
+                ('hook ABI', 'candidate-hooks.rs', '-> u32', '-> u16'),
+                ('hook linkage', 'candidate-hooks.rs', marker.group(0), 'type Function = Binding_000000000000Fn;'),
+            ]
         for name, filename, old, new in cases:
             def mutate(root, filename=filename, old=old, new=new):
                 path = root / filename

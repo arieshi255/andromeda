@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "status": "candidate-unadmitted",
+  "source": {
+    "repository": "aers/FFXIVClientStructs",
+    "commit": "cbc865fb8a24b434db4437daa565e024e4285f7b",
+    "memberPath": "FFXIVClientStructs/FFXIV/Client/UI/Misc/RaptureLogModule.cs",
+    "member": "RaptureLogModule.PrintMessage",
+    "logInfoRepresentation": "explicit 2-byte ushort carrier at offset 0",
+    "utf8StringRepresentation": "canonical generated pointer carrier unchanged"
+  },
+  "candidateIrSha256": "f4f1d15b0f676004f1b71a141c487337fe2d0e9abf565e2d3defdf22bb3841d9",
+  "canonicalIrSha256": "f155531ec31eed5df5244ed9f607c857405d688276241ef6d07b2c4d8cebaf1f",
+  "canonicalCatalogCount": 2831,
+  "selectedBinding": {
+    "id": "M:FFXIVClientStructs.FFXIV.Client.UI.Misc.RaptureLogModule.PrintMessage(FFXIVClientStructs.FFXIV.Client.UI.Misc.LogInfo,FFXIVClientStructs.FFXIV.Client.System.String.Utf8String*,FFXIVClientStructs.FFXIV.Client.System.String.Utf8String*,System.Int32,System.Boolean)~System.UInt32",
+    "marker": "Binding_bbac454dc957",
+    "abi": "unsafe extern win64 fn(*mut RaptureLogModule,u16,*mut c_void,*mut c_void,u32,u8)->u32",
+    "wrapper": "LogInfo,i32,u8",
+    "receiver": "opaque pointer; no by-value copy",
+    "route": "E8 ?? ?? ?? ?? 44 39 AE ?? ?? ?? ?? 7E",
+    "follow": "auto-relative",
+    "domain": "MainExecutable"
+  },
+  "generatedInputs": {
+    "manifest": "target/discordbridge-generator/chat/candidate-manifest.json",
+    "candidateMetadata": "target/discordbridge-generator/chat/rust/src/native/candidate_metadata.rs",
+    "candidateHooks": "target/discordbridge-generator/chat/rust/src/native/candidate_hooks.rs",
+    "candidateSourceModule": "target/discordbridge-generator/chat/rust/src/native/client/ui/misc/rapture_log_module.rs"
+  },
+  "inputSha256": {
+    "sourceMemberFile": "92e28e9a826e513b336246235e065182d91f4b0c22fb903b8ddea01eaaa0bd20",
+    "manifest": "43393ce040dbca50741d146674f690f1b8c53350832140647c09388e4d33681f",
+    "candidateMetadata": "8f5b91f9d3b23d052d65024981f6b427a7e2ebee4308a6244e842ec45c4bfe76",
+    "candidateHooks": "237507285f70af722a8e57ee8347dd9e80c44cb7fff23d11d48005434bf1ad3b",
+    "candidateSourceModule": "4acb13bd934a4366541a56c90873d6570736592d5f8a00285392bce685640c2d"
+  },
+  "admission": {
+    "registeredCanonicalProfile": false,
+    "productionProfileAuthorized": false,
+    "liveGameEquivalence": false
+  }
+}

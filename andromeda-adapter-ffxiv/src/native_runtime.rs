@@ -12,7 +12,7 @@ use andromeda_common::services::{
   CommonServices, NativeServicesError, NativeServicesProvider, RetainedModuleHandle, VerifiedNativeIdentity
 };
 use andromeda_native::support::{
-  Binding, ContextError, ModuleIdentity, NativeExecutionContext, PreparedCall, PreparedData
+  Binding, BindingProfile, ContextError, ModuleIdentity, NativeExecutionContext, PreparedCall, PreparedData
 };
 use andromeda_native::{GenericBuildFingerprint, HookLifecycle, TeardownResult};
 
@@ -120,11 +120,7 @@ impl<'profile> FfxivNativeRuntime<'profile> {
     // selection, digest equality, and retained-module validation above. The
     // only non-production capability is the cfg(test)-only fixture hook.
     let authorization = unsafe { VerifiedNativeIdentity::from_verified_build(identity) };
-    let bindings = if selected.test_only {
-      generic.bindings
-    } else {
-      crate::events::binding_profile()
-    };
+    let bindings = execution_binding_profile(selected)?;
     let provider = services.native_provider(session_id, module.clone(), authorization, bindings)?;
     Ok(Self {
       selected,
@@ -209,9 +205,67 @@ impl<'profile> FfxivNativeRuntime<'profile> {
   }
 }
 
+/// Select the binding table used by the actual native execution provider.
+/// Test-only catalogs are allowed to supply their fixture table; the reviewed
+/// production profile uses the event-owned execution supplement, which keeps
+/// the accepted f4f PrintMessage candidate out of the canonical f155 profile.
+fn execution_binding_profile(selected: &BuildProfile) -> Result<&'static BindingProfile, ProfileError> {
+  if selected.test_only {
+    Ok(selected.generic.ok_or(ProfileError::MissingCanonicalBindings)?.bindings)
+  } else {
+    Ok(crate::events::binding_profile())
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn reviewed_exact_selection_uses_admitted_candidate_execution_table() {
+    let fingerprint = profiles::ffxiv_identity(profiles::REVIEWED_IMAGE_SHA256);
+    let capability = FfxivNativeRuntime::select_reviewed(&fingerprint).expect("reviewed exact fingerprint");
+    let selected = capability.selected;
+    let bindings = execution_binding_profile(selected).expect("production execution table");
+    assert!(std::ptr::eq(bindings, crate::events::binding_profile()));
+    assert!(bindings.validate().is_ok());
+
+    let candidate_id = andromeda_ffxiv_api::native::chat_candidate::ID_bbac454dc957;
+    let candidate = bindings.entry(candidate_id).expect("admitted candidate entry");
+    let expected = andromeda_ffxiv_api::native::chat_candidate::ENTRY_bbac454dc957;
+    assert_eq!(candidate.id, expected.id);
+    assert!(candidate.compatible_with(&andromeda_ffxiv_api::native::chat_candidate::SPEC_bbac454dc957));
+    match (candidate.route, expected.route) {
+      (
+        andromeda_native::support::BindingRoute::Direct(actual),
+        andromeda_native::support::BindingRoute::Direct(want)
+      ) => {
+        assert_eq!(actual.module_id, want.module_id);
+        assert_eq!(actual.domain, want.domain);
+        assert_eq!(actual.signature.bytes(), want.signature.bytes());
+        assert_eq!(actual.signature.mask(), want.signature.mask());
+        assert_eq!(actual.signature.follow(), want.signature.follow());
+      }
+      _ => panic!("accepted candidate route changed from generated direct route")
+    }
+    assert_eq!(
+      bindings.entries.iter().filter(|entry| entry.id == candidate_id).count(),
+      1
+    );
+    assert!(andromeda_ffxiv_api::native::binding_metadata::PINNED_BINDING_PROFILE
+      .entry(candidate_id)
+      .is_err());
+    assert_eq!(
+      andromeda_ffxiv_api::native::binding_metadata::PINNED_PROFILE_ENTRIES.len(),
+      andromeda_ffxiv_api::native::bindings::FROZEN_BINDING_COUNT
+    );
+
+    let wrong = profiles::ffxiv_identity([0xa5; 32]);
+    assert!(matches!(
+      FfxivNativeRuntime::select_reviewed(&wrong),
+      Err(ProfileError::UnknownBuild)
+    ));
+  }
 
   #[test]
   fn production_selection_has_no_pinned_fallback() {

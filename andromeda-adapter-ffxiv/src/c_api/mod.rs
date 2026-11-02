@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use andromeda_abi::native::{AnNativeBindingId, AnNativeBindingInfoV1, AnNativeHash, AnNativeValueV1};
 use andromeda_abi::{
-  AN_OK, AN_STATUS_INVALID_ARGUMENT, AN_STATUS_NOT_FOUND, AN_STATUS_NOT_READY, AN_STATUS_UNSUPPORTED, AnStatus
+  AnStatus, AN_OK, AN_STATUS_INVALID_ARGUMENT, AN_STATUS_NOT_FOUND, AN_STATUS_NOT_READY, AN_STATUS_UNSUPPORTED
 };
 use andromeda_common::adapters::SessionAccess;
 use andromeda_common::native_api::{NativeEndpoint, NativeInterfaceOwner, NativeOwnerError};

@@ -136,6 +136,21 @@ fn inject_andromeda_entrypoint_impl(startup_config: StartupConfig) -> bool {
     warn!("Settings initialization failed: {error}");
   }
 
+  // The neutral plugin-message broker is a host publication.  Install it,
+  // together with its immutable startup policy, before composition creates the
+  // adapter registry and before plugin discovery can create any sessions.
+  let message_service = andromeda_common::plugin_messages::PluginMessagesService::new(plugins::session_access());
+  if !plugins::install_plugin_messages(message_service) {
+    warn!("Plugin message service was already installed; retaining the process-lifetime instance");
+  }
+  let policy_installed = config.as_ref().map_or_else(
+    || plugins::install_plugin_message_policy(&AndromedaConfig::default()),
+    |config| plugins::install_plugin_message_policy(config)
+  );
+  if !policy_installed {
+    warn!("Plugin message policy was already installed; retaining the process-lifetime policy");
+  }
+
   // Game discovery and file identity inspection run once on this bootstrap /
   // control thread, never from a render callback or DllMain. An unavailable
   // adapter is diagnostic-only and does not prevent common/UI startup.

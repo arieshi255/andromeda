@@ -26,7 +26,8 @@ internal static class CandidateBindingMetadataEmitter
         string baselineRoutingPath,
         string baselineSemanticPath,
         string baselineMetadataRoot,
-        string rustRoot)
+        string rustRoot,
+        string? bindingModule = null)
     {
         string absoluteOutput = Path.GetFullPath(output);
         ValidateDestination(absoluteOutput, rustRoot);
@@ -54,6 +55,20 @@ internal static class CandidateBindingMetadataEmitter
             if (selectedIds.Length != 1 || selectedIds[0] != AddonTableId)
                 throw new InvalidOperationException("addon initialization selection must contain only the approved static table");
         }
+        else if (selection.Purpose == CandidateChatSelection.Purpose)
+        {
+            if (selectedIds.Length != 1 || selectedIds[0] != CandidateChatSelection.PrintMessageId)
+                throw new InvalidOperationException("chat selection must contain only the exact PrintMessage ID");
+        }
+        else if (selection.Purpose == "presence-state-v1")
+        {
+            string[] presenceIds = [
+                "M:FFXIVClientStructs.FFXIV.Client.Game.Group.GroupManager.Instance~FFXIVClientStructs.FFXIV.Client.Game.Group.GroupManager*",
+                "M:FFXIVClientStructs.FFXIV.Client.Game.UI.UIState.Instance~FFXIVClientStructs.FFXIV.Client.Game.UI.UIState*"
+            ];
+            if (!selectedIds.SequenceEqual(presenceIds.OrderBy(static id => id, StringComparer.Ordinal)))
+                throw new InvalidOperationException("presence selection must contain only GroupManager.Instance and UIState.Instance");
+        }
         else if (selection.Purpose.Length != 0 || selectedIds.Length != 3)
             throw new InvalidOperationException("legacy candidate selection must contain exactly three unique IDs");
 
@@ -79,7 +94,7 @@ internal static class CandidateBindingMetadataEmitter
                 throw new InvalidOperationException("unsupported candidate binding kind: " + member.BindingKind);
             if (!types.TryGetValue(member.ContainingTypeId, out TypeRecord? owner))
                 throw new InvalidOperationException("candidate owner is absent from IR: " + member.ContainingTypeId);
-            records.Add(BuildRecord(member, owner, types, ir.Members, row));
+            records.Add(BuildRecord(member, owner, types, ir.Members, row, selection.Purpose == CandidateChatSelection.Purpose, selection.Purpose == "presence-state-v1"));
         }
 
         string irSha = Sha256(irPath);
@@ -108,7 +123,7 @@ internal static class CandidateBindingMetadataEmitter
         string rustHooks = HookBindingEmitter.EmitCandidateOnly(records);
         File.WriteAllText(Path.Combine(absoluteOutput, "candidate-metadata.rs"), rustMetadata);
         File.WriteAllText(Path.Combine(absoluteOutput, "candidate-hooks.rs"), rustHooks);
-        WriteRustIntegration(rustRoot, rustMetadata, rustHooks);
+        WriteRustIntegration(rustRoot, rustMetadata, rustHooks, bindingModule);
         File.WriteAllText(Path.Combine(absoluteOutput, "candidate-coverage.json"), JsonSerializer.Serialize(new
         {
             schemaVersion = 1,
@@ -136,28 +151,34 @@ internal static class CandidateBindingMetadataEmitter
                 throw new InvalidOperationException("candidate output must not traverse a symlink: " + directory.FullName);
     }
 
-    private static void WriteRustIntegration(string rustRoot, string metadata, string hooks)
+    private static void WriteRustIntegration(string rustRoot, string metadata, string hooks, string? bindingModule)
     {
         string nativeRoot = Path.Combine(rustRoot, "src", "native");
         string nativeModule = Path.Combine(nativeRoot, "mod.rs");
         if (!File.Exists(nativeModule)) throw new FileNotFoundException("candidate native module is missing", nativeModule);
-        File.WriteAllText(Path.Combine(nativeRoot, "candidate_metadata.rs"), metadata);
+        string metadataModule = string.IsNullOrWhiteSpace(bindingModule) ? "candidate_metadata" : bindingModule.Split("::", StringSplitOptions.RemoveEmptyEntries).Last();
+        if (!metadataModule.All(character => char.IsLetterOrDigit(character) || character == '_') || metadataModule.Length == 0)
+            throw new InvalidOperationException("candidate binding module must be a simple Rust module name: " + metadataModule);
+        File.WriteAllText(Path.Combine(nativeRoot, metadataModule + ".rs"), metadata);
         File.WriteAllText(Path.Combine(nativeRoot, "candidate_hooks.rs"), hooks);
         string moduleText = File.ReadAllText(nativeModule);
-        if (!moduleText.Contains("pub mod candidate_metadata;", StringComparison.Ordinal)) moduleText += "pub mod candidate_metadata;\n";
+        string moduleDeclaration = "pub mod " + metadataModule + ";";
+        if (!moduleText.Contains(moduleDeclaration, StringComparison.Ordinal)) moduleText += moduleDeclaration + "\n";
         if (!moduleText.Contains("pub mod candidate_hooks;", StringComparison.Ordinal)) moduleText += "pub mod candidate_hooks;\n";
         File.WriteAllText(nativeModule, moduleText);
     }
 
-    private static CandidateBindingRecord BuildRecord(MemberRecord member, TypeRecord owner, IReadOnlyDictionary<string, TypeRecord> types, IReadOnlyList<MemberRecord> allMembers, CoverageRecord coverage)
+    private static CandidateBindingRecord BuildRecord(MemberRecord member, TypeRecord owner, IReadOnlyDictionary<string, TypeRecord> types, IReadOnlyList<MemberRecord> allMembers, CoverageRecord coverage, bool witnessedLogInfo, bool sourceLayout)
     {
         bool receiver = !member.IsStatic || member.BindingKind == "virtual";
-        AbiCarrier[] arguments = member.Parameters.Select(parameter => Carrier(parameter.Type, parameter.TypeShape, types)).ToArray();
+        if (witnessedLogInfo && !IsWitnessedLogInfo(types, allMembers))
+            throw new InvalidOperationException("chat candidate lacks the exact witnessed LogInfo value representation");
+        AbiCarrier[] arguments = member.Parameters.Select(parameter => Carrier(parameter.Type, parameter.TypeShape, types, witnessedLogInfo)).ToArray();
         AbiCarrier result = Carrier(member.ReturnType.Length == 0 ? member.Type : member.ReturnType, member.TypeShape, types);
         if (member.BindingKind == "virtual" && member.VtableSlot is null) throw new InvalidOperationException("virtual candidate has no slot: " + member.Id);
         if (member.BindingKind == "static-address" && (!member.StaticIndirection.HasValue || member.RelativeFollowOffsets.Count == 0))
             throw new InvalidOperationException("static candidate route is incomplete: " + member.Id);
-        CandidateLayout layout = BuildLayout(owner, types, allMembers);
+        CandidateLayout layout = sourceLayout ? BuildSourceLayout(owner, types, allMembers) : BuildLayout(owner, types, allMembers);
         CandidateRoute route = BuildRoute(member, layout);
         string marker = "Binding_" + Sha256Text(member.Id)[..12];
         string hash = ContractHash(member.Id, receiver, "none", arguments, result);
@@ -230,6 +251,37 @@ internal static class CandidateBindingMetadataEmitter
         return new CandidateLayout { OwnerId = owner.Id, SchemaId = schema, PointeeSize = size, PointeeAlignment = alignment, Stride = stride, Fields = fields };
     }
 
+    private static CandidateLayout BuildSourceLayout(TypeRecord owner, IReadOnlyDictionary<string, TypeRecord> types, IReadOnlyList<MemberRecord> allMembers)
+    {
+        if (owner.DeclaredSize is not int size || size <= 0 || owner.LayoutKind != "explicit")
+            throw new InvalidOperationException("presence candidate lacks source explicit extent: " + owner.Id);
+        List<MemberRecord> sourceFields = allMembers
+            .Where(field => field.ContainingTypeId == owner.Id && field.Kind == "Field" && !field.IsStatic && field.ConstantValue is null)
+            .OrderBy(field => field.FieldOffset)
+            .ThenBy(field => field.Id, StringComparer.Ordinal)
+            .ToList();
+        if (sourceFields.Count == 0) throw new InvalidOperationException("presence source layout has no fields: " + owner.Id);
+        List<CandidateField> fields = [];
+        for (int index = 0; index < sourceFields.Count; index++)
+        {
+            MemberRecord field = sourceFields[index];
+            if (field.FieldOffset is not int offset || !field.FieldOffsetVerified || offset < 0 || offset >= size)
+                throw new InvalidOperationException("presence source field offset is unverified: " + field.Id);
+            int nextOffset = sourceFields
+                .Skip(index + 1)
+                .Select(candidate => candidate.FieldOffset)
+                .Where(candidateOffset => candidateOffset is int value && value > offset)
+                .Select(candidateOffset => candidateOffset!.Value)
+                .DefaultIfEmpty(size)
+                .First();
+            if (nextOffset <= offset || nextOffset > size) throw new InvalidOperationException("presence source field span is invalid: " + field.Id);
+            fields.Add(new CandidateField { Name = field.Name, Offset = offset, Width = nextOffset - offset, Alignment = 1, Stride = 1, Kind = "bytes" });
+        }
+        byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes(owner.Id + "|source|" + size));
+        ulong schema = BinaryPrimitives.ReadUInt64LittleEndian(digest);
+        return new CandidateLayout { OwnerId = owner.Id, SchemaId = schema, PointeeSize = size, PointeeAlignment = 1, Stride = size, Fields = fields };
+    }
+
     private static (int Width, int Alignment, int Stride, string Kind) FieldExtent(MemberRecord field, IReadOnlyDictionary<string, TypeRecord> types)
     {
         if (field.TypeShape.StartsWith("pointer(", StringComparison.Ordinal) || field.TypeShape.StartsWith("function-pointer(", StringComparison.Ordinal) || field.IsPointer) return (8, 8, 8, "pointer");
@@ -298,6 +350,37 @@ internal static class CandidateBindingMetadataEmitter
         try { BuildLayout(owner, types, [field]); }
         catch (InvalidOperationException error) when (error.Message.StartsWith("candidate fixed-array field lacks matching inline-array evidence:", StringComparison.Ordinal)) { rejected = true; }
         if (!rejected) throw new InvalidOperationException("candidate missing inline-array evidence regression was not rejected");
+
+        TypeRecord sourceOwner = new()
+        {
+            Id = "T:candidate-source-owner",
+            Signature = "global::CandidateSourceOwner",
+            LayoutKind = "explicit",
+            DeclaredSize = 65536
+        };
+        MemberRecord mainGroup = new()
+        {
+            Id = "F:candidate-source-owner.MainGroup",
+            Name = "MainGroup",
+            Kind = "Field",
+            ContainingTypeId = sourceOwner.Id,
+            FieldOffset = 32,
+            FieldOffsetVerified = true
+        };
+        MemberRecord replayGroup = new()
+        {
+            Id = "F:candidate-source-owner.ReplayGroup",
+            Name = "ReplayGroup",
+            Kind = "Field",
+            ContainingTypeId = sourceOwner.Id,
+            FieldOffset = 32784,
+            FieldOffsetVerified = true
+        };
+        CandidateLayout source = BuildSourceLayout(sourceOwner, new Dictionary<string, TypeRecord>(), [mainGroup, replayGroup]);
+        CandidateField sourceMainGroup = source.Fields.Single(candidate => candidate.Name == "MainGroup");
+        CandidateField sourceReplayGroup = source.Fields.Single(candidate => candidate.Name == "ReplayGroup");
+        if (sourceMainGroup.Offset != 32 || sourceMainGroup.Width != 32752 || sourceReplayGroup.Offset != 32784 || sourceReplayGroup.Width != 32752)
+            throw new InvalidOperationException("candidate source-layout next-offset mutation regression: MainGroup must end at ReplayGroup");
     }
 
     private static CandidateRoute BuildRoute(MemberRecord member, CandidateLayout layout)
@@ -335,16 +418,29 @@ internal static class CandidateBindingMetadataEmitter
         return (bytes, mask);
     }
 
-    private static AbiCarrier Carrier(string display, string shape, IReadOnlyDictionary<string, TypeRecord> types)
+    private static AbiCarrier Carrier(string display, string shape, IReadOnlyDictionary<string, TypeRecord> types, bool witnessedLogInfo = false)
     {
         if (shape.StartsWith("pointer(", StringComparison.Ordinal) || shape.StartsWith("function-pointer(", StringComparison.Ordinal) || display.EndsWith('*')) return new("pointer", 8, null);
         if (display is "void" or "System.Void") return new("void", null, null);
+        if (witnessedLogInfo && Normalize(display) == CandidateChatSelection.LogInfoSignature.Replace("global::", "", StringComparison.Ordinal)) return new("integer", 16, null);
         if (display is "bool" or "System.Boolean" or "byte" or "System.Byte" or "sbyte" or "System.SByte") return new("integer", 8, null);
         if (display is "short" or "System.Int16" or "ushort" or "System.UInt16") return new("integer", 16, null);
         if (display is "int" or "System.Int32" or "uint" or "System.UInt32") return new("integer", 32, null);
         if (display is "long" or "System.Int64" or "ulong" or "System.UInt64" or "nint" or "nuint") return new("integer", 64, null);
         if (types.Values.FirstOrDefault(type => Normalize(type.Signature) == Normalize(display)) is TypeRecord enumType && enumType.Kind == "enum") return Carrier(enumType.EnumUnderlyingType, enumType.EnumUnderlyingType, types);
         throw new InvalidOperationException("candidate ABI carrier is not independently known: " + display + " / " + shape);
+    }
+
+    private static bool IsWitnessedLogInfo(IReadOnlyDictionary<string, TypeRecord> types, IReadOnlyList<MemberRecord> members)
+    {
+        if (!types.TryGetValue(CandidateChatSelection.LogInfoTypeId, out TypeRecord? type) || type.Signature != CandidateChatSelection.LogInfoSignature || type.Origin != "source" || type.Kind != "struct" || type.LayoutKind != "explicit" || type.SourceSha256 != CandidateChatSelection.PinnedSourceHash)
+            return false;
+        if (type.DeclaredSize != 2 || type.EffectiveSize != 2 || type.EffectiveStride != 2 || type.Alignment != 2 ||
+            string.IsNullOrWhiteSpace(type.LayoutSizeEvidence) || string.IsNullOrWhiteSpace(type.LayoutStrideEvidence) || string.IsNullOrWhiteSpace(type.LayoutAlignmentEvidence) ||
+            type.LayoutSizeFailure.Length != 0 || type.LayoutStrideFailure.Length != 0 || type.LayoutAlignmentFailure.Length != 0 || type.LayoutFieldOffsetFailures.Count != 0 || type.BaseTypes.Count != 0 || type.Inheritance.Count != 0)
+            return false;
+        List<MemberRecord> storage = members.Where(member => member.ContainingTypeId == type.Id && member.Kind == "Field" && !member.IsStatic && member.ConstantValue is null).ToList();
+        return storage.Count == 1 && storage[0].Name == "Value" && storage[0].Type == "ushort" && storage[0].TypeShape == "ushort" && storage[0].FieldOffset == 0 && storage[0].FieldOffsetVerified;
     }
 
     private static string Primitive(string display, IReadOnlyDictionary<string, TypeRecord> types)

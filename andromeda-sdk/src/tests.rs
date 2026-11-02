@@ -108,6 +108,74 @@ unsafe extern "C" fn mock_panel_ex(
   MOCK_PANEL_EX_STATUS.load(Ordering::Acquire)
 }
 
+unsafe extern "C" fn mock_input_text(
+  _frame_token: u64,
+  _scope_token: u64,
+  _id: u64,
+  label: AnStr,
+  bytes: *mut u8,
+  len: *mut u32,
+  capacity: u32,
+  changed: *mut u8
+) -> AnStatus {
+  if bytes.is_null() || len.is_null() || changed.is_null() {
+    return AN_STATUS_INVALID_ARGUMENT;
+  }
+  let label = unsafe { std::slice::from_raw_parts(label.ptr, label.len as usize) };
+  if label == b"error" {
+    return AN_STATUS_FAULT;
+  }
+  if label == b"overcap" {
+    unsafe {
+      *len = capacity.saturating_add(1);
+      *changed = 1;
+    }
+    return AN_OK;
+  }
+  if label == b"append-empty" || label == b"append-utf8" {
+    let expected = if label == b"append-empty" {
+      b"".as_slice()
+    } else {
+      "🙂".as_bytes()
+    };
+    let suffix = if label == b"append-empty" {
+      b"A".as_slice()
+    } else {
+      b"!".as_slice()
+    };
+    let input_len = unsafe { *len };
+    if input_len > capacity || bytes.is_null() {
+      return AN_STATUS_INVALID_ARGUMENT;
+    }
+    let input = unsafe { std::slice::from_raw_parts(bytes, input_len as usize) };
+    if input != expected || input_len.saturating_add(suffix.len() as u32) > capacity {
+      return AN_STATUS_INVALID_ARGUMENT;
+    }
+    unsafe {
+      ptr::copy_nonoverlapping(suffix.as_ptr(), bytes.add(input_len as usize), suffix.len());
+      *len = input_len + suffix.len() as u32;
+      *changed = 1;
+    }
+    return AN_OK;
+  }
+  let output = match label {
+    b"empty" => b"ascii".as_slice(),
+    b"utf8" => "longer🙂".as_bytes(),
+    b"invalid" => &[0xff][..],
+    b"equal" => b"new".as_slice(),
+    _ => b"edited".as_slice()
+  };
+  if capacity < output.len() as u32 {
+    return AN_STATUS_BUFFER_TOO_SMALL;
+  }
+  unsafe {
+    ptr::copy_nonoverlapping(output.as_ptr(), bytes, output.len());
+    *len = output.len() as u32;
+    *changed = 1;
+  }
+  AN_OK
+}
+
 static MOCK_UI: AnUiV1 = AnUiV1 {
   header: AnHeader {
     struct_size: size_of::<AnUiV1>() as u32,
@@ -119,7 +187,8 @@ static MOCK_UI: AnUiV1 = AnUiV1 {
   button: Some(mock_button),
   checkbox: Some(mock_checkbox),
   slider_f32: Some(mock_slider),
-  panel_ex: Some(mock_panel_ex)
+  panel_ex: Some(mock_panel_ex),
+  input_text: Some(mock_input_text)
 };
 
 static MOCK_MEMORY_TABLE: AnMemoryV1 = AnMemoryV1 {
@@ -596,6 +665,106 @@ fn sdk_widgets_update_state_and_nested_scope() {
 }
 
 #[test]
+fn sdk_input_text_commits_only_the_host_reported_edit() {
+  let host = mock_host();
+  let host = unsafe { Host::from_raw(&host) }.expect("valid host");
+  let mut frame = host.ui().expect("UI table").frame(11, 20);
+  let mut value = String::from("before");
+  assert!(
+    frame
+      .input_text(Id::new(104).unwrap(), "Presence", &mut value, 32)
+      .expect("input text")
+  );
+  assert_eq!(value, "edited");
+}
+
+#[test]
+fn sdk_input_text_handles_empty_and_longer_utf8_edits() {
+  let host = mock_host();
+  let host = unsafe { Host::from_raw(&host) }.expect("valid host");
+  let mut frame = host.ui().expect("UI table").frame(11, 20);
+  let mut empty = String::new();
+  assert!(
+    frame
+      .input_text(Id::new(105).unwrap(), "empty", &mut empty, 16)
+      .expect("empty input")
+  );
+  assert_eq!(empty, "ascii");
+
+  let mut utf8 = String::from("a");
+  assert!(
+    frame
+      .input_text(Id::new(106).unwrap(), "utf8", &mut utf8, 32)
+      .expect("UTF-8 input")
+  );
+  assert_eq!(utf8, "longer🙂");
+}
+
+#[test]
+fn sdk_input_text_passes_exact_initial_prefix_to_host_like_editor() {
+  let host = mock_host();
+  let host = unsafe { Host::from_raw(&host) }.expect("valid host");
+  let mut frame = host.ui().expect("UI table").frame(11, 20);
+  let mut empty = String::new();
+  assert!(
+    frame
+      .input_text(Id::new(111).unwrap(), "append-empty", &mut empty, 16)
+      .expect("empty append")
+  );
+  assert_eq!(empty, "A");
+
+  let mut utf8 = String::from("🙂");
+  assert!(
+    frame
+      .input_text(Id::new(112).unwrap(), "append-utf8", &mut utf8, 16)
+      .expect("UTF-8 append")
+  );
+  assert_eq!(utf8, "🙂!");
+}
+
+#[test]
+fn sdk_input_text_rejects_invalid_returned_data_transactionally() {
+  let host = mock_host();
+  let host = unsafe { Host::from_raw(&host) }.expect("valid host");
+  let mut frame = host.ui().expect("UI table").frame(11, 20);
+
+  let mut overcap = String::from("keep");
+  assert_eq!(
+    frame.input_text(Id::new(107).unwrap(), "overcap", &mut overcap, 4),
+    Err(Status(AN_STATUS_INVALID_ARGUMENT))
+  );
+  assert_eq!(overcap, "keep");
+
+  let mut invalid = String::from("keep");
+  assert_eq!(
+    frame.input_text(Id::new(108).unwrap(), "invalid", &mut invalid, 16),
+    Err(Status(AN_STATUS_INVALID_ARGUMENT))
+  );
+  assert_eq!(invalid, "keep");
+}
+
+#[test]
+fn sdk_input_text_preserves_value_on_host_error_and_accepts_equal_length() {
+  let host = mock_host();
+  let host = unsafe { Host::from_raw(&host) }.expect("valid host");
+  let mut frame = host.ui().expect("UI table").frame(11, 20);
+  let mut error = String::from("keep");
+  assert_eq!(
+    frame.input_text(Id::new(109).unwrap(), "error", &mut error, 16),
+    Err(Status(AN_STATUS_FAULT))
+  );
+  assert_eq!(error, "keep");
+
+  let mut equal = String::from("old");
+  assert!(
+    frame
+      .input_text(Id::new(110).unwrap(), "equal", &mut equal, 3)
+      .expect("equal-length input")
+  );
+  assert_eq!(equal, "new");
+}
+
+#[test]
 fn sdk_extended_ui_table_synchronizes_open_state_on_error() {
   MOCK_PANEL_EX_STATUS.store(AN_STATUS_FAULT, Ordering::Release);
   let host = mock_host();
@@ -702,6 +871,12 @@ fn exact_old_ui_prefix_omits_panel_ex_without_changing_open_state() {
     Err(Status(AN_STATUS_UNSUPPORTED))
   );
   assert!(open);
+  let mut value = String::from("old");
+  assert_eq!(
+    frame.input_text(Id::new(10).unwrap(), "old input", &mut value, 16),
+    Err(Status(AN_STATUS_UNSUPPORTED))
+  );
+  assert_eq!(value, "old");
   frame
     .panel(Id::new(9).unwrap(), "legacy panel", |_scope| Ok(()))
     .expect("the old panel field remains callable");

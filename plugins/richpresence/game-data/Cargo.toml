@@ -1,0 +1,14 @@
+[package]
+name = "andromeda-richpresence-game-data"
+version = "0.1.0"
+edition = "2024"
+description = "Bounded, read-only FFXIV Excel data provider for Rich Presence"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[dependencies]
+physis = { version = "=0.7.1", default-features = false }
+
+[lib]
+name = "andromeda_richpresence_game_data"
+path = "src/lib.rs"

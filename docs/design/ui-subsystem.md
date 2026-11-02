@@ -106,7 +106,10 @@ typedef struct AnUiApi {
   AnStatus (AN_CALL *checkbox)(AnUiScope, AndromedaUiId, AnStr,
                                uint8_t *value);
   AnStatus (AN_CALL *slider_f32)(AnUiScope, AndromedaUiId, AnStr,
-                                 float *value, float min, float max);
+                                  float *value, float min, float max);
+  AnStatus (AN_CALL *input_text)(AnUiScope, AndromedaUiId, AnStr,
+                                 uint8_t *bytes, uint32_t *len,
+                                 uint32_t capacity, uint8_t *changed);
 } AnUiApi;
 ```
 
@@ -134,8 +137,11 @@ important UI rules are:
 - Value pointers are borrowed only for the call. The plugin owns values and applies
   mutations after a successful call; the host does not retain a pointer. This avoids
   a cross-DLL lifetime contract while still allowing immediate-mode controls.
-- Strings are borrowed for the call. Text input,
-  arbitrary painting, menus, tables, drag-and-drop, custom fonts, multi-viewport
+- Strings are borrowed for the call. The bounded `input_text` control additionally
+  uses plugin-owned UTF-8 storage and an in/out byte length; the host commits an
+  edit only when it fits the supplied capacity and reports that commit explicitly
+  through `changed`. Invalid UTF-8 and short output buffers do not partially write.
+- Arbitrary painting, menus, tables, drag-and-drop, custom fonts, multi-viewport
   windows, and raw egui escape hatches are excluded from v1.
 
 The Rust SDK is a convenience layer with `UiFrame<'frame>`, checked typed `Scope`, `Id`, `Text`, and

@@ -37,6 +37,15 @@ ADDON_TABLE_ID = "P:FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase.StaticVir
 ADDON_TABLE_EXPECTED = {ADDON_TABLE_ID: {
     "kind": "static-address", "receiver": "none", "result": ("pointer", 8), "args": [], "slot": None,
 }}
+CHAT_PURPOSE = "chat-selection-v1"
+PRINT_MESSAGE_ID = "M:FFXIVClientStructs.FFXIV.Client.UI.Misc.RaptureLogModule.PrintMessage(FFXIVClientStructs.FFXIV.Client.UI.Misc.LogInfo,FFXIVClientStructs.FFXIV.Client.System.String.Utf8String*,FFXIVClientStructs.FFXIV.Client.System.String.Utf8String*,System.Int32,System.Boolean)~System.UInt32"
+LOG_INFO_ID = "T:FFXIVClientStructs.FFXIV.Client.UI.Misc.LogInfo"
+LOG_INFO_SIGNATURE = "FFXIVClientStructs.FFXIV.Client.UI.Misc.LogInfo"
+PINNED_SOURCE_HASH = "92e28e9a826e513b336246235e065182d91f4b0c22fb903b8ddea01eaaa0bd20"
+CHAT_EXPECTED = {PRINT_MESSAGE_ID: {
+    "kind": "member", "receiver": "first-argument", "result": ("integer", 32),
+    "args": [("integer", 16), ("pointer", 8), ("pointer", 8), ("integer", 32), ("integer", 8)], "slot": None,
+}}
 
 
 def sha(path: Path) -> str:
@@ -107,19 +116,41 @@ def field_geometry(field: dict, types: dict) -> tuple:
     return size, align, stride, "bytes" if count is not None else "aggregate"
 
 
-def source_carrier(display: str, shape: str, types: dict) -> dict:
+def source_carrier(display: str, shape: str, types: dict, witnessed_log_info: bool = False) -> dict:
     display = normalized(display)
     if display == "void":
         return {"kind": "void", "width": None, "alignment": None}
     if shape.startswith("pointer(") or display.endswith("*"):
         return {"kind": "pointer", "width": 8, "alignment": None}
+    if witnessed_log_info and display == LOG_INFO_SIGNATURE:
+        return {"kind": "integer", "width": 16, "alignment": None}
     if display in types and types[display]["kind"] == "enum":
-        return source_carrier(types[display]["enumUnderlyingType"], "", types)
+        return source_carrier(types[display]["enumUnderlyingType"], "", types, witnessed_log_info)
     widths = {"bool": 8, "byte": 8, "sbyte": 8, "short": 16, "ushort": 16,
               "int": 32, "uint": 32, "long": 64, "ulong": 64, "nint": 64, "nuint": 64}
     if display in widths:
         return {"kind": "integer", "width": widths[display], "alignment": None}
     fail("selected source carrier is unsupported: " + display)
+
+
+def validate_log_info_witness(types: dict, members: dict, clone: Path) -> None:
+    record = types.get(LOG_INFO_ID)
+    if record is None or normalized(record["signature"]) != LOG_INFO_SIGNATURE or record.get("origin") != "source" or record.get("kind") != "struct" or record.get("layoutKind") != "explicit":
+        fail("PrintMessage LogInfo type identity/layout witness")
+    if record.get("sourceSha256") != PINNED_SOURCE_HASH:
+        fail("PrintMessage LogInfo pinned source hash")
+    if [record.get(key) for key in ("declaredSize", "effectiveSize", "effectiveStride", "alignment")] != [2, 2, 2, 2]:
+        fail("PrintMessage LogInfo size/stride/alignment witness")
+    if not all(record.get(key) for key in ("layoutSizeEvidence", "layoutStrideEvidence", "layoutAlignmentEvidence")):
+        fail("PrintMessage LogInfo attributed layout witness")
+    if any(record.get(key) for key in ("layoutSizeFailure", "layoutStrideFailure", "layoutAlignmentFailure")) or record.get("layoutFieldOffsetFailures") or record.get("baseTypes") or record.get("inheritance"):
+        fail("PrintMessage LogInfo layout failure/padding/inheritance evidence")
+    storage = [member for member in members.values() if member.get("containingTypeId") == LOG_INFO_ID and member.get("kind") == "Field" and not member.get("isStatic") and member.get("constantValue") is None]
+    if len(storage) != 1 or not (storage[0].get("name") == "Value" and storage[0].get("type") == "ushort" and storage[0].get("typeShape") == "ushort" and storage[0].get("fieldOffset") == 0 and storage[0].get("fieldOffsetVerified")):
+        fail("PrintMessage LogInfo exact ushort Value storage witness")
+    source = (clone / record["sourcePath"]).resolve()
+    if not source.is_relative_to(clone.resolve()) or sha(source) != PINNED_SOURCE_HASH:
+        fail("PrintMessage LogInfo pinned source identity")
 
 
 def validate_hooks(text: str, records: dict) -> None:
@@ -189,6 +220,9 @@ def validate_inputs(manifest: dict, paths: dict[str, Path], clone: Path) -> tupl
     additions = {key for key, row in coverage.items() if row["status"] == "callable-emitted"} - baseline.keys()
     if len(additions - set(manifest["selectedIds"])) != manifest["excludedIncidentalCallableCount"]:
         fail("excluded callable membership")
+    selection_purpose = json.loads(paths["selection"].read_text()).get("purpose", "")
+    if selection_purpose == CHAT_PURPOSE:
+        validate_log_info_witness(types, members, clone)
     for record in manifest["records"]:
         identifier = record["id"]
         member = members[identifier]
@@ -209,8 +243,8 @@ def validate_inputs(manifest: dict, paths: dict[str, Path], clone: Path) -> tupl
             fail(identifier + ": pinned source identity")
         if record["bindingKind"] != ("static-address" if table_data else member["bindingKind"]) or record["memberName"] != member["name"]:
             fail(identifier + ": IR binding identity")
-        expected_args = [source_carrier(p["type"], p["typeShape"], normalized_types) for p in member["parameters"]]
-        expected_result = source_carrier(member["returnType"], member["typeShape"], normalized_types)
+        expected_args = [source_carrier(p["type"], p["typeShape"], normalized_types, selection_purpose == CHAT_PURPOSE) for p in member["parameters"]]
+        expected_result = source_carrier(member["returnType"], member["typeShape"], normalized_types, selection_purpose == CHAT_PURPOSE)
         if record["abi"]["arguments"] != expected_args or record["abi"]["result"] != expected_result or (record["abi"]["receiver"] == "none") != member["isStatic"]:
             fail(identifier + ": authoritative ABI carriers/receiver")
         layout = record["layout"]
@@ -262,10 +296,15 @@ def validate(root: Path, paths: dict[str, Path], clone: Path) -> dict:
         fail("schema/discriminator")
     ids = manifest["selectedIds"]
     purpose = json.loads(paths["selection"].read_text()).get("purpose", "")
-    if purpose not in ("", "lifecycle-events-v1", "addon-initialization-v1"):
+    if purpose not in ("", "lifecycle-events-v1", "addon-initialization-v1", CHAT_PURPOSE):
         fail("unknown selection purpose")
-    expected_set = ADDON_TABLE_EXPECTED if purpose == "addon-initialization-v1" else LIFECYCLE_EXPECTED if purpose else EXPECTED
-    excluded = 543 if purpose == "addon-initialization-v1" else 543 - len(expected_set)
+    expected_set = ADDON_TABLE_EXPECTED if purpose == "addon-initialization-v1" else LIFECYCLE_EXPECTED if purpose == "lifecycle-events-v1" else CHAT_EXPECTED if purpose == CHAT_PURPOSE else EXPECTED
+    if purpose == CHAT_PURPOSE:
+        coverage_rows = json.loads(paths["coverage"].read_text())["members"]
+        baseline_rows = json.loads(paths["baseline-routing"].read_text())["entries"]
+        excluded = max(0, sum(row["status"] == "callable-emitted" for row in coverage_rows) - len(expected_set) - len(baseline_rows))
+    else:
+        excluded = 543 if purpose == "addon-initialization-v1" else 543 - len(expected_set)
     if ids != sorted(expected_set):
         fail("selected IDs are not the exact approved set")
     if manifest["excludedIncidentalCallableCount"] != excluded:

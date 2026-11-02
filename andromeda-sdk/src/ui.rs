@@ -8,6 +8,8 @@ use core::num::NonZeroU64;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
+const MAX_INPUT_TEXT_BYTES: usize = 64 * 1024;
+
 use crate::interface::{UiTableRaw, borrowed_str, read_field};
 use crate::status::{Result, invalid, result_from_status, unsupported};
 
@@ -168,6 +170,50 @@ impl<'a> UiFrame<'a> {
     })
   }
 
+  fn input_text_impl(
+    &mut self,
+    scope_token: u64,
+    id: Id,
+    label: &str,
+    value: &mut String,
+    max_bytes: usize
+  ) -> Result<bool> {
+    if max_bytes > MAX_INPUT_TEXT_BYTES || value.len() > max_bytes {
+      return Err(invalid());
+    }
+    let function = self
+      .table()
+      .function::<abi::AnUiInputTextFn>(offset_of!(AnUiV1, input_text))?
+      .ok_or(unsupported())?;
+
+    // Use a transaction buffer so a malformed or failed host cannot partially
+    // update the plugin's String. The host still edits caller-owned bytes.
+    let mut bytes = vec![0u8; max_bytes];
+    bytes[..value.len()].copy_from_slice(value.as_bytes());
+    let mut len = value.len() as u32;
+    let mut changed = 0u8;
+    result_from_status(unsafe {
+      function(
+        self.frame_token,
+        scope_token,
+        id.get(),
+        borrowed_str(label),
+        bytes.as_mut_ptr(),
+        &mut len,
+        max_bytes as u32,
+        &mut changed
+      )
+    })?;
+    if changed > 1 || len as usize > max_bytes || len as usize > bytes.capacity() {
+      return Err(invalid());
+    }
+    let output = std::str::from_utf8(&bytes[..len as usize]).map_err(|_| invalid())?;
+    if changed != 0 {
+      *value = output.to_owned();
+    }
+    Ok(changed != 0)
+  }
+
   pub fn label(&mut self, text: &str) -> Result<()> {
     self.label_impl(self.scope_token, text)
   }
@@ -185,6 +231,12 @@ impl<'a> UiFrame<'a> {
       return Err(invalid());
     }
     self.slider_impl(self.scope_token, id, text, value, min, max)
+  }
+
+  /// Edits a bounded UTF-8 string and returns whether the host committed a change.
+  /// The original string is unchanged when the call returns an error.
+  pub fn input_text(&mut self, id: Id, label: &str, value: &mut String, max_bytes: usize) -> Result<bool> {
+    self.input_text_impl(self.scope_token, id, label, value, max_bytes)
   }
 
   pub fn panel<F>(&mut self, id: Id, title: &str, body: F) -> Result<()>
@@ -280,6 +332,10 @@ impl<'a> UiScope<'a> {
 
   pub fn slider_f32(&mut self, id: Id, text: &str, value: &mut f32, min: f32, max: f32) -> Result<()> {
     self.frame().slider_f32(id, text, value, min, max)
+  }
+
+  pub fn input_text(&mut self, id: Id, label: &str, value: &mut String, max_bytes: usize) -> Result<bool> {
+    self.frame().input_text(id, label, value, max_bytes)
   }
 }
 

@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "discriminator": "andromeda.candidate-binding-metadata.v1",
+  "purpose": "presence-state-v1",
+  "selectedIds": [
+    "M:FFXIVClientStructs.FFXIV.Client.Game.Group.GroupManager.Instance~FFXIVClientStructs.FFXIV.Client.Game.Group.GroupManager*",
+    "M:FFXIVClientStructs.FFXIV.Client.Game.UI.UIState.Instance~FFXIVClientStructs.FFXIV.Client.Game.UI.UIState*"
+  ]
+}

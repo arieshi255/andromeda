@@ -26,6 +26,11 @@ pub mod addon_initialization;
 pub mod application;
 pub mod binding_metadata;
 pub mod bindings;
+/// Distinct, generated `RaptureLogModule.PrintMessage` candidate surface.
+///
+/// This is intentionally not part of the frozen profile or canonical binding
+/// catalog.  It remains candidate-unadmitted until a separate profile review.
+pub mod chat_candidate;
 #[path = "generated/client/mod.rs"]
 pub mod client;
 #[path = "generated/common/mod.rs"]
@@ -38,6 +43,9 @@ pub mod havok;
 #[path = "generated/interop/mod.rs"]
 pub mod interop;
 pub mod lifecycle_bindings;
+/// Source-derived presence candidate metadata. This additive module is not
+/// registered in the frozen profile or binding catalog.
+pub mod presence_metadata;
 #[path = "generated/shader/mod.rs"]
 pub mod shader;
 #[path = "generated/sqex/mod.rs"]

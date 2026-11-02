@@ -28,12 +28,15 @@ use core::ffi::c_void;
 use core::mem::{offset_of, size_of};
 use core::ptr;
 
+pub mod chat;
 pub mod commands;
 pub mod framework;
 pub mod interception;
 pub mod lifecycle;
 pub mod native;
+pub mod notifications;
 pub mod object_lifecycle;
+pub mod plugin_messages;
 
 pub const ABI_MAJOR: u32 = 1;
 pub const ABI_MINOR: u32 = 0;
@@ -332,6 +335,19 @@ pub type AnUiSliderF32Fn = unsafe extern "C" fn(
   min: f32,
   max: f32
 ) -> AnStatus;
+/// Edits caller-owned UTF-8 bytes. `len` is the current/in-out byte length;
+/// `capacity` bounds both the input read and any output write. `changed` is
+/// set to one only when the host committed a changed, complete UTF-8 value.
+pub type AnUiInputTextFn = unsafe extern "C" fn(
+  frame_token: u64,
+  scope_token: u64,
+  id: u64,
+  label: AnStr,
+  bytes: *mut u8,
+  len: *mut u32,
+  capacity: u32,
+  changed: *mut u8
+) -> AnStatus;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -342,7 +358,8 @@ pub struct AnUiV1 {
   pub button: Option<AnUiButtonFn>,
   pub checkbox: Option<AnUiCheckboxFn>,
   pub slider_f32: Option<AnUiSliderF32Fn>,
-  pub panel_ex: Option<AnUiPanelExFn>
+  pub panel_ex: Option<AnUiPanelExFn>,
+  pub input_text: Option<AnUiInputTextFn>
 }
 
 impl Default for AnUiV1 {
@@ -354,7 +371,8 @@ impl Default for AnUiV1 {
       button: None,
       checkbox: None,
       slider_f32: None,
-      panel_ex: None
+      panel_ex: None,
+      input_text: None
     }
   }
 }
@@ -469,7 +487,8 @@ mod tests {
     assert_eq!(size_of::<AnPluginV1>(), 48);
     assert_eq!(offset_of!(AnPluginV1, plugin_context), 16);
     assert_eq!(size_of::<AnRuntimeV1>(), 64);
-    assert_eq!(size_of::<AnUiV1>(), 64);
+    assert_eq!(size_of::<AnUiV1>(), 72);
+    assert_eq!(offset_of!(AnUiV1, input_text), 64);
     assert_eq!(size_of::<AnMemoryRegionV1>(), 48);
     assert_eq!(offset_of!(AnMemoryRegionV1, base), 16);
     assert_eq!(size_of::<AnModuleV1>(), 88);
@@ -496,6 +515,11 @@ mod tests {
       56,
       offset_of!(AnUiV1, panel_ex),
       size_of::<Option<AnUiPanelExFn>>()
+    ));
+    assert!(field_present(
+      size_of::<AnUiV1>() as u32,
+      offset_of!(AnUiV1, input_text),
+      size_of::<Option<AnUiInputTextFn>>()
     ));
   }
 
