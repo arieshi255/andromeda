@@ -280,7 +280,7 @@ paths, not a live-game or complete real-DX11-rendering claim.
 
 The event bootstrap worker prepares the three signatures needed by the first
 framework tick **before enabling the Tick hook**: AgentModule's direct
-GetAgentByInternalId code target, Conditions static data and GameObjectManager
+GetAgentByInternalId code target, Conditions static data and Control.GetLocalPlayer
 static data. It performs no UI/agent calls and retains no prepared game receiver.
 The framework callback still reacquires its UI/agent/lobby objects, reads current
 static slots and revalidates targets through the ordinary generated wrappers.

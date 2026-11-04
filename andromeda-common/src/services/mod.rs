@@ -2,11 +2,14 @@
 //!
 //! The facade preserves the public CommonServices API while responsibility
 //! modules own state, memory, modules/PE identity, scanner, and scan budget.
+//! Retained module leases also keep the exact native module path captured
+//! during identity inspection for adapter-local process-tied discovery.
 
 use andromeda_abi::{AN_STATUS_NOT_READY, AnMemoryRegionV1, AnModuleV1, AnStatus};
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
+pub use hash::sha256_bounded_bytes;
 pub use hooks::{
   HookAccess, HookGroup, HookGroupError, HookLease, InstallError, InstalledHook, PublishError, install, install_binding
 };

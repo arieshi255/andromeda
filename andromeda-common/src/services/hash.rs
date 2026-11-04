@@ -12,6 +12,8 @@ use windows::Win32::Security::Cryptography::{
 
 const FILE_SHARE_READ: u32 = 0x0000_0001;
 const MAX_MODULE_FILE_BYTES: u64 = 1024 * 1024 * 1024;
+const MAX_BOUNDED_HASH_BYTES: usize = 1024 * 1024;
+const HASH_CHUNK_BYTES: usize = 64 * 1024;
 
 struct Algorithm(BCRYPT_ALG_HANDLE);
 
@@ -54,6 +56,45 @@ pub fn sha256_file(path: &Path) -> std::io::Result<[u8; 32]> {
   let mut file = open_module_file(path)?;
   ensure_bounded_length(&file)?;
   sha256_reader(&mut file)
+}
+
+/// Hashes caller-owned in-memory bytes without opening or reading a file.
+///
+/// This helper is intentionally bounded separately from the existing module
+/// file hash cap.  It is a computation primitive only; callers remain
+/// responsible for admission authorization and any decompression limits.
+pub fn sha256_bounded_bytes(bytes: &[u8]) -> std::io::Result<[u8; 32]> {
+  if bytes.len() > MAX_BOUNDED_HASH_BYTES {
+    return Err(std::io::Error::other("in-memory hash exceeds bounded size"));
+  }
+
+  let mut algorithm = BCRYPT_ALG_HANDLE::default();
+  let status =
+    unsafe { BCryptOpenAlgorithmProvider(&mut algorithm, BCRYPT_SHA256_ALGORITHM, None, Default::default()) };
+  if status.0 != 0 {
+    return Err(std::io::Error::other("BCryptOpenAlgorithmProvider failed"));
+  }
+  let algorithm = Algorithm(algorithm);
+  let mut hash = BCRYPT_HASH_HANDLE::default();
+  let status = unsafe { BCryptCreateHash(algorithm.0, &mut hash, None, None, 0) };
+  if status.0 != 0 {
+    return Err(std::io::Error::other("BCryptCreateHash failed"));
+  }
+  let hash = Hash(hash);
+  for chunk in bytes.chunks(HASH_CHUNK_BYTES) {
+    let status = unsafe { BCryptHashData(hash.0, chunk, 0) };
+    if status.0 != 0 {
+      return Err(std::io::Error::other("BCryptHashData failed"));
+    }
+  }
+  let mut output = [0u8; 32];
+  let status = unsafe { BCryptFinishHash(hash.0, &mut output, 0) };
+  if status.0 != 0 {
+    return Err(std::io::Error::other("BCryptFinishHash failed"));
+  }
+  drop(hash);
+  drop(algorithm);
+  Ok(output)
 }
 
 pub fn pe_file_identity(path: &Path) -> std::io::Result<(u32, u32, u64)> {
@@ -138,7 +179,7 @@ fn sha256_reader(file: &mut File) -> std::io::Result<[u8; 32]> {
 
 #[cfg(test)]
 mod tests {
-  use super::{inspect_file, sha256_file};
+  use super::{MAX_BOUNDED_HASH_BYTES, inspect_file, sha256_bounded_bytes, sha256_file};
   use std::{
     fs::{self, OpenOptions},
     io::Write,
@@ -160,6 +201,32 @@ mod tests {
     ];
     assert_eq!(digest, expected);
     let _ = fs::remove_file(path);
+  }
+
+  #[test]
+  fn bounded_bytes_matches_known_vectors_and_detects_mutation() {
+    let over_cap = vec![0u8; MAX_BOUNDED_HASH_BYTES + 1];
+    assert!(sha256_bounded_bytes(&over_cap).is_err());
+
+    let empty = sha256_bounded_bytes(b"").unwrap();
+    assert_eq!(
+      empty,
+      [
+        0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14, 0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f, 0xb9, 0x24, 0x27, 0xae,
+        0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c, 0xa4, 0x95, 0x99, 0x1b, 0x78, 0x52, 0xb8, 0x55
+      ]
+    );
+
+    let abc = sha256_bounded_bytes(b"abc").unwrap();
+    assert_eq!(
+      abc,
+      [
+        0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40, 0xde, 0x5d, 0xae, 0x22, 0x23, 0xb0, 0x03,
+        0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c, 0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad
+      ]
+    );
+
+    assert_ne!(abc, sha256_bounded_bytes(b"abd").unwrap());
   }
 
   #[test]

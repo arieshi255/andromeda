@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use andromeda_abi::{
   chat::{AN_CHAT_ENCODING_OPAQUE_SESTRING, AN_CHAT_KIND_PRESENCE_VALUE, AN_ENRICHED_CHAT_PRESENCE_MESSAGE},
-  notifications::{AnNotificationKindV1, AN_NOTIFICATION_KIND_PRESENCE_VALUE}
+  notifications::{AN_NOTIFICATION_KIND_PRESENCE_VALUE, AnNotificationKindV1}
 };
 use andromeda_common::{
   chat::enriched::{EnrichedChatReader, EnrichedChatSnapshot},
@@ -127,7 +127,7 @@ fn derive_subject_id(record: &EnrichedChatSnapshot) -> Option<u32> {
 mod tests {
   use super::*;
   use andromeda_abi::{
-    chat::{AnEnrichedChatKindV1, AN_CHAT_KIND_PRESENCE_VALUE, AN_CHAT_KIND_PROVENANCE_ADAPTER},
+    chat::{AN_CHAT_KIND_PRESENCE_VALUE, AN_CHAT_KIND_PROVENANCE_ADAPTER, AnEnrichedChatKindV1},
     notifications::AnNotificationV1
   };
   use andromeda_common::{
@@ -138,8 +138,8 @@ mod tests {
     collections::HashMap,
     ffi::c_void,
     sync::{
-      atomic::{AtomicUsize, Ordering},
-      Mutex
+      Mutex,
+      atomic::{AtomicUsize, Ordering}
     },
     thread
   };

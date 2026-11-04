@@ -107,9 +107,9 @@ pub(crate) mod external_fixture {
   };
   use andromeda_native::support::{AbiContract, CallingConvention, HiddenReturn, NativeProvider, ReceiverPlacement};
   use std::mem::size_of;
-  use windows::core::{PCSTR, PCWSTR};
   use windows::Win32::Foundation::HMODULE;
   use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+  use windows::core::{PCSTR, PCWSTR};
 
   const MODULE_ID: u64 = profiles::REVIEWED_LOGICAL_MODULE_ID;
   const PROFILE_A: u64 = 0xA11C_E001;
@@ -530,12 +530,14 @@ pub(crate) mod external_fixture {
 
         unsafe { set_macro_slot(0) };
         adapter.deactivate();
-        assert!(unsafe {
-          MacroDecoder::get_macro_time_e061c7b55e::<andromeda_common::services::NativeServicesProvider<'static>>(
-            &context
-          )
-        }
-        .is_err());
+        assert!(
+          unsafe {
+            MacroDecoder::get_macro_time_e061c7b55e::<andromeda_common::services::NativeServicesProvider<'static>>(
+              &context
+            )
+          }
+          .is_err()
+        );
       }
 
       // The context was obtained from this adapter's actual owner. Once the

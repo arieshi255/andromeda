@@ -13,7 +13,7 @@ use std::any::Any;
 use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, Read, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, TryLockError, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -73,7 +73,10 @@ pub struct TransportConfig {
   pub io_timeout: Duration,
   pub reconnect_initial: Duration,
   pub reconnect_max: Duration,
-  pub freshness_lease: Duration
+  pub freshness_lease: Duration,
+  /// DiscordRpcClient-style desired presence: retain/replay until explicit
+  /// replacement, clear or stop, without an observation-age watchdog.
+  pub persistent_presence: bool
 }
 
 impl TransportConfig {
@@ -118,7 +121,8 @@ impl Default for TransportConfig {
       io_timeout: Duration::from_secs(3),
       reconnect_initial: Duration::from_millis(100),
       reconnect_max: Duration::from_secs(5),
-      freshness_lease: Duration::from_secs(2)
+      freshness_lease: Duration::from_secs(2),
+      persistent_presence: false
     }
   }
 }
@@ -358,6 +362,131 @@ impl PresenceSample {
   }
 }
 
+/// A generation-scoped authorization for retaining an already published
+/// activity.  The token changes on every publication, clear, and lease
+/// invalidation, so an observation from an older activity cannot renew a new
+/// one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ActivityGeneration {
+  instance: u64,
+  generation: u64
+}
+
+/// Transport-issued receipt for the publication that owns a candidate.
+///
+/// The lifecycle ticket is a monotonic transport revocation fence.  Phase 2
+/// should retain this receipt alongside the external ingress fence and must
+/// not treat a stale ticket as an authorized hold.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PublicationReceipt {
+  pub generation: ActivityGeneration,
+  pub publication_received_at: Instant,
+  pub lifecycle_ticket: u64,
+  pub admission_ticket: InputAdmissionTicket,
+  pub silence_attached: bool
+}
+
+impl PublicationReceipt {
+  pub fn generation(&self) -> ActivityGeneration {
+    self.generation
+  }
+}
+
+/// Opaque authorization issued before an input is mapped or processed.  A
+/// ticket binds the input's lifecycle, revision, original receipt, transport
+/// instance, and revocation epoch.  Publication consumes it and validates the
+/// binding again immediately before enqueue and immediately before commit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InputAdmissionTicket {
+  instance: u64,
+  serial: u64,
+  ingress: Option<SilenceIngress>,
+  revocation_epoch: u64
+}
+
+/// Why the currently held activity is retained.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HoldReason {
+  Absence,
+  Silence
+}
+
+/// The externally shared lifecycle and ingress fence supplied by the plugin.
+/// `revision` must advance for every callback observed by the ingress layer;
+/// `lifecycle` changes on logout/config/consent/epoch revocation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SilenceIngress {
+  pub lifecycle: u64,
+  pub revision: u64,
+  pub received_at: Instant,
+  pub resolved: bool,
+  pub policy_verified: bool
+}
+
+impl SilenceIngress {
+  pub fn new(lifecycle: u64, revision: u64, received_at: Instant, resolved: bool, policy_verified: bool) -> Self {
+    Self {
+      lifecycle,
+      revision,
+      received_at,
+      resolved,
+      policy_verified
+    }
+  }
+}
+
+/// Candidate permission attached atomically to one real publication.  It is
+/// not a timeout authorization by itself: the publication must be ACKed before
+/// its immutable publication-plus-lease deadline.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SilencePermissionCandidate {
+  pub ingress: SilenceIngress,
+  /// The policy decision is repeated on the candidate so callers cannot
+  /// accidentally turn a merely well-formed ingress record into permission.
+  pub policy_verified: bool
+}
+
+impl SilencePermissionCandidate {
+  pub fn new(ingress: SilenceIngress) -> Self {
+    Self {
+      policy_verified: ingress.policy_verified,
+      ingress
+    }
+  }
+
+  pub fn policy_verified(mut self, verified: bool) -> Self {
+    self.policy_verified = verified;
+    self
+  }
+}
+
+/// A fresh, provenance-bearing observation that the current activity may be
+/// retained without publishing it again.
+///
+/// `received_at` is the monotonic receipt time captured by the producer.  The
+/// transport rejects future receipts and receipts older than its configured
+/// two-second freshness bound.  The first accepted observation enters an
+/// indefinite held state; later observations remain freshness-checked but do
+/// not require the old finite lease deadline.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RetainExistingObservation {
+  pub source: String,
+  pub sequence: u64,
+  pub generation: ActivityGeneration,
+  pub received_at: Instant
+}
+
+impl RetainExistingObservation {
+  pub fn new(source: impl Into<String>, sequence: u64, generation: ActivityGeneration, received_at: Instant) -> Self {
+    Self {
+      source: source.into(),
+      sequence,
+      generation,
+      received_at
+    }
+  }
+}
+
 /// Result of a non-blocking enqueue attempt.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EnqueueStatus {
@@ -421,8 +550,54 @@ pub struct DiscordIpc {
   freshness_lease: Duration
 }
 
+static NEXT_TRANSPORT_INSTANCE: AtomicU64 = AtomicU64::new(1);
+
 /// Compatibility name for callers that prefer the feature name.
 pub type RichPresenceTransport = DiscordIpc;
+
+/// A cloneable, callback-safe revocation capability for a transport.
+///
+/// This handle records unresolved ingress or revokes lease state and queues a
+/// durable clear request. It performs no IPC and never joins or waits for the
+/// worker. It is intended to
+/// be copied into a worker-owned lifecycle handle so plugin shutdown can
+/// revoke presence even while the transport worker is blocked in I/O.
+#[derive(Clone)]
+pub struct RevocationHandle {
+  queue: Arc<Queue>,
+  lease: Arc<LeaseState>,
+  freshness_lease: Duration
+}
+
+impl RevocationHandle {
+  pub fn persistent_presence(&self) -> bool {
+    self.lease.persistent_presence
+  }
+
+  /// Records unresolved callback ingress before snapshot/mapping work. This
+  /// shares the transport's nonblocking admission and revocation fences; it
+  /// does not perform IPC or authorize a silence hold.
+  pub fn admit_input(&self, ingress: SilenceIngress) -> Result<InputAdmissionTicket, TransportError> {
+    if ingress.resolved || ingress.policy_verified || self.queue.is_stopped() {
+      return Err(TransportError::Lifecycle(
+        "callback admission must be unresolved and live"
+      ));
+    }
+    // No IPC command was queued. The worker's capped idle wait observes the
+    // changed absolute deadline; waking it for every render frame would race
+    // the callback for the lease mutex without improving admission safety.
+    self
+      .lease
+      .admit_input(&self.queue, ingress, Instant::now(), self.freshness_lease)
+  }
+
+  /// Revokes the current activity and requests a durable null clear.
+  pub fn clear(&self) -> Result<EnqueueStatus, TransportError> {
+    self.lease.clear();
+    self.queue.request_clear();
+    Ok(self.queue.try_replace(Command::Clear))
+  }
+}
 
 impl DiscordIpc {
   /// Creates a worker using the platform Discord IPC endpoint.
@@ -440,7 +615,9 @@ impl DiscordIpc {
     let max_payload_bytes = config.max_payload_bytes;
     let freshness_lease = config.freshness_lease;
     let queue = Arc::new(Queue::new());
-    let lease = Arc::new(LeaseState::new());
+    let mut lease_state = LeaseState::with_instance(NEXT_TRANSPORT_INSTANCE.fetch_add(1, Ordering::Relaxed));
+    lease_state.persistent_presence = config.persistent_presence;
+    let lease = Arc::new(lease_state);
     let status = Arc::new(TransportStatus::new());
     let worker_queue = Arc::clone(&queue);
     let worker_lease = Arc::clone(&lease);
@@ -449,6 +626,10 @@ impl DiscordIpc {
     let worker = thread::Builder::new()
       .name("andromeda-richpresence-ipc".to_owned())
       .spawn(move || {
+        let _exit_guard = WorkerExitGuard {
+          queue: Arc::clone(&worker_queue),
+          lease: Arc::clone(&worker_lease)
+        };
         let _alive_guard = AliveGuard {
           alive: worker_alive_for_thread,
           status: Arc::clone(&worker_status)
@@ -479,7 +660,7 @@ impl DiscordIpc {
       return Ok(EnqueueStatus::Stopped);
     }
     let source = validate_source(source.into())?;
-    let status = self.lease.heartbeat(source, sequence)?;
+    let status = self.lease.heartbeat_with_queue(&self.queue, source, sequence)?;
     self.queue.notify();
     self.status.record_heartbeat(status);
     Ok(status)
@@ -489,6 +670,87 @@ impl DiscordIpc {
   /// sample replaces an older queued sample; stale source/sequence pairs are
   /// rejected and cannot resurrect an expired activity.
   pub fn publish(&self, sample: PresenceSample) -> Result<EnqueueStatus, TransportError> {
+    self.publish_inner(sample, None)
+  }
+
+  /// Publishes a sample and atomically attaches a silence candidate to the
+  /// actual queued publication.  A candidate which is stale, unresolved, or
+  /// not policy-verified is deliberately ignored; the publication remains an
+  /// ordinary finite-lease publication and cannot activate silence hold.
+  pub fn publish_with_silence(
+    &self,
+    sample: PresenceSample,
+    candidate: SilencePermissionCandidate
+  ) -> Result<EnqueueStatus, TransportError> {
+    self.publish_inner(sample, Some(candidate))
+  }
+
+  /// Issues an opaque admission before the caller maps or otherwise processes
+  /// an input.  A same-revision completion may upgrade resolution/policy
+  /// later, but must preserve the original receipt carried by this ticket.
+  pub fn admit_input(&self, ingress: SilenceIngress) -> Result<InputAdmissionTicket, TransportError> {
+    if self.queue.is_stopped() {
+      return Err(TransportError::Lifecycle("transport is stopped"));
+    }
+    self
+      .lease
+      .admit_input(&self.queue, ingress, Instant::now(), self.freshness_lease)
+  }
+
+  /// A plugin-control update (e.g. initial menu presence), not a native
+  /// observation. The ticket still rejects intervening explicit revocation.
+  pub fn admit_presence_update(&self) -> Result<InputAdmissionTicket, TransportError> {
+    self
+      .lease
+      .admit_input_compat(&self.queue, None, Instant::now(), self.freshness_lease)
+  }
+
+  /// Publishes using an admission obtained before input mapping.  This is the
+  /// explicit Phase 2 path; the legacy convenience methods below obtain the
+  /// same ticket before any mapping work for compatibility.
+  pub fn publish_with_admission(
+    &self,
+    ticket: InputAdmissionTicket,
+    sample: PresenceSample
+  ) -> Result<EnqueueStatus, TransportError> {
+    self.publish_with_admission_and_silence(ticket, sample, None)
+  }
+
+  /// Publishes using a pre-mapping admission and an optional policy candidate.
+  /// The ticket and candidate ingress must describe the same lifecycle,
+  /// revision, and original receipt.
+  pub fn publish_with_admission_and_silence(
+    &self,
+    ticket: InputAdmissionTicket,
+    sample: PresenceSample,
+    candidate: Option<SilencePermissionCandidate>
+  ) -> Result<EnqueueStatus, TransportError> {
+    self.publish_inner_with_ticket(ticket, sample, candidate)
+  }
+
+  fn publish_inner(
+    &self,
+    sample: PresenceSample,
+    candidate: Option<SilencePermissionCandidate>
+  ) -> Result<EnqueueStatus, TransportError> {
+    // Preserve the existing convenience API while keeping admission before
+    // validation, serialization, and payload mapping.  Candidate ingress is
+    // recorded at this point, not after the mapped payload is ready.
+    let ticket = self.lease.admit_input_compat(
+      &self.queue,
+      candidate.as_ref().map(|candidate| candidate.ingress),
+      Instant::now(),
+      self.freshness_lease
+    )?;
+    self.publish_inner_with_ticket(ticket, sample, candidate)
+  }
+
+  fn publish_inner_with_ticket(
+    &self,
+    ticket: InputAdmissionTicket,
+    sample: PresenceSample,
+    candidate: Option<SilencePermissionCandidate>
+  ) -> Result<EnqueueStatus, TransportError> {
     let source = validate_source(sample.source)?;
     sample.activity.validate()?;
     let input_size = sample.activity.text_size();
@@ -507,15 +769,111 @@ impl DiscordIpc {
         maximum: self.max_payload_bytes.min(HARD_MAX_PAYLOAD_BYTES)
       });
     }
-    let result = self.lease.publish(
+    let result = self.lease.publish_with_candidate_admitted(
       &self.queue,
+      ticket,
       source,
       sample.sequence,
       probe,
-      Instant::now() + self.freshness_lease
+      Instant::now() + self.freshness_lease,
+      candidate,
+      self.freshness_lease
     );
     if let Ok(status) = result {
       self.status.record_publish(status);
+    }
+    result
+  }
+
+  /// Returns the generation token for the currently desired activity.
+  ///
+  /// A token is useful only as input to [`Self::retain_existing`].  The
+  /// retain operation still requires a Discord ACK for that exact activity;
+  /// this accessor never authorizes an unacknowledged or expired SET.
+  pub fn current_activity_generation(&self) -> Option<ActivityGeneration> {
+    self.lease.current_activity_generation_with_queue(&self.queue)
+  }
+
+  /// Returns the transport-issued receipt and candidate attachment outcome for
+  /// the current publication, including unACKed publications.
+  pub fn current_publication_receipt(&self) -> Option<PublicationReceipt> {
+    self.lease.current_publication_receipt_with_queue(&self.queue)
+  }
+
+  /// Returns the authoritative reason for an active transport hold.
+  pub fn current_hold_reason(&self) -> Option<HoldReason> {
+    self.lease.current_hold_reason_with_queue(&self.queue)
+  }
+
+  /// Records an ingress callback before applying resolution or policy
+  /// filters.  Every newer revision fences the previous silence candidate.
+  /// The first newer callback after a silence hold enters one bounded recovery
+  /// window; later callbacks do not extend that window.
+  pub fn record_silence_ingress(&self, ingress: SilenceIngress) -> Result<EnqueueStatus, TransportError> {
+    if self.queue.is_stopped() {
+      return Ok(EnqueueStatus::Stopped);
+    }
+    let result = self
+      .lease
+      .record_silence_ingress(&self.queue, ingress, Instant::now(), self.freshness_lease);
+    if result.is_ok() {
+      self.queue.notify();
+    }
+    result
+  }
+
+  /// Refreshes the permission attached to one exact, already ACKed
+  /// publication.  This is the transport operation for a deduplicated ready
+  /// input; it never sends a SET and requires a newer ingress revision.
+  pub fn refresh_silence_permission(
+    &self,
+    generation: ActivityGeneration,
+    ingress: SilenceIngress
+  ) -> Result<EnqueueStatus, TransportError> {
+    if self.queue.is_stopped() {
+      return Ok(EnqueueStatus::Stopped);
+    }
+    let result =
+      self
+        .lease
+        .refresh_silence_permission(&self.queue, generation, ingress, Instant::now(), self.freshness_lease);
+    if result.is_ok() {
+      self.queue.notify();
+    }
+    result
+  }
+
+  /// Returns a cloneable lifecycle-only revocation handle.  The handle is
+  /// independent of the `DiscordIpc` join handle and performs no I/O.
+  pub fn revocation_handle(&self) -> RevocationHandle {
+    RevocationHandle {
+      queue: Arc::clone(&self.queue),
+      lease: Arc::clone(&self.lease),
+      freshness_lease: self.freshness_lease
+    }
+  }
+
+  /// Enters or advances the indefinite held state for one fresh
+  /// absence/hold observation.  This operation never queues or replays a SET
+  /// and never cancels a pending hard clear.  Heartbeats remain liveness-only.
+  pub fn retain_existing(&self, observation: RetainExistingObservation) -> Result<EnqueueStatus, TransportError> {
+    if self.queue.is_stopped() {
+      self.status.record_retain(EnqueueStatus::Stopped);
+      return Ok(EnqueueStatus::Stopped);
+    }
+    let source = validate_source(observation.source)?;
+    let result = self.lease.retain_existing_with_queue(
+      &self.queue,
+      source,
+      observation.sequence,
+      observation.generation,
+      observation.received_at,
+      Instant::now(),
+      self.freshness_lease
+    );
+    if let Ok(status) = result {
+      self.status.record_retain(status);
+      self.queue.notify();
     }
     result
   }
@@ -531,15 +889,14 @@ impl DiscordIpc {
   /// Explicitly clears presence.  This is also the command used by lease
   /// expiry and worker stop; it discards the current desired activity first.
   pub fn clear(&self) -> Result<EnqueueStatus, TransportError> {
-    self.lease.clear();
-    self.queue.request_clear();
-    Ok(self.queue.try_replace(Command::Clear))
+    self.revocation_handle().clear()
   }
 
   /// Requests a non-blocking graceful stop.  The worker sends one best-effort
   /// clear on its existing connection and then exits without reconnecting.
   /// This method is safe to call from a render/plugin callback.
   pub fn stop(&self) -> bool {
+    self.lease.clear();
     self.queue.stop()
   }
 
@@ -577,6 +934,7 @@ enum Command {
   Set {
     source: String,
     sequence: u64,
+    generation: ActivityGeneration,
     payload: Vec<u8>
   },
   Clear
@@ -589,33 +947,127 @@ struct ActiveSample {
 }
 
 struct LeaseSnapshot {
+  generation: ActivityGeneration,
   owner_source: Option<String>,
   source: Option<String>,
   heartbeat_sequence: Option<u64>,
   heartbeat_at: Option<Instant>,
   deadline: Option<Instant>,
   sample_sequence: Option<u64>,
-  active: Option<ActiveSample>
+  active: Option<ActiveSample>,
+  active_acked: bool,
+  publication_receipt: Option<PublicationReceipt>,
+  held: bool,
+  hold_reason: Option<HoldReason>,
+  recovery_required: bool,
+  recovery_heartbeat_allowed: bool,
+  ingress_lifecycle: Option<u64>,
+  ingress_revision: Option<u64>,
+  ingress_received_at: Option<Instant>,
+  latest_ingress: Option<SilenceIngress>,
+  candidate_floor_lifecycle: Option<u64>,
+  candidate_floor_revision: Option<u64>,
+  silence_permission: Option<AttachedSilencePermission>,
+  set_in_flight: Option<ActivityGeneration>,
+  last_hold_sequence: Option<u64>,
+  last_committed_admission: Option<u64>,
+  pending_admission: Option<u64>
+}
+
+#[derive(Clone, Copy)]
+struct AttachedSilencePermission {
+  generation: ActivityGeneration,
+  publication_received_at: Instant,
+  ack_deadline: Instant,
+  ingress: SilenceIngress,
+  acked: bool,
+  silence_deadline: Instant
 }
 
 struct LeaseState {
+  persistent_presence: bool,
   snapshot: Mutex<LeaseSnapshot>,
-  invalidated: AtomicBool
+  invalidated: AtomicBool,
+  instance: u64,
+  next_generation: AtomicU64,
+  next_admission: AtomicU64,
+  revocation_generation: AtomicU64,
+  #[cfg(test)]
+  publish_commit_pause: Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
+  #[cfg(test)]
+  dispatch_admission_pause: Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>
+}
+
+/// Revoke even when the worker exits through an error or unwind rather than
+/// the public stop path. Neither operation waits for a callback or IPC.
+struct WorkerExitGuard {
+  queue: Arc<Queue>,
+  lease: Arc<LeaseState>
+}
+
+impl Drop for WorkerExitGuard {
+  fn drop(&mut self) {
+    self.lease.clear();
+    self.queue.stop();
+  }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+enum LeaseExpiry {
+  NotExpired,
+  Held,
+  Invalidated,
+  Deadline
 }
 
 impl LeaseState {
+  #[cfg(test)]
   fn new() -> Self {
+    Self::with_instance(NEXT_TRANSPORT_INSTANCE.fetch_add(1, Ordering::Relaxed))
+  }
+
+  fn with_instance(instance: u64) -> Self {
     Self {
+      persistent_presence: false,
       snapshot: Mutex::new(LeaseSnapshot {
+        generation: ActivityGeneration {
+          instance,
+          generation: 0
+        },
         owner_source: None,
         source: None,
         heartbeat_sequence: None,
         heartbeat_at: None,
         deadline: None,
         sample_sequence: None,
-        active: None
+        active: None,
+        active_acked: false,
+        publication_receipt: None,
+        held: false,
+        hold_reason: None,
+        recovery_required: false,
+        recovery_heartbeat_allowed: false,
+        ingress_lifecycle: None,
+        ingress_revision: None,
+        ingress_received_at: None,
+        latest_ingress: None,
+        candidate_floor_lifecycle: None,
+        candidate_floor_revision: None,
+        silence_permission: None,
+        set_in_flight: None,
+        last_hold_sequence: None,
+        last_committed_admission: None,
+        pending_admission: None
       }),
-      invalidated: AtomicBool::new(false)
+      invalidated: AtomicBool::new(false),
+      instance,
+      next_generation: AtomicU64::new(0),
+      next_admission: AtomicU64::new(0),
+      revocation_generation: AtomicU64::new(0),
+      #[cfg(test)]
+      publish_commit_pause: Mutex::new(None),
+      #[cfg(test)]
+      dispatch_admission_pause: Mutex::new(None)
     }
   }
 
@@ -626,8 +1078,329 @@ impl LeaseState {
     })
   }
 
-  fn heartbeat(&self, source: String, sequence: u64) -> Result<EnqueueStatus, TransportError> {
+  fn allocate_generation(&self) -> ActivityGeneration {
+    ActivityGeneration {
+      instance: self.instance,
+      generation: self.next_generation.fetch_add(1, Ordering::AcqRel).saturating_add(1)
+    }
+  }
+
+  fn allocate_admission(&self, ingress: Option<SilenceIngress>) -> InputAdmissionTicket {
+    InputAdmissionTicket {
+      instance: self.instance,
+      serial: self.next_admission.fetch_add(1, Ordering::AcqRel).saturating_add(1),
+      ingress,
+      revocation_epoch: self.revocation_generation.load(Ordering::Acquire)
+    }
+  }
+
+  fn admit_input(
+    &self,
+    queue: &Queue,
+    ingress: SilenceIngress,
+    now: Instant,
+    freshness_lease: Duration
+  ) -> Result<InputAdmissionTicket, TransportError> {
     let mut snapshot = self.lock_for_callback()?;
+    let reconciliation = self.reconcile_at(&mut snapshot, now);
+    if matches!(reconciliation, LeaseExpiry::Deadline | LeaseExpiry::Invalidated) {
+      queue.request_clear();
+    }
+    let status = self.record_ingress_locked(&mut snapshot, queue, ingress, now, freshness_lease)?;
+    if status == EnqueueStatus::Stale {
+      return Err(TransportError::Lifecycle("input admission is stale"));
+    }
+    let ticket = self.allocate_admission(Some(ingress));
+    snapshot.pending_admission = Some(ticket.serial);
+    Ok(ticket)
+  }
+
+  fn admit_input_compat(
+    &self,
+    queue: &Queue,
+    ingress: Option<SilenceIngress>,
+    now: Instant,
+    freshness_lease: Duration
+  ) -> Result<InputAdmissionTicket, TransportError> {
+    if let Some(ingress) = ingress {
+      let mut snapshot = self.lock_for_callback()?;
+      let reconciliation = self.reconcile_at(&mut snapshot, now);
+      if matches!(reconciliation, LeaseExpiry::Deadline | LeaseExpiry::Invalidated) {
+        queue.request_clear();
+      }
+      let status = self.record_ingress_locked(&mut snapshot, queue, ingress, now, freshness_lease)?;
+      if status == EnqueueStatus::Stale {
+        return Err(TransportError::Lifecycle("input admission is stale"));
+      }
+      let ticket = self.allocate_admission(Some(ingress));
+      snapshot.pending_admission = Some(ticket.serial);
+      return Ok(ticket);
+    }
+    let mut snapshot = self.lock_for_callback()?;
+    let reconciliation = self.reconcile_at(&mut snapshot, now);
+    if matches!(reconciliation, LeaseExpiry::Deadline | LeaseExpiry::Invalidated) {
+      queue.request_clear();
+    }
+    let ticket = self.allocate_admission(snapshot.latest_ingress);
+    snapshot.pending_admission = Some(ticket.serial);
+    Ok(ticket)
+  }
+
+  fn ticket_is_valid(&self, snapshot: &LeaseSnapshot, ticket: &InputAdmissionTicket) -> bool {
+    ticket.instance == self.instance &&
+      ticket.revocation_epoch == self.revocation_generation.load(Ordering::Acquire) &&
+      snapshot.last_committed_admission != Some(ticket.serial) &&
+      snapshot.pending_admission == Some(ticket.serial) &&
+      ticket.ingress.is_none_or(|ingress| {
+        snapshot.ingress_lifecycle == Some(ingress.lifecycle) &&
+          snapshot.ingress_revision == Some(ingress.revision) &&
+          snapshot.ingress_received_at == Some(ingress.received_at) &&
+          snapshot.latest_ingress.is_some_and(|latest| {
+            latest.lifecycle == ingress.lifecycle &&
+              latest.revision == ingress.revision &&
+              latest.received_at == ingress.received_at
+          })
+      })
+  }
+
+  fn candidate_matches_ticket(ticket: &InputAdmissionTicket, candidate: Option<&SilencePermissionCandidate>) -> bool {
+    candidate.is_none_or(|candidate| {
+      ticket.ingress.is_some_and(|ingress| {
+        ingress.lifecycle == candidate.ingress.lifecycle &&
+          ingress.revision == candidate.ingress.revision &&
+          ingress.received_at == candidate.ingress.received_at
+      })
+    })
+  }
+
+  fn record_ingress_locked(
+    &self,
+    snapshot: &mut LeaseSnapshot,
+    queue: &Queue,
+    ingress: SilenceIngress,
+    now: Instant,
+    freshness_lease: Duration
+  ) -> Result<EnqueueStatus, TransportError> {
+    if snapshot.ingress_lifecycle == Some(ingress.lifecycle) && snapshot.ingress_revision == Some(ingress.revision) {
+      if snapshot.ingress_received_at != Some(ingress.received_at) {
+        return Ok(EnqueueStatus::Stale);
+      }
+      let current = snapshot.latest_ingress.unwrap_or(ingress);
+      if current.resolved && current.policy_verified && (!ingress.resolved || !ingress.policy_verified) {
+        return Ok(EnqueueStatus::Stale);
+      }
+      if current == ingress {
+        return Ok(EnqueueStatus::Stale);
+      }
+      snapshot.latest_ingress = Some(ingress);
+      return Ok(EnqueueStatus::Queued);
+    }
+    if snapshot.ingress_lifecycle == Some(ingress.lifecycle) &&
+      snapshot
+        .ingress_revision
+        .is_some_and(|revision| ingress.revision < revision)
+    {
+      return Ok(EnqueueStatus::Stale);
+    }
+    let lifecycle_changed = snapshot
+      .ingress_lifecycle
+      .is_some_and(|lifecycle| lifecycle != ingress.lifecycle);
+    if lifecycle_changed && snapshot.active.is_some() {
+      self.revoke_snapshot(snapshot);
+      queue.request_clear();
+    }
+    let previous_silence_deadline = snapshot
+      .silence_permission
+      .as_ref()
+      .and_then(|permission| (permission.generation == snapshot.generation).then_some(permission.silence_deadline));
+    snapshot.ingress_lifecycle = Some(ingress.lifecycle);
+    snapshot.ingress_revision = Some(ingress.revision);
+    snapshot.ingress_received_at = Some(ingress.received_at);
+    snapshot.latest_ingress = Some(ingress);
+
+    if snapshot.hold_reason == Some(HoldReason::Silence) && !snapshot.recovery_required {
+      if previous_silence_deadline.is_some_and(|deadline| ingress.received_at <= deadline && now > deadline) {
+        self.revoke_snapshot(snapshot);
+        queue.request_clear();
+        return Ok(EnqueueStatus::Stale);
+      }
+      snapshot.held = false;
+      snapshot.hold_reason = None;
+      snapshot.recovery_required = true;
+      snapshot.recovery_heartbeat_allowed = true;
+      snapshot.silence_permission = None;
+      snapshot.last_hold_sequence = None;
+      snapshot.deadline = if ingress.received_at <= now {
+        ingress.received_at.checked_add(freshness_lease).or(Some(now))
+      } else {
+        Some(now)
+      };
+    }
+    Ok(EnqueueStatus::Queued)
+  }
+
+  fn reconcile_revocation(&self, snapshot: &mut LeaseSnapshot) {
+    let revoked = self.revocation_generation.load(Ordering::Acquire);
+    if snapshot.generation.generation < revoked {
+      snapshot.active = None;
+      snapshot.active_acked = false;
+      snapshot.publication_receipt = None;
+      snapshot.held = false;
+      snapshot.hold_reason = None;
+      snapshot.recovery_required = false;
+      snapshot.recovery_heartbeat_allowed = false;
+      snapshot.silence_permission = None;
+      snapshot.last_hold_sequence = None;
+      snapshot.deadline = None;
+      snapshot.pending_admission = None;
+      snapshot.generation = ActivityGeneration {
+        instance: self.instance,
+        generation: revoked
+      };
+      self.invalidated.store(true, Ordering::Release);
+    }
+  }
+
+  fn ack_qualified_bridge_deadline(&self, snapshot: &LeaseSnapshot) -> Option<Instant> {
+    snapshot.silence_permission.as_ref().and_then(|permission| {
+      (permission.generation == snapshot.generation &&
+        permission.publication_received_at <= permission.ack_deadline &&
+        permission.acked &&
+        snapshot.active_acked &&
+        !snapshot.recovery_required &&
+        snapshot.ingress_lifecycle == Some(permission.ingress.lifecycle) &&
+        self.revocation_generation.load(Ordering::Acquire) < snapshot.generation.generation)
+        .then_some(permission.silence_deadline)
+    })
+  }
+
+  fn effective_finite_deadline(&self, snapshot: &LeaseSnapshot) -> Option<Instant> {
+    self.ack_qualified_bridge_deadline(snapshot).or(snapshot.deadline)
+  }
+
+  fn silence_activation_is_current(&self, snapshot: &LeaseSnapshot) -> bool {
+    snapshot.silence_permission.as_ref().is_some_and(|permission| {
+      snapshot.latest_ingress == Some(permission.ingress) &&
+        snapshot.ingress_revision == Some(permission.ingress.revision) &&
+        snapshot.ingress_received_at == Some(permission.ingress.received_at)
+    })
+  }
+
+  /// Reconciles every event-time lease decision from one monotonic timestamp.
+  /// Callers use this before reading a token, accepting ingress, refreshing a
+  /// permission, admitting a SET, or expiring the worker lease.  This prevents
+  /// an expired generation from being rescued merely because the worker has
+  /// not reached its scheduled wakeup yet.
+  fn reconcile_at(&self, snapshot: &mut LeaseSnapshot, now: Instant) -> LeaseExpiry {
+    let revoked = self.revocation_generation.load(Ordering::Acquire);
+    if snapshot.generation.generation < revoked {
+      self.reconcile_revocation(snapshot);
+      return LeaseExpiry::Invalidated;
+    }
+    if self.persistent_presence {
+      return LeaseExpiry::NotExpired;
+    }
+    let invalidated = snapshot.pending_admission.is_none() &&
+      !snapshot.recovery_required &&
+      !snapshot.held &&
+      snapshot.active.as_ref().is_some_and(|active| {
+        snapshot.source.as_deref() != Some(active.source.as_str()) ||
+          snapshot.heartbeat_sequence != Some(active.sequence)
+      });
+    if invalidated {
+      self.revoke_snapshot(snapshot);
+      return LeaseExpiry::Invalidated;
+    }
+    if snapshot.active.is_none() {
+      return LeaseExpiry::NotExpired;
+    }
+    if snapshot.held {
+      return LeaseExpiry::Held;
+    }
+    if let Some(silence_deadline) = self.ack_qualified_bridge_deadline(snapshot) {
+      if now >= silence_deadline && self.silence_activation_is_current(snapshot) {
+        snapshot.held = true;
+        snapshot.hold_reason = Some(HoldReason::Silence);
+        snapshot.deadline = None;
+        return LeaseExpiry::Held;
+      }
+    }
+    let deadline = self.effective_finite_deadline(snapshot).unwrap_or(now);
+    if now >= deadline {
+      self.revoke_snapshot(snapshot);
+      return LeaseExpiry::Deadline;
+    }
+    LeaseExpiry::NotExpired
+  }
+
+  fn candidate_is_stale(
+    &self,
+    snapshot: &LeaseSnapshot,
+    candidate: &SilencePermissionCandidate,
+    publication_received_at: Instant,
+    freshness_lease: Duration
+  ) -> bool {
+    // Disabled or unresolved policy is an ordinary finite publication.  Only
+    // an otherwise eligible candidate can make a stale publication unsafe.
+    if !candidate.policy_verified || !candidate.ingress.resolved || !candidate.ingress.policy_verified {
+      return false;
+    }
+    if candidate.ingress.received_at > publication_received_at ||
+      publication_received_at.duration_since(candidate.ingress.received_at) >= freshness_lease
+    {
+      return true;
+    }
+    if snapshot
+      .ingress_lifecycle
+      .is_some_and(|lifecycle| lifecycle != candidate.ingress.lifecycle)
+    {
+      return true;
+    }
+    if snapshot.candidate_floor_lifecycle == Some(candidate.ingress.lifecycle) &&
+      snapshot
+        .candidate_floor_revision
+        .is_some_and(|revision| candidate.ingress.revision <= revision)
+    {
+      return true;
+    }
+    if snapshot
+      .ingress_revision
+      .is_some_and(|revision| candidate.ingress.revision < revision)
+    {
+      return true;
+    }
+    snapshot.ingress_revision == Some(candidate.ingress.revision) && snapshot.latest_ingress != Some(candidate.ingress)
+  }
+
+  #[cfg(test)]
+  fn heartbeat(&self, source: String, sequence: u64) -> Result<EnqueueStatus, TransportError> {
+    self.heartbeat_with_queue(&Queue::new(), source, sequence)
+  }
+
+  fn heartbeat_with_queue(
+    &self,
+    queue: &Queue,
+    source: String,
+    sequence: u64
+  ) -> Result<EnqueueStatus, TransportError> {
+    let mut snapshot = self.lock_for_callback()?;
+    let reconciliation = self.reconcile_at(&mut snapshot, Instant::now());
+    if matches!(reconciliation, LeaseExpiry::Deadline | LeaseExpiry::Invalidated) {
+      queue.request_clear();
+    }
+    if snapshot.hold_reason == Some(HoldReason::Silence) {
+      return Err(TransportError::Lifecycle(
+        "heartbeat is not allowed during silence hold"
+      ));
+    }
+    if snapshot.held &&
+      snapshot.hold_reason == Some(HoldReason::Absence) &&
+      !snapshot.recovery_heartbeat_allowed &&
+      snapshot.pending_admission.is_none()
+    {
+      self.revoke_snapshot(&mut snapshot);
+      queue.request_clear();
+    }
     if snapshot.owner_source.as_deref().is_some_and(|owner| owner != source) {
       return Err(TransportError::Lifecycle("source does not own this transport"));
     }
@@ -645,6 +1418,7 @@ impl LeaseState {
     Ok(EnqueueStatus::Queued)
   }
 
+  #[cfg(test)]
   fn publish(
     &self,
     queue: &Queue,
@@ -653,37 +1427,582 @@ impl LeaseState {
     payload: Vec<u8>,
     deadline: Instant
   ) -> Result<EnqueueStatus, TransportError> {
+    let ticket = self.admit_input_compat(
+      queue,
+      None,
+      Instant::now(),
+      deadline.saturating_duration_since(Instant::now())
+    )?;
+    self.publish_with_candidate_admitted(
+      queue,
+      ticket,
+      source,
+      sequence,
+      payload,
+      deadline,
+      None,
+      deadline.saturating_duration_since(Instant::now())
+    )
+  }
+
+  #[cfg(test)]
+  fn publish_with_candidate(
+    &self,
+    queue: &Queue,
+    source: String,
+    sequence: u64,
+    payload: Vec<u8>,
+    deadline: Instant,
+    candidate: Option<SilencePermissionCandidate>,
+    freshness_lease: Duration
+  ) -> Result<EnqueueStatus, TransportError> {
+    let ticket = self.admit_input_compat(
+      queue,
+      candidate.as_ref().map(|candidate| candidate.ingress),
+      Instant::now(),
+      freshness_lease
+    )?;
+    self.publish_with_candidate_admitted(
+      queue,
+      ticket,
+      source,
+      sequence,
+      payload,
+      deadline,
+      candidate,
+      freshness_lease
+    )
+  }
+
+  fn publish_with_candidate_admitted(
+    &self,
+    queue: &Queue,
+    ticket: InputAdmissionTicket,
+    source: String,
+    sequence: u64,
+    payload: Vec<u8>,
+    deadline: Instant,
+    candidate: Option<SilencePermissionCandidate>,
+    freshness_lease: Duration
+  ) -> Result<EnqueueStatus, TransportError> {
     let mut snapshot = self.lock_for_callback()?;
+    let reconciliation = self.reconcile_at(&mut snapshot, Instant::now());
+    if matches!(reconciliation, LeaseExpiry::Deadline | LeaseExpiry::Invalidated) {
+      queue.request_clear();
+    }
+    if !self.ticket_is_valid(&snapshot, &ticket) || !Self::candidate_matches_ticket(&ticket, candidate.as_ref()) {
+      return Ok(EnqueueStatus::Stale);
+    }
+    if snapshot.hold_reason == Some(HoldReason::Silence) {
+      return Err(TransportError::Lifecycle("silence hold requires ingress recovery"));
+    }
     if snapshot.source.as_deref() != Some(source.as_str()) || snapshot.heartbeat_sequence != Some(sequence) {
       return Err(TransportError::Lifecycle("publish requires a matching heartbeat"));
     }
-    if snapshot.sample_sequence.is_some_and(|last| sequence <= last) {
+    if !snapshot.recovery_required && snapshot.sample_sequence.is_some_and(|last| sequence <= last) {
       return Ok(EnqueueStatus::Stale);
     }
+    if snapshot.recovery_required && snapshot.sample_sequence == Some(sequence) {
+      return Ok(EnqueueStatus::Stale);
+    }
+    let publication_ticket = self.revocation_generation.load(Ordering::Acquire);
+    let publication_received_at = Instant::now();
+    // The caller supplies the immutable deadline captured for this
+    // publication.  It is intentionally never recomputed after queueing;
+    // lock/worker delay can only shorten the authorization window.
+    let publication_deadline = deadline;
+    if candidate
+      .as_ref()
+      .is_some_and(|candidate| self.candidate_is_stale(&snapshot, candidate, publication_received_at, freshness_lease))
+    {
+      return Ok(EnqueueStatus::Stale);
+    }
+    let generation = self.allocate_generation();
     let command = Command::Set {
       source: source.clone(),
       sequence,
+      generation,
       payload: payload.clone()
     };
     let status = queue.try_replace(command);
     if matches!(status, EnqueueStatus::Queued | EnqueueStatus::Replaced) {
+      if self.revocation_generation.load(Ordering::Acquire) != publication_ticket {
+        queue.remove_generation(generation);
+        queue.request_clear();
+        return Ok(EnqueueStatus::Stale);
+      }
+      #[cfg(test)]
+      if let Some((entered, release)) = self.publish_commit_pause.lock().ok().and_then(|mut hook| hook.take()) {
+        let _ = entered.send(());
+        let _ = release.recv();
+      }
+      snapshot.generation = generation;
       snapshot.sample_sequence = Some(sequence);
       snapshot.active = Some(ActiveSample {
         source,
         sequence,
         payload
       });
-      snapshot.deadline = Some(deadline);
-      self.invalidated.store(false, Ordering::Release);
-      queue.cancel_clear();
+      snapshot.active_acked = false;
+      snapshot.publication_receipt = Some(PublicationReceipt {
+        generation,
+        publication_received_at,
+        lifecycle_ticket: publication_ticket,
+        admission_ticket: ticket,
+        silence_attached: false
+      });
+      snapshot.held = false;
+      snapshot.hold_reason = None;
+      snapshot.recovery_required = false;
+      snapshot.recovery_heartbeat_allowed = false;
+      snapshot.last_hold_sequence = None;
+      snapshot.deadline = Some(publication_deadline);
+      snapshot.silence_permission = candidate.and_then(|candidate| {
+        let ingress = candidate.ingress;
+        let valid_receipt = ingress.received_at <= publication_received_at &&
+          publication_received_at.duration_since(ingress.received_at) < freshness_lease;
+        let valid_fence = snapshot
+          .ingress_lifecycle
+          .is_none_or(|lifecycle| lifecycle == ingress.lifecycle) &&
+          snapshot
+            .ingress_revision
+            .is_none_or(|revision| ingress.revision >= revision);
+        if candidate.policy_verified && ingress.resolved && ingress.policy_verified && valid_receipt && valid_fence {
+          snapshot.ingress_lifecycle = Some(ingress.lifecycle);
+          snapshot.ingress_revision = Some(ingress.revision);
+          snapshot.ingress_received_at = Some(ingress.received_at);
+          snapshot.latest_ingress = Some(ingress);
+          Some(AttachedSilencePermission {
+            generation,
+            publication_received_at,
+            ack_deadline: publication_deadline,
+            ingress,
+            acked: false,
+            silence_deadline: publication_deadline
+          })
+        } else {
+          None
+        }
+      });
+      let silence_attached = snapshot.silence_permission.is_some();
+      if let Some(receipt) = snapshot.publication_receipt.as_mut() {
+        receipt.silence_attached = silence_attached;
+      }
+      if snapshot.ingress_lifecycle.is_some() {
+        snapshot.candidate_floor_lifecycle = snapshot.ingress_lifecycle;
+        snapshot.candidate_floor_revision = snapshot.ingress_revision;
+      }
+      // A callback clear can revoke while this mutex is held. It must not be
+      // undone by this older publication or lose its queued clear request.
+      if self.revocation_generation.load(Ordering::Acquire) == publication_ticket &&
+        self.ticket_is_valid(&snapshot, &ticket) &&
+        Self::candidate_matches_ticket(&ticket, candidate.as_ref())
+      {
+        snapshot.last_committed_admission = Some(ticket.serial);
+        snapshot.pending_admission = None;
+        self.invalidated.store(false, Ordering::Release);
+      } else {
+        queue.remove_generation(generation);
+        self.reconcile_revocation(&mut snapshot);
+        queue.request_clear();
+        return Ok(EnqueueStatus::Stale);
+      }
     }
     Ok(status)
   }
 
-  fn clear(&self) {
+  #[cfg(test)]
+  fn current_activity_generation(&self) -> Option<ActivityGeneration> {
+    self.current_activity_generation_with_queue(&Queue::new())
+  }
+
+  fn current_activity_generation_with_queue(&self, queue: &Queue) -> Option<ActivityGeneration> {
+    let mut snapshot = self.snapshot.lock().ok()?;
+    let reconciliation = self.reconcile_at(&mut snapshot, Instant::now());
+    if matches!(reconciliation, LeaseExpiry::Deadline | LeaseExpiry::Invalidated) {
+      queue.request_clear();
+    }
+    snapshot
+      .active
+      .as_ref()
+      .filter(|_| {
+        snapshot.active_acked &&
+          !self.invalidated.load(Ordering::Acquire) &&
+          self.revocation_generation.load(Ordering::Acquire) < snapshot.generation.generation &&
+          snapshot.source.as_deref() == snapshot.active.as_ref().map(|active| active.source.as_str()) &&
+          snapshot.heartbeat_sequence == snapshot.active.as_ref().map(|active| active.sequence) &&
+          (self.persistent_presence ||
+            snapshot.held ||
+            self
+              .effective_finite_deadline(&snapshot)
+              .is_some_and(|deadline| Instant::now() < deadline))
+      })
+      .and_then(|_| snapshot.active_generation())
+  }
+
+  #[cfg(test)]
+  fn current_publication_receipt(&self) -> Option<PublicationReceipt> {
+    self.current_publication_receipt_with_queue(&Queue::new())
+  }
+
+  fn current_publication_receipt_with_queue(&self, queue: &Queue) -> Option<PublicationReceipt> {
+    let mut snapshot = self.snapshot.lock().ok()?;
+    let reconciliation = self.reconcile_at(&mut snapshot, Instant::now());
+    if matches!(reconciliation, LeaseExpiry::Deadline | LeaseExpiry::Invalidated) {
+      queue.request_clear();
+    }
+    snapshot.publication_receipt
+  }
+
+  #[cfg(test)]
+  fn current_hold_reason(&self) -> Option<HoldReason> {
+    self.current_hold_reason_with_queue(&Queue::new())
+  }
+
+  fn current_hold_reason_with_queue(&self, queue: &Queue) -> Option<HoldReason> {
+    let mut snapshot = self.snapshot.lock().ok()?;
+    let reconciliation = self.reconcile_at(&mut snapshot, Instant::now());
+    if matches!(reconciliation, LeaseExpiry::Deadline | LeaseExpiry::Invalidated) {
+      queue.request_clear();
+    }
+    if snapshot.held { snapshot.hold_reason } else { None }
+  }
+
+  fn record_silence_ingress(
+    &self,
+    queue: &Queue,
+    ingress: SilenceIngress,
+    now: Instant,
+    freshness_lease: Duration
+  ) -> Result<EnqueueStatus, TransportError> {
+    let mut snapshot = self.lock_for_callback()?;
+    let reconciliation = self.reconcile_at(&mut snapshot, now);
+    if matches!(reconciliation, LeaseExpiry::Deadline | LeaseExpiry::Invalidated) {
+      queue.request_clear();
+    }
+    self.record_ingress_locked(&mut snapshot, queue, ingress, now, freshness_lease)
+  }
+
+  fn refresh_silence_permission(
+    &self,
+    queue: &Queue,
+    generation: ActivityGeneration,
+    ingress: SilenceIngress,
+    now: Instant,
+    freshness_lease: Duration
+  ) -> Result<EnqueueStatus, TransportError> {
+    let mut snapshot = self.lock_for_callback()?;
+    let reconciliation = self.reconcile_at(&mut snapshot, now);
+    if matches!(reconciliation, LeaseExpiry::Deadline | LeaseExpiry::Invalidated) {
+      queue.request_clear();
+      return Ok(EnqueueStatus::Stale);
+    }
+    if !ingress.resolved ||
+      !ingress.policy_verified ||
+      ingress.received_at > now ||
+      now.duration_since(ingress.received_at) >= freshness_lease
+    {
+      return Ok(EnqueueStatus::Stale);
+    }
+    // Refresh is intentionally read-only with respect to the ingress fence.
+    // The caller must first record this exact callback.  This prevents a
+    // validated refresh from overwriting a newer unresolved callback.
+    if snapshot.ingress_lifecycle != Some(ingress.lifecycle) ||
+      snapshot.ingress_revision != Some(ingress.revision) ||
+      snapshot.ingress_received_at != Some(ingress.received_at) ||
+      snapshot.latest_ingress != Some(ingress)
+    {
+      return Ok(EnqueueStatus::Stale);
+    }
+    let Some(permission) = snapshot.silence_permission.as_ref() else {
+      return Err(TransportError::Lifecycle("no silence permission is attached"));
+    };
+    let permission_generation = permission.generation;
+    let permission_lifecycle = permission.ingress.lifecycle;
+    let permission_revision = permission.ingress.revision;
+    if permission_generation != generation ||
+      permission_lifecycle != ingress.lifecycle ||
+      ingress.revision <= permission_revision ||
+      !permission.acked ||
+      snapshot.held ||
+      snapshot.recovery_required ||
+      !snapshot.active_acked ||
+      self.invalidated.load(Ordering::Acquire) ||
+      self.revocation_generation.load(Ordering::Acquire) >= generation.generation
+    {
+      return Ok(EnqueueStatus::Stale);
+    }
+    let Some(silence_deadline) = ingress.received_at.checked_add(freshness_lease) else {
+      return Err(TransportError::Lifecycle("silence ingress deadline overflow"));
+    };
+    let permission = snapshot.silence_permission.as_mut().expect("permission exists");
+    permission.ingress = ingress;
+    permission.silence_deadline = silence_deadline;
+    Ok(EnqueueStatus::Queued)
+  }
+
+  #[cfg(test)]
+  fn retain_existing(
+    &self,
+    source: String,
+    sequence: u64,
+    generation: ActivityGeneration,
+    received_at: Instant,
+    now: Instant,
+    freshness_lease: Duration
+  ) -> Result<EnqueueStatus, TransportError> {
+    self.retain_existing_with_queue(
+      &Queue::new(),
+      source,
+      sequence,
+      generation,
+      received_at,
+      now,
+      freshness_lease
+    )
+  }
+
+  fn retain_existing_with_queue(
+    &self,
+    queue: &Queue,
+    source: String,
+    sequence: u64,
+    generation: ActivityGeneration,
+    received_at: Instant,
+    now: Instant,
+    freshness_lease: Duration
+  ) -> Result<EnqueueStatus, TransportError> {
+    if received_at > now {
+      return Err(TransportError::Lifecycle("hold observation receipt is in the future"));
+    }
+    let age = now.duration_since(received_at);
+    if age >= freshness_lease {
+      return Ok(EnqueueStatus::Stale);
+    }
+    let mut snapshot = self.lock_for_callback()?;
+    let reconciliation = self.reconcile_at(&mut snapshot, now);
+    if matches!(reconciliation, LeaseExpiry::Deadline | LeaseExpiry::Invalidated) {
+      queue.request_clear();
+      return Ok(EnqueueStatus::Stale);
+    }
+    let Some(active) = snapshot.active.as_ref() else {
+      return Err(TransportError::Lifecycle("no current activity can be retained"));
+    };
+    if snapshot.set_in_flight.is_some() {
+      return Err(TransportError::Lifecycle("SET dispatch is in flight"));
+    }
+    if !snapshot.active_acked ||
+      self.invalidated.load(Ordering::Acquire) ||
+      self.revocation_generation.load(Ordering::Acquire) >= snapshot.generation.generation
+    {
+      return Err(TransportError::Lifecycle("current activity has not been accepted"));
+    }
+    if !snapshot.held &&
+      self
+        .effective_finite_deadline(&snapshot)
+        .is_none_or(|deadline| now >= deadline)
+    {
+      return Ok(EnqueueStatus::Stale);
+    }
+    if snapshot.source.as_deref() != Some(active.source.as_str()) ||
+      snapshot.heartbeat_sequence != Some(active.sequence)
+    {
+      return Err(TransportError::Lifecycle("current activity is no longer current"));
+    }
+    if active.source != source || snapshot.active_generation() != Some(generation) {
+      return Err(TransportError::Lifecycle(
+        "hold observation does not match current activity"
+      ));
+    }
+    if snapshot.hold_reason == Some(HoldReason::Silence) {
+      return Err(TransportError::Lifecycle("retain is not allowed during silence hold"));
+    }
+    if snapshot.last_hold_sequence.is_some_and(|last| sequence <= last) {
+      return Ok(EnqueueStatus::Stale);
+    }
+    let observation_deadline = received_at
+      .checked_add(freshness_lease)
+      .ok_or(TransportError::Lifecycle("hold observation deadline overflow"))?;
+    if observation_deadline <= now {
+      return Ok(EnqueueStatus::Stale);
+    }
+    snapshot.last_hold_sequence = Some(sequence);
+    snapshot.held = true;
+    snapshot.hold_reason = Some(HoldReason::Absence);
+    snapshot.recovery_required = false;
+    snapshot.deadline = None;
+    Ok(EnqueueStatus::Queued)
+  }
+
+  fn acknowledge_set(&self, command: &Command) -> LeaseExpiry {
+    let Command::Set {
+      source,
+      sequence,
+      generation,
+      ..
+    } = command
+    else {
+      return LeaseExpiry::NotExpired;
+    };
+    let Ok(mut snapshot) = self.snapshot.lock() else {
+      return LeaseExpiry::NotExpired;
+    };
+    let now = Instant::now();
+    let reconciliation = self.reconcile_at(&mut snapshot, now);
+    if !matches!(reconciliation, LeaseExpiry::NotExpired) {
+      return reconciliation;
+    }
+    if snapshot.held {
+      return LeaseExpiry::Held;
+    }
+    let exact = snapshot.active.as_ref().is_some_and(|active| {
+      active.source == *source && active.sequence == *sequence && snapshot.active_generation() == Some(*generation)
+    });
+    if !exact {
+      return LeaseExpiry::NotExpired;
+    }
+    let silence_ack_valid = snapshot.silence_permission.as_ref().is_some_and(|permission| {
+      permission.generation == *generation && now <= permission.ack_deadline && !snapshot.recovery_required
+    });
+    if silence_ack_valid {
+      if let Some(permission) = snapshot.silence_permission.as_mut() {
+        permission.acked = true;
+        snapshot.active_acked = true;
+      }
+    } else if self.persistent_presence || snapshot.deadline.is_some_and(|deadline| now < deadline) {
+      snapshot.active_acked = true;
+    }
+    LeaseExpiry::NotExpired
+  }
+
+  /// Admits one SET immediately before dispatch.  The lease mutex is held
+  /// only while recording the generation-scoped admission; it is never held
+  /// across IPC.
+  #[cfg(test)]
+  fn admit_set(&self, command: &Command, now: Instant) -> bool {
+    self.admit_set_with_queue(&Queue::new(), command, now)
+  }
+
+  fn admit_set_with_queue(&self, queue: &Queue, command: &Command, now: Instant) -> bool {
+    if self.invalidated.load(Ordering::Acquire) {
+      return false;
+    }
+    let Ok(mut snapshot) = self.snapshot.lock() else {
+      return false;
+    };
+    if !matches!(self.reconcile_at(&mut snapshot, now), LeaseExpiry::NotExpired) {
+      queue.request_clear();
+      return false;
+    }
+    if self.invalidated.load(Ordering::Acquire) ||
+      self.revocation_generation.load(Ordering::Acquire) >= snapshot.generation.generation ||
+      snapshot.held ||
+      snapshot.recovery_required ||
+      snapshot.set_in_flight.is_some()
+    {
+      return false;
+    }
+    let Command::Set {
+      source,
+      sequence,
+      generation,
+      ..
+    } = command
+    else {
+      return false;
+    };
+    let valid = snapshot.active.as_ref().is_some_and(|active| {
+      active.source == *source &&
+        active.sequence == *sequence &&
+        snapshot.active_generation() == Some(*generation) &&
+        snapshot.source.as_deref() == Some(source.as_str()) &&
+        snapshot.heartbeat_sequence == Some(*sequence) &&
+        (self.persistent_presence || snapshot.deadline.is_some_and(|deadline| now < deadline))
+    });
+    if valid {
+      snapshot.set_in_flight = Some(*generation);
+    }
+    valid
+  }
+
+  #[cfg(test)]
+  fn admission_is_valid(&self, generation: ActivityGeneration, now: Instant) -> bool {
+    self.admission_is_valid_with_queue(&Queue::new(), generation, now)
+  }
+
+  fn admission_is_valid_with_queue(&self, queue: &Queue, generation: ActivityGeneration, now: Instant) -> bool {
+    let Ok(snapshot) = self.snapshot.lock() else {
+      return false;
+    };
+    let mut snapshot = snapshot;
+    if !matches!(self.reconcile_at(&mut snapshot, now), LeaseExpiry::NotExpired) {
+      queue.request_clear();
+      return false;
+    }
+    if self.invalidated.load(Ordering::Acquire) {
+      return false;
+    }
+    self.revocation_generation.load(Ordering::Acquire) < snapshot.generation.generation &&
+      !snapshot.held &&
+      !snapshot.recovery_required &&
+      snapshot.set_in_flight == Some(generation) &&
+      snapshot.active_generation() == Some(generation) &&
+      (self.persistent_presence || snapshot.deadline.is_some_and(|deadline| now < deadline))
+  }
+
+  fn finish_set(&self, generation: ActivityGeneration) {
+    if let Ok(mut snapshot) = self.snapshot.lock() {
+      if snapshot.set_in_flight == Some(generation) {
+        snapshot.set_in_flight = None;
+      }
+    }
+  }
+
+  fn revoke_snapshot(&self, snapshot: &mut LeaseSnapshot) {
+    let generation = self.allocate_generation();
+    self
+      .revocation_generation
+      .fetch_max(generation.generation, Ordering::AcqRel);
+    snapshot.active = None;
+    snapshot.active_acked = false;
+    snapshot.publication_receipt = None;
+    snapshot.held = false;
+    snapshot.hold_reason = None;
+    snapshot.recovery_required = false;
+    snapshot.recovery_heartbeat_allowed = false;
+    snapshot.silence_permission = None;
+    snapshot.last_hold_sequence = None;
+    snapshot.deadline = None;
+    snapshot.pending_admission = None;
+    snapshot.generation = generation;
+    self.invalidated.store(true, Ordering::Release);
+  }
+
+  fn revoke(&self) {
     self.invalidated.store(true, Ordering::Release);
     if let Ok(mut snapshot) = self.snapshot.try_lock() {
-      snapshot.active = None;
+      self.revoke_snapshot(&mut snapshot);
+    } else {
+      let generation = self.allocate_generation();
+      self
+        .revocation_generation
+        .fetch_max(generation.generation, Ordering::AcqRel);
+    }
+  }
+
+  fn clear(&self) {
+    self.revoke();
+  }
+
+  fn connection_lost(&self) {
+    if self.persistent_presence {
+      if let Ok(mut snapshot) = self.snapshot.lock() {
+        self.reconcile_revocation(&mut snapshot);
+        snapshot.active_acked = false;
+        snapshot.set_in_flight = None;
+      }
+    } else {
+      self.revoke();
     }
   }
 
@@ -694,9 +2013,15 @@ impl LeaseState {
     let Ok(snapshot) = self.snapshot.lock() else {
       return false;
     };
+    if self.revocation_generation.load(Ordering::Acquire) >= snapshot.generation.generation {
+      return false;
+    }
     let Some(active) = snapshot.active.as_ref() else {
       return false;
     };
+    if snapshot.held {
+      return false;
+    }
     let Some(deadline) = snapshot.deadline else {
       return false;
     };
@@ -704,61 +2029,86 @@ impl LeaseState {
       Command::Set { source, sequence, .. } => {
         active.source == *source &&
           active.sequence == *sequence &&
+          snapshot.active_generation() == Some(command_generation(command)) &&
           snapshot.source.as_deref() == Some(source.as_str()) &&
           snapshot.heartbeat_sequence == Some(*sequence) &&
-          now < deadline
+          (self.persistent_presence || now < deadline)
       }
       Command::Clear => false
     }
   }
 
   fn current_command(&self, now: Instant) -> Option<Command> {
-    if self.invalidated.load(Ordering::Acquire) {
-      return None;
-    }
     let Ok(snapshot) = self.snapshot.lock() else {
       return None;
     };
+    let mut snapshot = snapshot;
+    if !matches!(self.reconcile_at(&mut snapshot, now), LeaseExpiry::NotExpired) {
+      return None;
+    }
+    if self.invalidated.load(Ordering::Acquire) {
+      return None;
+    }
+    if self.revocation_generation.load(Ordering::Acquire) >= snapshot.generation.generation {
+      return None;
+    }
     let active = snapshot.active.as_ref()?;
+    if snapshot.held {
+      return None;
+    }
     let deadline = snapshot.deadline?;
     if snapshot.source.as_deref() != Some(active.source.as_str()) ||
       snapshot.heartbeat_sequence != Some(active.sequence) ||
-      now >= deadline
+      (!self.persistent_presence && now >= deadline)
     {
       return None;
     }
     Some(Command::Set {
       source: active.source.clone(),
       sequence: active.sequence,
+      generation: snapshot.active_generation().expect("active generation exists"),
       payload: active.payload.clone()
     })
   }
 
-  fn expire(&self, now: Instant) -> bool {
+  fn expire(&self, now: Instant) -> LeaseExpiry {
     let Ok(mut snapshot) = self.snapshot.lock() else {
-      return false;
+      return LeaseExpiry::NotExpired;
     };
-    let stale = snapshot.active.as_ref().is_some_and(|active| {
-      snapshot.source.as_deref() != Some(active.source.as_str()) ||
-        snapshot.heartbeat_sequence != Some(active.sequence) ||
-        snapshot.deadline.is_none_or(|deadline| now >= deadline)
-    });
-    if stale {
-      snapshot.active = None;
-      self.invalidated.store(true, Ordering::Release);
-    }
-    stale
+    self.reconcile_at(&mut snapshot, now)
   }
 
   fn wait_duration(&self, now: Instant) -> Option<Duration> {
+    if self.persistent_presence {
+      return None;
+    }
     let Ok(snapshot) = self.snapshot.lock() else {
       return Some(Duration::from_millis(1));
     };
-    let deadline = snapshot.deadline?;
     if snapshot.active.is_none() {
       return None;
     }
+    if snapshot.held {
+      return None;
+    }
+    let deadline = self.effective_finite_deadline(&snapshot)?;
     Some(deadline.saturating_duration_since(now))
+  }
+}
+
+impl LeaseSnapshot {
+  fn active_generation(&self) -> Option<ActivityGeneration> {
+    self.active.as_ref().map(|_| self.generation)
+  }
+}
+
+fn command_generation(command: &Command) -> ActivityGeneration {
+  match command {
+    Command::Set { generation, .. } => *generation,
+    Command::Clear => ActivityGeneration {
+      instance: 0,
+      generation: 0
+    }
   }
 }
 
@@ -766,7 +2116,9 @@ struct Queue {
   slot: Mutex<Option<Command>>,
   wake: Condvar,
   stopped: AtomicBool,
-  clear_requested: AtomicBool
+  // Low bit is the pending obligation; upper bits count clear requests so an
+  // older SET/ACK cannot cancel a newer clear, even across concurrent calls.
+  clear_state: AtomicU64
 }
 
 impl Queue {
@@ -775,7 +2127,7 @@ impl Queue {
       slot: Mutex::new(None),
       wake: Condvar::new(),
       stopped: AtomicBool::new(false),
-      clear_requested: AtomicBool::new(false)
+      clear_state: AtomicU64::new(0)
     }
   }
 
@@ -800,14 +2152,33 @@ impl Queue {
     status
   }
 
+  fn remove_generation(&self, generation: ActivityGeneration) {
+    if let Ok(mut slot) = self.slot.lock() {
+      if slot
+        .as_ref()
+        .is_some_and(|command| command_generation(command) == generation)
+      {
+        let _ = slot.take();
+      }
+    }
+  }
+
   fn take(&self, timeout: Option<Duration>, wake_on_clear: bool) -> Option<Command> {
+    self.take_inner(timeout, wake_on_clear, true)
+  }
+
+  fn take_retry(&self, timeout: Option<Duration>) -> Option<Command> {
+    self.take_inner(timeout, false, false)
+  }
+
+  fn take_inner(&self, timeout: Option<Duration>, wake_on_clear: bool, bounded_wait: bool) -> Option<Command> {
     let deadline = timeout.map(|duration| Instant::now() + duration);
     let mut slot = self.slot.lock().ok()?;
     loop {
       if slot.is_some() {
         return slot.take();
       }
-      if wake_on_clear && self.clear_requested.load(Ordering::Acquire) {
+      if wake_on_clear && self.clear_requested() {
         return None;
       }
       if self.stopped.load(Ordering::Acquire) {
@@ -819,15 +2190,25 @@ impl Queue {
           if remaining.is_zero() {
             return None;
           }
-          let (next, result) = self.wake.wait_timeout(slot, remaining).ok()?;
+          // Cap scheduler waits for monitored lease deadlines.  Reconnect
+          // backoff uses the separate exact-deadline path below so a queued
+          // clear cannot turn retry delay into a hot loop.
+          let wait_for = if bounded_wait { remaining.min(QUEUE_IDLE_POLL) } else { remaining };
+          let (next, result) = self.wake.wait_timeout(slot, wait_for).ok()?;
           slot = next;
-          if result.timed_out() && slot.is_none() {
+          if bounded_wait && slot.is_none() {
+            return None;
+          }
+          if !bounded_wait && result.timed_out() && slot.is_none() {
             return None;
           }
         }
         None => {
           let (next, _) = self.wake.wait_timeout(slot, QUEUE_IDLE_POLL).ok()?;
           slot = next;
+          if slot.is_none() {
+            return None;
+          }
         }
       }
     }
@@ -838,25 +2219,34 @@ impl Queue {
   }
 
   fn request_clear(&self) {
-    self.clear_requested.store(true, Ordering::Release);
+    let _ = self
+      .clear_state
+      .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
+        state.checked_add(2).map(|next| next | 1)
+      });
+    // Reconciliation must publish the null into the bounded slot now, not
+    // merely leave a latch for a later worker pass to notice.
+    let _ = self.try_replace(Command::Clear);
     self.wake.notify_all();
   }
 
   fn clear_requested(&self) -> bool {
-    self.clear_requested.load(Ordering::Acquire)
+    self.clear_state.load(Ordering::Acquire) & 1 != 0
   }
 
-  fn cancel_clear(&self) {
-    self.clear_requested.store(false, Ordering::Release);
+  fn cancel_clear_if_unchanged(&self, expected: u64) {
+    let _ = self
+      .clear_state
+      .compare_exchange(expected, expected & !1, Ordering::AcqRel, Ordering::Acquire);
   }
 
-  fn acknowledge_clear(&self) {
-    self.clear_requested.store(false, Ordering::Release);
+  fn acknowledge_clear(&self, expected: u64) {
+    self.cancel_clear_if_unchanged(expected);
   }
 
   fn stop(&self) -> bool {
     let was_stopped = self.stopped.swap(true, Ordering::AcqRel);
-    self.clear_requested.store(true, Ordering::Release);
+    self.request_clear();
     self.wake.notify_all();
     !was_stopped
   }
@@ -925,12 +2315,15 @@ fn worker_loop<C: IpcConnector>(
     if queue.is_stopped() {
       if let Some(stream) = stream.as_deref_mut() {
         nonce = nonce.wrapping_add(1);
-        let _ = send_command(stream, &Command::Clear, &config, nonce);
+        if send_command(stream, &Command::Clear, &config, nonce).is_ok() {
+          status.record_ack(None);
+          status.record_clear_ack();
+        }
       }
       return;
     }
 
-    pending = refresh_pending(pending, &lease);
+    pending = refresh_pending(pending, &lease, &status);
     if queue.clear_requested() {
       pending = Some(Command::Clear);
     }
@@ -939,9 +2332,19 @@ fn worker_loop<C: IpcConnector>(
       if queue.is_stopped() {
         continue;
       }
-      if pending.is_none() && lease.expire(Instant::now()) {
-        queue.request_clear();
-        pending = Some(Command::Clear);
+      if pending.is_none() {
+        match lease.expire(Instant::now()) {
+          LeaseExpiry::Deadline => {
+            status.record_lease_expiry();
+            queue.request_clear();
+            pending = Some(Command::Clear);
+          }
+          LeaseExpiry::Invalidated => {
+            queue.request_clear();
+            pending = Some(Command::Clear);
+          }
+          LeaseExpiry::Held | LeaseExpiry::NotExpired => {}
+        }
       }
       if queue.clear_requested() {
         pending = Some(Command::Clear);
@@ -959,6 +2362,10 @@ fn worker_loop<C: IpcConnector>(
             return;
           }
           if let Err(_error) = handshake(&mut *candidate, &config) {
+            lease.connection_lost();
+            if !config.persistent_presence {
+              queue.request_clear();
+            }
             status.set_stage(TransportStage::ReconnectFailure {
               stage: TransportFailureStage::Handshake
             });
@@ -975,13 +2382,20 @@ fn worker_loop<C: IpcConnector>(
           status.set_stage(TransportStage::Ready);
           if queue.is_stopped() {
             nonce = nonce.wrapping_add(1);
-            let _ = send_command(&mut *candidate, &Command::Clear, &config, nonce);
+            if send_command(&mut *candidate, &Command::Clear, &config, nonce).is_ok() {
+              status.record_ack(None);
+              status.record_clear_ack();
+            }
             return;
           }
           stream = Some(candidate);
           retry_delay = config.reconnect_initial;
         }
         Err(_error) => {
+          lease.connection_lost();
+          if !config.persistent_presence {
+            queue.request_clear();
+          }
           status.set_stage(TransportStage::ReconnectFailure {
             stage: TransportFailureStage::Connect
           });
@@ -997,7 +2411,38 @@ fn worker_loop<C: IpcConnector>(
     if queue.clear_requested() {
       pending = Some(Command::Clear);
     }
-    let command = refresh_pending(pending.take(), &lease).expect("pending command exists");
+    let Some(command) = refresh_pending(pending.take(), &lease, &status) else {
+      continue;
+    };
+    // A newer ready publication must not replace an outstanding hard clear.
+    // Deliver the null command first, then consider the new activity after its
+    // ACK. The clear latch is generation-scoped by Queue::clear_state.
+    let command = prioritize_clear(command, &queue);
+    let admission = match &command {
+      Command::Set { .. } => {
+        let generation = command_generation(&command);
+        if !lease.admit_set_with_queue(&queue, &command, Instant::now()) {
+          continue;
+        }
+        #[cfg(test)]
+        if let Some((entered, release)) = lease
+          .dispatch_admission_pause
+          .lock()
+          .ok()
+          .and_then(|mut hook| hook.take())
+        {
+          let _ = entered.send(());
+          let _ = release.recv();
+        }
+        if !lease.admission_is_valid_with_queue(&queue, generation, Instant::now()) {
+          lease.finish_set(generation);
+          continue;
+        }
+        Some(generation)
+      }
+      Command::Clear => None
+    };
+    let clear_state_at_send = queue.clear_state.load(Ordering::Acquire);
     nonce = nonce.wrapping_add(1);
     let result = send_command(
       stream.as_deref_mut().expect("connected stream"),
@@ -1005,7 +2450,14 @@ fn worker_loop<C: IpcConnector>(
       &config,
       nonce
     );
+    if let Some(generation) = admission {
+      lease.finish_set(generation);
+    }
     if result.is_err() {
+      lease.connection_lost();
+      if !config.persistent_presence {
+        queue.request_clear();
+      }
       status.set_stage(TransportStage::ReconnectFailure {
         stage: TransportFailureStage::Send
       });
@@ -1025,31 +2477,62 @@ fn worker_loop<C: IpcConnector>(
         Command::Set { sequence, .. } => Some(*sequence),
         Command::Clear => None
       };
+      let acknowledgment = lease.acknowledge_set(&command);
       status.record_ack(sequence);
+      if matches!(acknowledgment, LeaseExpiry::Deadline) {
+        status.record_lease_expiry();
+        queue.request_clear();
+        pending = Some(Command::Clear);
+      } else if matches!(acknowledgment, LeaseExpiry::Invalidated) {
+        queue.request_clear();
+        pending = Some(Command::Clear);
+      }
       if matches!(command, Command::Clear) {
-        queue.acknowledge_clear();
+        status.record_clear_ack();
+        queue.acknowledge_clear(clear_state_at_send);
+        pending = lease.current_command(Instant::now());
       }
       retry_delay = config.reconnect_initial;
     }
   }
 }
 
-fn refresh_pending(pending: Option<Command>, lease: &LeaseState) -> Option<Command> {
+fn prioritize_clear(command: Command, queue: &Queue) -> Command {
+  if queue.clear_requested() { Command::Clear } else { command }
+}
+
+fn refresh_pending(pending: Option<Command>, lease: &LeaseState, status: &TransportStatus) -> Option<Command> {
   let command = pending?;
   let now = Instant::now();
   match command {
     command @ Command::Set { .. } if lease.command_is_fresh(&command, now) => Some(command),
-    Command::Set { .. } => lease.current_command(now).or_else(|| {
-      lease.expire(now);
-      Some(Command::Clear)
-    }),
+    Command::Set { .. } => match lease.expire(now) {
+      LeaseExpiry::Held => None,
+      LeaseExpiry::Deadline => {
+        status.record_lease_expiry();
+        Some(Command::Clear)
+      }
+      LeaseExpiry::Invalidated => Some(Command::Clear),
+      LeaseExpiry::NotExpired => lease.current_command(now).or(Some(Command::Clear))
+    },
     Command::Clear => lease.current_command(now).or(Some(Command::Clear))
   }
 }
 
 fn wait_for_retry(queue: &Queue, pending: &mut Option<Command>, delay: Duration) -> bool {
-  if let Some(command) = queue.take(Some(delay), false) {
-    *pending = Some(command);
+  if let Some(command) = queue.take_retry(Some(delay)) {
+    let command_is_clear = matches!(&command, Command::Clear);
+    let duplicate_clear = pending
+      .as_ref()
+      .is_some_and(|pending| matches!(pending, Command::Clear)) &&
+      command_is_clear;
+    if !duplicate_clear {
+      *pending = Some(command);
+    } else {
+      // Consume a stale queued clear, then wait on the durable backoff.  The
+      // duplicate must not make a failed connector spin without delay.
+      let _ = queue.take_retry(Some(delay));
+    }
   }
   !queue.is_stopped()
 }

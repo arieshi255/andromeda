@@ -464,12 +464,62 @@ pub struct PolicyReducer {
   last_zone: Option<u32>,
   last_sequence: Option<u64>,
   last_snapshot: Option<PresenceSnapshot>,
-  fc_cache: Option<FcCache>
+  fc_cache: Option<FcCache>,
+  upstream_fc_tag: Option<String>
 }
 
 impl PolicyReducer {
   pub fn new() -> Self {
     Self::default()
+  }
+
+  /// Bronya-Rand/Dalamud.RichPresence Plugin.UpdatePresence behavior. Its
+  /// caller skips absent players and catches collection errors; it has no
+  /// snapshot-age, loading-state or sequence watchdog.
+  pub fn reduce_upstream(&mut self, config: &Config, snapshot: &PresenceSnapshot, now: i64) -> Policy {
+    if !config.consent_granted {
+      return Policy::Clear(ClearReason::ConsentRequired);
+    }
+    if config.validate().is_err() {
+      return Policy::Error(PolicyError::InvalidConfiguration);
+    }
+    if !matches!(snapshot.mode, Field::Known(SessionMode::InGame)) {
+      return Policy::Clear(ClearReason::UnknownSnapshot);
+    }
+    if let Field::Known(Some(tag)) = &snapshot.player.fc_tag {
+      self.collect_upstream_fc_tag(Some(tag));
+    }
+    let mut collected = snapshot.clone();
+    collected.player.fc_tag = Field::Known(self.upstream_fc_tag.clone());
+    if self.start_time.is_none() {
+      self.start_time = Some(now);
+    }
+    if config.reset_time_when_changing_zones {
+      if let Field::Known(zone) = collected.player.zone_id {
+        if self.last_zone != Some(zone) {
+          self.start_time = Some(now);
+        }
+        self.last_zone = Some(zone);
+      }
+    }
+    self.build_game(config, &collected, now)
+  }
+
+  pub fn collect_upstream_fc_tag(&mut self, tag: Option<&str>) {
+    if let Some(tag) = tag.filter(|tag| !tag.is_empty()) {
+      self.upstream_fc_tag = Some(tag.to_owned());
+    }
+  }
+
+  /// SetDefaultPresence on load/logout. Upstream's default has no timestamp;
+  /// logout clears the FC cache, not the plugin-load clock/last territory.
+  pub fn upstream_menu(&mut self, now: i64) -> OutboundActivity {
+    self.upstream_fc_tag = None;
+    self.fc_cache = None;
+    if self.start_time.is_none() {
+      self.start_time = Some(now);
+    }
+    Activity::new("In Menus").assets(default_assets())
   }
 
   pub fn reduce(&mut self, config: &Config, snapshot: &PresenceSnapshot, now: i64) -> Policy {

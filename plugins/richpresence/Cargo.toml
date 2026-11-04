@@ -3,6 +3,5 @@ resolver = "3"
 members = [
   "core",
   "transport",
-  "game-data",
   "plugin"
 ]

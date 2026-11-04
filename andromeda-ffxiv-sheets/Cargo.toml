@@ -1,0 +1,10 @@
+[package]
+name = "andromeda-ffxiv-sheets"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Internal FFXIV sheet projections generated from SaintCoinach metadata"
+
+[dependencies]
+ironworks = { version = "=0.4.1", features = ["excel"] }

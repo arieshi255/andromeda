@@ -7,13 +7,28 @@ use andromeda_abi::{AnHeader, AnStatus, lifecycle::AnSubscriptionStateV1};
 use core::ffi::c_void;
 
 pub const PRESENCE_STATE_ABI_MAJOR: u32 = 1;
-pub const PRESENCE_STATE_ABI_MINOR: u32 = 1;
+pub const PRESENCE_STATE_ABI_MINOR: u32 = 3;
 pub const PRESENCE_STATE_NAMESPACE: &str = "ffxiv.presence_state";
 pub const PRESENCE_STATE_TAG: u64 = 0x4646_5850_5354_5331;
 
 pub const FLAG_PRODUCER_READY: u64 = 1 << 0;
 pub const FLAG_STATE_KNOWN: u64 = 1 << 1;
 pub const FLAG_CHARACTER_CONTINUITY: u64 = 1 << 2;
+/// The copied observation is a qualifying logged-in local-character absence.
+/// This is never a publishable character state; consumers must retain only an
+/// already-authorized activity when they explicitly support this marker.
+pub const FLAG_LOCAL_CHARACTER_ABSENT: u64 = 1 << 3;
+
+pub const OBSERVATION_KIND_UNKNOWN: u8 = 0;
+pub const OBSERVATION_KIND_READY: u8 = 1;
+pub const OBSERVATION_KIND_LOCAL_CHARACTER_ABSENT: u8 = 2;
+/// Verified lobby-offline/logout, distinguished from missing or failed reads.
+pub const OBSERVATION_KIND_LOGGED_OUT: u8 = 3;
+
+pub const OBSERVATION_PROVENANCE_NONE: u8 = 0;
+pub const OBSERVATION_PROVENANCE_NATIVE_READY: u8 = 1;
+pub const OBSERVATION_PROVENANCE_LOGGED_IN_LOCAL_CHARACTER_MISSING: u8 = 2;
+pub const OBSERVATION_PROVENANCE_LOBBY_LOGGED_OUT: u8 = 3;
 
 pub const KNOWN_CHARACTER_NAME: u64 = 1 << 0;
 pub const KNOWN_FREE_COMPANY_TAG: u64 = 1 << 1;
@@ -32,7 +47,7 @@ pub const KNOWN_PUBLIC_INSTANCE: u64 = 1 << 13;
 pub const KNOWN_ONLINE_STATUS_ID: u64 = 1 << 14;
 
 // Legacy names remain source aliases only. This unpublished service does not
-// promise v1.0 consumer compatibility; the v1.1 body remains 336 bytes.
+// promise v1.0 consumer compatibility; the v1.3 body remains 336 bytes.
 pub const KNOWN_FREE_COMPANY_NAME: u64 = KNOWN_FREE_COMPANY_TAG;
 
 pub const ONLINE_UNKNOWN: u8 = 0;
@@ -56,7 +71,13 @@ pub struct AnFfxivPresenceStateV1 {
   pub header: AnHeader,
   /// Added in the existing AnHeader alignment padding; no payload size change.
   pub online_status_id: u8,
-  pub _reserved: [u8; 3],
+  /// Explicit discriminator for ready versus the non-publishable absence
+  /// envelope. Older minor-version consumers reject the whole interface.
+  pub observation_kind: u8,
+  /// Producer provenance for the discriminator. This is not a native pointer
+  /// or a personal-data field.
+  pub observation_provenance: u8,
+  pub _reserved: u8,
   pub flags: u64,
   pub owner_generation: u64,
   pub sample_sequence: u64,
@@ -87,7 +108,9 @@ impl Default for AnFfxivPresenceStateV1 {
     Self {
       header: AnHeader::default(),
       online_status_id: 0,
-      _reserved: [0; 3],
+      observation_kind: OBSERVATION_KIND_UNKNOWN,
+      observation_provenance: OBSERVATION_PROVENANCE_NONE,
+      _reserved: 0,
       flags: 0,
       owner_generation: 0,
       sample_sequence: 0,
@@ -140,6 +163,8 @@ mod tests {
     assert_eq!(size_of::<AnFfxivPresenceStateV1>(), 336);
     assert_eq!(align_of::<AnFfxivPresenceStateV1>(), 8);
     assert_eq!(offset_of!(AnFfxivPresenceStateV1, online_status_id), 12);
+    assert_eq!(offset_of!(AnFfxivPresenceStateV1, observation_kind), 13);
+    assert_eq!(offset_of!(AnFfxivPresenceStateV1, observation_provenance), 14);
     assert_eq!(offset_of!(AnFfxivPresenceStateV1, sample_sequence), 32);
     assert_eq!(offset_of!(AnFfxivPresenceStateV1, character_name), 72);
     assert_eq!(offset_of!(AnFfxivPresenceStateV1, condition_flags), 224);

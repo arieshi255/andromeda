@@ -7,22 +7,22 @@
 use std::{
   cell::Cell,
   ffi::c_void,
-  panic::{catch_unwind, AssertUnwindSafe},
+  panic::{AssertUnwindSafe, catch_unwind},
   sync::atomic::{AtomicBool, Ordering},
   sync::{Arc, Mutex, OnceLock}
 };
 
 use andromeda_abi::{
+  AnStatus,
   chat::{
-    AnEnrichedChatKindV1, AN_CHAT_ENCODING_OPAQUE_SESTRING, AN_CHAT_KIND_PRESENCE_VALUE,
-    AN_CHAT_KIND_PROVENANCE_ADAPTER, AN_ENRICHED_CHAT_PRESENCE_MESSAGE, AN_ENRICHED_CHAT_PRESENCE_SENDER
-  },
-  AnStatus
+    AN_CHAT_ENCODING_OPAQUE_SESTRING, AN_CHAT_KIND_PRESENCE_VALUE, AN_CHAT_KIND_PROVENANCE_ADAPTER,
+    AN_ENRICHED_CHAT_PRESENCE_MESSAGE, AN_ENRICHED_CHAT_PRESENCE_SENDER, AnEnrichedChatKindV1
+  }
 };
 use andromeda_common::{
   adapters::{InterfaceProvider, InterfaceTable},
   chat::EnrichedChatService,
-  services::{install, HookAccess, HookGroup, InstalledHook, MinHookBackend, PublishError}
+  services::{HookAccess, HookGroup, InstalledHook, MinHookBackend, PublishError, install}
 };
 use andromeda_ffxiv_api::native::{
   chat_candidate::{Binding_bbac454dc957, Binding_bbac454dc957Fn},

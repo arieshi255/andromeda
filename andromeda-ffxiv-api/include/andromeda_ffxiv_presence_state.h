@@ -6,11 +6,20 @@ extern "C" {
 #endif
 #define AN_FFXIV_PRESENCE_STATE_NAMESPACE "ffxiv.presence_state"
 #define AN_FFXIV_PRESENCE_STATE_MAJOR 1u
-#define AN_FFXIV_PRESENCE_STATE_MINOR 1u
+#define AN_FFXIV_PRESENCE_STATE_MINOR 3u
 #define AN_FFXIV_PRESENCE_STATE_TAG UINT64_C(0x4646585053545331)
 #define AN_FFXIV_PRESENCE_FLAG_PRODUCER_READY UINT64_C(1)
 #define AN_FFXIV_PRESENCE_FLAG_STATE_KNOWN UINT64_C(2)
 #define AN_FFXIV_PRESENCE_FLAG_CHARACTER_CONTINUITY UINT64_C(4)
+#define AN_FFXIV_PRESENCE_FLAG_LOCAL_CHARACTER_ABSENT UINT64_C(8)
+#define AN_FFXIV_PRESENCE_OBSERVATION_KIND_UNKNOWN 0u
+#define AN_FFXIV_PRESENCE_OBSERVATION_KIND_READY 1u
+#define AN_FFXIV_PRESENCE_OBSERVATION_KIND_LOCAL_CHARACTER_ABSENT 2u
+#define AN_FFXIV_PRESENCE_OBSERVATION_KIND_LOGGED_OUT 3u
+#define AN_FFXIV_PRESENCE_OBSERVATION_PROVENANCE_NONE 0u
+#define AN_FFXIV_PRESENCE_OBSERVATION_PROVENANCE_NATIVE_READY 1u
+#define AN_FFXIV_PRESENCE_OBSERVATION_PROVENANCE_LOGGED_IN_LOCAL_CHARACTER_MISSING 2u
+#define AN_FFXIV_PRESENCE_OBSERVATION_PROVENANCE_LOBBY_LOGGED_OUT 3u
 #define AN_FFXIV_PRESENCE_KNOWN_CHARACTER_NAME UINT64_C(1)
 #define AN_FFXIV_PRESENCE_KNOWN_FREE_COMPANY_TAG UINT64_C(2)
 #define AN_FFXIV_PRESENCE_KNOWN_CURRENT_WORLD UINT64_C(4)
@@ -26,8 +35,8 @@ extern "C" {
 #define AN_FFXIV_PRESENCE_KNOWN_HOUSING_WARD UINT64_C(4096)
 #define AN_FFXIV_PRESENCE_KNOWN_PUBLIC_INSTANCE UINT64_C(8192)
 #define AN_FFXIV_PRESENCE_KNOWN_ONLINE_STATUS_ID UINT64_C(16384)
-/* Legacy source alias only; this unpublished v1.1 service makes no v1.0
- * consumer-compatibility promise. The body remains 336 bytes. */
+/* Legacy source alias only; this unpublished service makes no v1.0
+ * consumer-compatibility promise. The v1.3 body remains 336 bytes. */
 #define AN_FFXIV_PRESENCE_KNOWN_FREE_COMPANY_NAME AN_FFXIV_PRESENCE_KNOWN_FREE_COMPANY_TAG
 #define AN_FFXIV_PRESENCE_ONLINE_UNKNOWN 0u
 #define AN_FFXIV_PRESENCE_ONLINE_OFFLINE 1u
@@ -40,7 +49,7 @@ extern "C" {
 typedef struct AnFfxivPresenceStateV1 {
   AnHeader header;
   uint8_t online_status_id;
-  uint8_t _reserved[3];
+  uint8_t observation_kind, observation_provenance, _reserved;
   uint64_t flags, owner_generation, sample_sequence, continuity_epoch, sample_age_millis, known, content_id;
   uint8_t character_name[64], free_company_tag[64];
   uint16_t current_world_id, home_world_id;

@@ -80,9 +80,9 @@ pub(super) fn native_fixture() -> (
     &[0xd2, 0x72, 0xa9, 0x31, 0x22, 0xe7, 0x14, 0x92, 0, 0, 0, 0],
     116
   ));
-  entries.push(static_entry::<Binding_d5f3462815a7>(
+  entries.push(static_entry::<Binding_840d00bde4be>(
     &[0xd3, 0x73, 0xa9, 0x31, 0x22, 0xe7, 0x14, 0x93, 0, 0, 0, 0],
-    19744
+    30448
   ));
   let bindings = Box::leak(Box::new(BindingProfile::new(
     0xe731,

@@ -7,8 +7,12 @@ use andromeda_ffxiv_api::native::{
 };
 use std::{
   cell::Cell,
-  panic::{AssertUnwindSafe, catch_unwind}
+  panic::{AssertUnwindSafe, catch_unwind},
+  sync::atomic::{AtomicBool, Ordering}
 };
+
+static TICK_PANIC_LOGGED: AtomicBool = AtomicBool::new(false);
+static LOGOUT_PANIC_LOGGED: AtomicBool = AtomicBool::new(false);
 
 thread_local! { static TICK_ACTIVE: Cell<bool> = const { Cell::new(false) }; }
 struct TickScope(bool);
@@ -31,7 +35,11 @@ pub(super) unsafe fn tick(
 ) -> u8 {
   let scope = TickScope::enter();
   if allowed && !scope.0 {
-    let _ = catch_unwind(AssertUnwindSafe(observe));
+    if catch_unwind(AssertUnwindSafe(observe)).is_err() && !TICK_PANIC_LOGGED.swap(true, Ordering::Relaxed) {
+      log::error!(
+        "[presence-sampler-v1] Framework observation panicked; native original still chained (reported once)"
+      );
+    }
   }
   unsafe { original(this) }
 }
@@ -44,7 +52,9 @@ pub(super) unsafe fn logout(
   observe: impl FnOnce()
 ) {
   if allowed {
-    let _ = catch_unwind(AssertUnwindSafe(observe));
+    if catch_unwind(AssertUnwindSafe(observe)).is_err() && !LOGOUT_PANIC_LOGGED.swap(true, Ordering::Relaxed) {
+      log::error!("[presence-sampler-v1] logout observation panicked; native original still chained (reported once)");
+    }
   }
   unsafe { original(this, parameters) };
 }

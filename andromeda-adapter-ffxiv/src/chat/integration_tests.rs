@@ -1,8 +1,8 @@
 //! Actual installed chat detour execution with an independently compiled C consumer.
 use super::*;
-use crate::{native_runtime::FfxivNativeRuntime, profiles, registry::GameRegistry, FFXIV_SOURCE_PROFILE};
+use crate::{FFXIV_SOURCE_PROFILE, native_runtime::FfxivNativeRuntime, profiles, registry::GameRegistry};
 use andromeda_abi::{
-  AnHeader, AnHostV1, AnQueryInterfaceFn, AnStatus, AnStr, ABI_MAJOR, ABI_MINOR, AN_OK, AN_STATUS_NOT_FOUND
+  ABI_MAJOR, ABI_MINOR, AN_OK, AN_STATUS_NOT_FOUND, AnHeader, AnHostV1, AnQueryInterfaceFn, AnStatus, AnStr
 };
 use andromeda_common::{
   adapters::{SessionAccess, UiRequest, UiRequestSink},
@@ -10,14 +10,14 @@ use andromeda_common::{
   services::{CommonServices, HookGroup}
 };
 use andromeda_ffxiv_api::native::bindings::{PINNED_PROFILE_ID, SHELL_COMMANDS_TRY_INVOKE_DEBUG_COMMAND_ENTRY};
-use andromeda_native::{support::BindingProfile, GenericBuildProfile};
+use andromeda_native::{GenericBuildProfile, support::BindingProfile};
 use std::{ffi::c_void, mem::size_of, sync::Arc};
 use windows::{
-  core::{PCSTR, PCWSTR},
   Win32::{
     Foundation::HMODULE,
     System::LibraryLoader::{GetProcAddress, LoadLibraryW}
-  }
+  },
+  core::{PCSTR, PCWSTR}
 };
 
 unsafe fn export<F: Copy>(module: u64, name: &'static [u8]) -> F {

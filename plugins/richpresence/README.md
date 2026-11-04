@@ -1,9 +1,10 @@
 # Rich Presence
 
 This directory is a standalone Cargo workspace containing the policy core,
-Discord transport, EXD game-data reader, and loadable plugin. The plugin is
-AGPL-licensed. It does not ship a Discord application ID, a Discord asset
-bundle, or any private game path.
+Discord transport, and loadable plugin. The plugin is AGPL-licensed and
+requires the host's `game.ffxiv.data` ABI 1.1 interface. Metadata is copied by
+the worker through that bounded service; the plugin does not open game files or
+require a game path. It does not ship a Discord application ID or asset bundle.
 
 ## Build, test, and stage from the checkout root
 
@@ -20,10 +21,7 @@ cargo build --manifest-path plugins/richpresence/Cargo.toml \
   -p andromeda-richpresence-plugin --release --offline \
   --target x86_64-pc-windows-gnu
 cargo fmt --manifest-path plugins/richpresence/Cargo.toml \
-  --package andromeda-richpresence-core \
-  --package andromeda-richpresence-transport \
-  --package andromeda-richpresence-game-data \
-  --package andromeda-richpresence-plugin -- --check
+  --all -- --check
 ```
 
 The release DLL is emitted at:
@@ -48,6 +46,13 @@ and [loader design](../../docs/design/plugin-api.md). This only stages a
 fixture. It does not copy files into the configured plugin directory or deploy
 the plugin automatically.
 
+The existing Wine DLL fixture predates the required `game.ffxiv.data` interface:
+its host has no data namespace and leaves consent disabled. Its earlier
+lifecycle/snapshot results do not apply to this manifest; startup now fails
+without the required interface. It cannot establish shared-data consumer
+behavior unless separately adapted and reviewed. No data-service host stub or
+new fixture campaign is added here.
+
 ## Configuration and consent
 
 The plugin configuration is:
@@ -71,8 +76,7 @@ file is therefore safe but does not publish:
 ```
 
 To publish, explicitly provide a valid 17–20 digit Discord application ID,
-the configured FFXIV `game_path` and language, and
-`policy.consent_granted: true`. The optional `assets.large_image` and
+language, and `policy.consent_granted: true`. The optional `assets.large_image` and
 `assets.small_image` values override the generated keys. Without overrides,
 the core emits `li_N` territory images, `class_N` job images, `away` while
 AFK, and safe fallbacks `li_1`/`class_0`. Upload those keys to the Discord
@@ -82,8 +86,8 @@ application ID or asset files are included here.
 ## UI and command
 
 The settings UI is implemented in `plugin/src/ui.rs`. It edits consent,
-application/game settings, optional asset keys,
-templates, and policy toggles. `/prp` toggles the settings window; saving is
+application ID, language, optional asset keys, templates, and policy toggles.
+`/prp` toggles the settings window; saving is
 handled by the worker and the command never changes consent by itself.
 
 On older hosts where `input_text` is unsupported, the UI keeps status,
@@ -92,18 +96,40 @@ text can be changed through the worker JSON configuration instead.
 
 ## Scope and limitations
 
+The runtime follows the pinned upstream `Plugin.UpdatePresence`,
+`CollectContext`, `PresenceBuilder`, and `DiscordService` branches rather than
+the former custom input/ACK/absence/silence leases:
+
+- Publish `In Menus` on startup; verified logout returns to it.
+- Missing player, callback silence, and update/metadata exceptions leave the
+  last presence unchanged. No two-second deadline clears it.
+- Loading/unloading does not prevent a local player's presence from publishing.
+- Territory `0` has an empty location and `li_1`; an absent nonzero territory
+  row uses `Unknown Territory N` and `li_1`, including on the first update.
+- Publish only changed activity; replay the latest desired presence on reconnect.
+  AFK/cutscene hiding explicitly clears after a visible player activity.
+
+Consent, valid application configuration, host revocation and shutdown remain
+Andromeda controls. The ABI 1.2 host remains usable for player updates. To expose
+the new **verified logout** marker (ABI 1.3, unchanged 336-byte body), rebuild the
+FFXIV-enabled host too; ordinary NOT_READY is not guessed to mean logout.
+These branches do not supply unavailable party identifiers or Waitingway IPC.
+
 Implemented policy coverage includes the documented template tags and defaults,
-AFK and cutscene handling, continuity-scoped FC caching when FC data is omitted
-in a duty, zone-reset timestamps, bounded EXD lookups, and the settings UI.
+AFK and cutscene handling, upstream FC caching until logout when FC data is omitted
+in a duty, zone-reset timestamps, worker-only copied metadata lookups through
+`game.ffxiv.data` ABI 1.1, and the settings UI.
 The [FFXIV presence-state design](../../docs/design/ffxiv-presence-state.md)
 records the boundary and parity matrix.
 
 The ABI does not currently provide an operational authoritative party
 identifier, and operational public-instance data is not established unless a
 provider supplies a known value. Menu state, login-queue state, and a Waitingway
-queue ETA are not inferred or sourced by this plugin. Localization is limited to the
-selected physis/EXD language and available rows; absent localized data remains
-absent. There is no automatic config-schema migration.
+queue ETA are not inferred or sourced by this plugin. The required data service
+supports language IDs 0–7; a requested language falls back to neutral language
+0 only when that sheet advertises it. Legacy traditional-Chinese ID 8 is
+unsupported, and absent localized data remains absent. There is no automatic
+config-schema migration.
 
 Known Discord IPC cancellation risks remain explicitly deferred: cancellation
 can still hang or fail to reach a quiescent worker in an endpoint edge case,

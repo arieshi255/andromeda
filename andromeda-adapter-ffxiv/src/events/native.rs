@@ -2,11 +2,7 @@
 use andromeda_ffxiv_api::native::{
   application::network::LogoutCallbackInterface,
   client::{
-    game::{
-      Conditions, GameMain, HousingManager,
-      character::Character,
-      object::{GameObjectManager, game_object_manager_members::ObjectArrays}
-    },
+    game::{Conditions, GameMain, HousingManager, character::Character, control::Control},
     system::framework::Framework,
     ui::info::InfoProxyCrossRealm,
     ui::{
@@ -101,15 +97,52 @@ pub(crate) struct PresenceSample {
   pub public_instance_id: Option<u32>
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum PresenceMissingStage {
+  LocalCharacter,
+  GameMain
+}
+
+pub(super) enum PresenceSampleResult {
+  Ready(PresenceSample),
+  Missing(PresenceMissingStage)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct SampleError {
+  pub stage: &'static str,
+  pub error: ContextError
+}
+
+impl SampleError {
+  fn at(stage: &'static str, error: impl Into<ContextError>) -> Self {
+    Self {
+      stage,
+      error: error.into()
+    }
+  }
+}
+
 unsafe fn local_character<P: NativeProvider>(
   context: &NativeExecutionContext<'_, P>
-) -> Result<Option<Character>, ContextError> {
-  let Some(address) = (unsafe { local_player_address(context) })? else {
+) -> Result<Option<Character>, SampleError> {
+  let _admission = context
+    .provider()
+    .acquire_admission()
+    .map_err(|error| SampleError::at("character-admission", error))?;
+  let Some(address) =
+    (unsafe { local_player_address(context) }).map_err(|error| SampleError::at("local-player", error))?
+  else {
     return Ok(None);
   };
   let mut bytes = [0u8; core::mem::size_of::<Character>()];
-  context.provider().read_exact(address, &mut bytes)?;
-  context.ensure_live()?;
+  context
+    .provider()
+    .read_exact(address, &mut bytes)
+    .map_err(|error| SampleError::at("character-copy", error))?;
+  context
+    .ensure_live()
+    .map_err(|error| SampleError::at("character-liveness", error))?;
   Ok(Some(Character { __storage: bytes }))
 }
 
@@ -117,17 +150,12 @@ unsafe fn local_player_address<P: NativeProvider>(
   context: &NativeExecutionContext<'_, P>
 ) -> Result<Option<u64>, ContextError> {
   let _admission = context.provider().acquire_admission()?;
-  let Some(objects) = (unsafe { GameObjectManager::instance_d5f3462815(context) })? else {
-    return Ok(None);
-  };
-  let address = read_pointer(
-    context,
-    objects.address() +
-      core::mem::offset_of!(GameObjectManager, objects) as u64 +
-      ObjectArrays::_INDEX_SORTED_OFFSET as u64
-  )?;
+  // Use the profiled local-player slot, not an object-array ordering assumption.
+  // This generated data accessor rereads the pointer; a null menu/transition
+  // value must not prevent a later logged-in character from being acquired.
+  let address = unsafe { Control::get_local_player_840d00bde4(context) }?;
   context.ensure_live()?;
-  Ok((address != 0).then_some(address))
+  Ok(address.map(|address| address.address()))
 }
 
 unsafe fn character_sample(
@@ -178,27 +206,35 @@ pub(super) unsafe fn presence_sample<P: NativeProvider>(
   context: &NativeExecutionContext<'_, P>,
   lobby: &Lobby,
   condition_flags: [u8; andromeda_ffxiv_api::condition::CONDITION_FLAG_COUNT]
-) -> Result<Option<PresenceSample>, ContextError> {
-  let _admission = context.provider().acquire_admission()?;
+) -> Result<PresenceSampleResult, SampleError> {
+  let _admission = context
+    .provider()
+    .acquire_admission()
+    .map_err(|error| SampleError::at("presence-admission", error))?;
   let Some(character) = (unsafe { local_character(context) })? else {
-    return Ok(None);
+    return Ok(PresenceSampleResult::Missing(PresenceMissingStage::LocalCharacter));
   };
-  let Some(game_address) = (unsafe { GameMain::instance_3c8ff48a9d(context) })? else {
-    return Ok(None);
+  let Some(game_address) =
+    (unsafe { GameMain::instance_3c8ff48a9d(context) }).map_err(|error| SampleError::at("game-main", error))?
+  else {
+    return Ok(PresenceSampleResult::Missing(PresenceMissingStage::GameMain));
   };
   let game_base = game_address.address();
   let territory_id = read_value::<P, u32>(
     context,
     game_base + core::mem::offset_of!(GameMain, current_territory_type_id) as u64
-  )?;
+  )
+  .map_err(|error| SampleError::at("territory-read", error))?;
   let map_id = read_value::<P, u32>(
     context,
     game_base + core::mem::offset_of!(GameMain, current_map_id) as u64
-  )?;
+  )
+  .map_err(|error| SampleError::at("map-read", error))?;
   let loading_state = read_value::<P, u32>(
     context,
     game_base + core::mem::offset_of!(GameMain, territory_load_state) as u64
-  )?;
+  )
+  .map_err(|error| SampleError::at("loading-read", error))?;
   let party_count = context
     .provider()
     .binding_profile()
@@ -218,8 +254,10 @@ pub(super) unsafe fn presence_sample<P: NativeProvider>(
       HousingManager::get_current_ward_779eaa2985(address.address() as *mut HousingManager, context).ok()
     })
     .and_then(map_housing_ward);
-  context.ensure_live()?;
-  Ok(Some(unsafe {
+  context
+    .ensure_live()
+    .map_err(|error| SampleError::at("presence-liveness", error))?;
+  Ok(PresenceSampleResult::Ready(unsafe {
     character_sample(
       &character,
       lobby.logged_in,
@@ -277,6 +315,9 @@ pub(super) unsafe fn local_player_sample<P: NativeProvider>(
 ) -> Result<Option<bool>, ContextError> {
   Ok(unsafe { local_player_address(context) }?.map(|_| true))
 }
+
+#[cfg(test)]
+mod local_player_tests;
 
 #[cfg(test)]
 mod tests {

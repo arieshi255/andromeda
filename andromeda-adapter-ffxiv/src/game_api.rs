@@ -4,13 +4,13 @@
 //! remain the native surface; this module only composes identity and the
 //! selective chat hook.
 
-use andromeda_abi::chat::{ENRICHED_CHAT_ABI_MAJOR, ENRICHED_CHAT_NAMESPACE};
 use andromeda_abi::AN_STATUS_NOT_READY;
+use andromeda_abi::chat::{ENRICHED_CHAT_ABI_MAJOR, ENRICHED_CHAT_NAMESPACE};
 use andromeda_common::adapters::{
   ActiveAdapter, AdapterEventDrain, AdapterEventOutcome, AdapterEventPass, AdapterFactory, AdapterServices,
   BuildIdentity, GameId, GameRequirement, InterfacePublication, ProbeResult, ProcessObservation, UiRequestSink
 };
-use andromeda_common::chat::{enriched::EnrichedChatReader, EnrichedChatService};
+use andromeda_common::chat::{EnrichedChatService, enriched::EnrichedChatReader};
 use andromeda_common::commands::CommandService;
 use andromeda_common::notifications::NotificationService;
 use andromeda_common::services::HookGroup;
@@ -19,17 +19,19 @@ use andromeda_common::services::{CommonServices, RetainedModuleHandle};
 use andromeda_native::support::Admission;
 use std::collections::HashSet;
 use std::sync::{
-  atomic::{AtomicBool, Ordering},
-  Arc, Mutex
+  Arc, Mutex,
+  atomic::{AtomicBool, Ordering}
 };
 #[cfg(test)]
 use std::sync::{OnceLock, Weak};
 
+#[cfg(windows)]
+use crate::sheet_data_provider::SheetDataProvider;
 use crate::{
   chat, native_interface_owner,
   native_runtime::FfxivNativeRuntime,
   registry::{
-    hook_diagnostic_context, read_game_version, report_hook_failure, GameRegistry, HookDiagnosticReason, FFXIV_EXE
+    FFXIV_EXE, GameRegistry, HookDiagnosticReason, hook_diagnostic_context, read_game_version, report_hook_failure
   }
 };
 use andromeda_common::native_api::NativeInterfaceOwner;
@@ -58,6 +60,8 @@ struct FfxivAdapter {
   enriched_interface: Arc<crate::incoming_chat::EnrichedChatInterface>,
   notifications: Arc<NotificationService>,
   retainer_sale: Arc<crate::retainer_sale::RetainerSale>,
+  #[cfg(windows)]
+  data_provider: Option<Arc<SheetDataProvider>>,
   active: Arc<AtomicBool>,
   ui: Arc<dyn UiRequestSink>
 }
@@ -151,12 +155,12 @@ impl AdapterEventPass for RetainerSaleEventPass {
 mod retainer_sale_lifecycle_tests {
   use super::*;
   use andromeda_abi::{
+    AN_OK,
     chat::{
-      AnEnrichedChatKindV1, AN_CHAT_ENCODING_OPAQUE_SESTRING, AN_CHAT_KIND_PRESENCE_VALUE,
-      AN_CHAT_KIND_PROVENANCE_ADAPTER, AN_ENRICHED_CHAT_PRESENCE_MESSAGE
+      AN_CHAT_ENCODING_OPAQUE_SESTRING, AN_CHAT_KIND_PRESENCE_VALUE, AN_CHAT_KIND_PROVENANCE_ADAPTER,
+      AN_ENRICHED_CHAT_PRESENCE_MESSAGE, AnEnrichedChatKindV1
     },
-    notifications::AnNotificationV1,
-    AN_OK
+    notifications::AnNotificationV1
   };
   use andromeda_common::{
     adapters::SessionAccess, chat::enriched::EnrichedChatService, notifications::NotificationService
@@ -346,6 +350,12 @@ impl FfxivAdapter {
     services: &AdapterServices
   ) -> Result<Arc<Self>, andromeda_abi::AnStatus> {
     let observed = registry.observed_identity().cloned().ok_or(AN_STATUS_NOT_READY)?;
+    #[cfg(windows)]
+    let data_local = crate::sheet_admission::admit(&registry, &runtime).map(Arc::new);
+    #[cfg(windows)]
+    let data_provider = data_local
+      .as_ref()
+      .map(|data| SheetDataProvider::new(data.clone(), services.sessions.clone()));
     let identity = BuildIdentity {
       game_id: GameId::new("game.ffxiv").map_err(|_| andromeda_abi::AN_STATUS_FAULT)?,
       version: observed.version,
@@ -397,7 +407,7 @@ impl FfxivAdapter {
     )?;
     events.attach_lifecycle(lifecycle.clone())?;
     let commands = CommandService::new(Admission::new(), services.sessions.clone())?;
-    let event_services = Arc::new(andromeda_common::adapters::EventDrainGroup::new(vec![
+    let mut drains: Vec<andromeda_common::adapters::SharedEventDrain> = vec![
       commands.clone(),
       client_state.clone(),
       condition.clone(),
@@ -412,7 +422,12 @@ impl FfxivAdapter {
         failed: AtomicBool::new(false)
       }),
       notifications.clone(),
-    ]));
+    ];
+    #[cfg(windows)]
+    if let Some(data_provider) = &data_provider {
+      drains.push(data_provider.clone());
+    }
+    let event_services = Arc::new(andromeda_common::adapters::EventDrainGroup::new(drains));
     let adapter = Arc::new(Self {
       identity,
       registry: Mutex::new(registry),
@@ -435,6 +450,8 @@ impl FfxivAdapter {
       enriched_interface,
       notifications,
       retainer_sale,
+      #[cfg(windows)]
+      data_provider,
       active: Arc::new(AtomicBool::new(true)),
       ui: services.ui.clone()
     });
@@ -470,7 +487,7 @@ impl ActiveAdapter for FfxivAdapter {
     // The host snapshots providers before install_hooks().  The stable gate
     // is published now, but resolve returns NOT_READY until the candidate
     // hook has completed installation; no table is exposed before then.
-    vec![
+    let mut interfaces = vec![
       self.native_owner.publication("game.ffxiv.native", 1),
       InterfacePublication {
         namespace: andromeda_ffxiv_api::client_state::CLIENT_STATE_NAMESPACE.to_owned(),
@@ -509,7 +526,12 @@ impl ActiveAdapter for FfxivAdapter {
         provider: self.enriched_interface.clone()
       },
       self.notifications.interface_publication(),
-    ]
+    ];
+    #[cfg(windows)]
+    if let Some(provider) = &self.data_provider {
+      interfaces.push(provider.interface_publication());
+    }
+    interfaces
   }
 
   fn event_drain(&self) -> Option<andromeda_common::adapters::SharedEventDrain> {
@@ -527,6 +549,10 @@ impl ActiveAdapter for FfxivAdapter {
     self.presence_state.deactivate();
     self.enriched_interface.deactivate();
     self.enriched_gate.close();
+    #[cfg(windows)]
+    if let Some(data_provider) = &self.data_provider {
+      data_provider.deactivate();
+    }
     // Retire the published C owner before closing the factory runtime. Both
     // gates are non-blocking; admitted calls retain their endpoint/runtime
     // arcs until they return.

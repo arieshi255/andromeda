@@ -11,6 +11,8 @@ use andromeda_abi::{
 };
 use std::{
   collections::HashMap,
+  ffi::OsString,
+  os::windows::ffi::OsStringExt,
   path::PathBuf,
   sync::{Arc, atomic::Ordering}
 };
@@ -163,7 +165,8 @@ pub(super) fn resolve_module(name: &str, generation: u64) -> Result<ModuleLease,
       timestamp: image.timestamp,
       machine: image.machine,
       sha256
-    }
+    },
+    path
   })
 }
 
@@ -176,7 +179,7 @@ pub(super) fn module_path(module: HMODULE) -> Option<PathBuf> {
     }
     if length < path.len() - 1 {
       path.truncate(length);
-      return Some(PathBuf::from(String::from_utf16_lossy(&path)));
+      return Some(PathBuf::from(OsString::from_wide(&path)));
     }
     if path.len() >= 32768 {
       return None;
@@ -255,6 +258,7 @@ mod tests {
         .unwrap()
         .clone()
     };
+    assert_eq!(pinned.path, module_path(pinned.module).expect("retained module path"));
     assert_eq!(services.close_module(41, module.handle, module.generation), AN_OK);
     assert!(
       module_path(pinned.module).is_some(),

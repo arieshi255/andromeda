@@ -5,21 +5,26 @@
 //! and its typed native runtime; this registry only owns process identity,
 //! profile provenance, PE bounds, and the optional chat hook target.
 
-use std::str::FromStr;
+use std::{
+  ffi::OsString,
+  os::windows::ffi::OsStringExt,
+  path::{Component, Path, PathBuf},
+  str::FromStr
+};
 
 use andromeda_abi::{
-  AnMemoryRegionV1, AnModuleV1, AnStatus, AN_OK, AN_STATUS_AMBIGUOUS, AN_STATUS_FAULT, AN_STATUS_NOT_FOUND,
-  AN_STATUS_NOT_READY
+  AN_OK, AN_STATUS_AMBIGUOUS, AN_STATUS_FAULT, AN_STATUS_NOT_FOUND, AN_STATUS_NOT_READY, AnMemoryRegionV1, AnModuleV1,
+  AnStatus
 };
 use andromeda_common::services::{CommonServices, RetainedModuleHandle};
-use andromeda_native::support::PreparedHook;
 use andromeda_native::GenericBuildFingerprint;
+use andromeda_native::support::PreparedHook;
 use std::sync::{Arc, OnceLock};
 
 use crate::native_runtime::{FfxivNativeRuntime, RuntimeError};
 use crate::profiles::{BuildProfile, IR_SCHEMA, IR_SHA256, PROFILE_MANIFEST_PATH};
 use andromeda_ffxiv_api::native::{
-  bindings::{ShellCommandsTryInvokeDebugCommandBinding, PINNED_PROFILE_ID},
+  bindings::{PINNED_PROFILE_ID, ShellCommandsTryInvokeDebugCommandBinding},
   chat_candidate
 };
 use andromeda_native::support::{Binding, BindingId, ContextError};
@@ -229,6 +234,78 @@ pub struct ObservedIdentity {
   pub sha256: [u8; 32]
 }
 
+/// Process-tied FFXIV data locations.  This is deliberately an adapter-local
+/// Rust value: it is not copied into the plugin ABI and is only constructed
+/// from the selected main executable module path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FfxivGamePaths {
+  pub(crate) game_root: PathBuf,
+  pub(crate) sqpack: PathBuf,
+  pub(crate) version_file: PathBuf
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum GamePathError {
+  NotAbsolute,
+  Ambiguous,
+  WrongExecutable,
+  Symlinked
+}
+
+/// Derive the only supported FFXIV data candidate from the selected process
+/// image.  This function intentionally does not inspect archives or game
+/// files; validation and opening belong to the later data-reader phase.
+pub(crate) fn derive_game_paths(module_path: &Path) -> Result<FfxivGamePaths, GamePathError> {
+  if !module_path.is_absolute() {
+    return Err(GamePathError::NotAbsolute);
+  }
+  if module_path
+    .components()
+    .any(|component| matches!(component, Component::CurDir | Component::ParentDir))
+  {
+    return Err(GamePathError::Ambiguous);
+  }
+  let executable = module_path
+    .file_name()
+    .and_then(|name| name.to_str())
+    .ok_or(GamePathError::WrongExecutable)?;
+  if !executable.eq_ignore_ascii_case(FFXIV_EXE) {
+    return Err(GamePathError::WrongExecutable);
+  }
+  let game_root = module_path.parent().ok_or(GamePathError::Ambiguous)?.to_owned();
+  let game_directory = game_root
+    .file_name()
+    .and_then(|name| name.to_str())
+    .ok_or(GamePathError::Ambiguous)?;
+  if !game_directory.eq_ignore_ascii_case("game") {
+    return Err(GamePathError::Ambiguous);
+  }
+  if path_contains_symlink(module_path) {
+    return Err(GamePathError::Symlinked);
+  }
+  Ok(FfxivGamePaths {
+    sqpack: game_root.join("sqpack"),
+    version_file: game_root.join("ffxivgame.ver"),
+    game_root
+  })
+}
+
+/// Metadata-only symlink check.  Missing fixture leaves are allowed because
+/// this phase discovers paths rather than opening game data.
+fn path_contains_symlink(path: &Path) -> bool {
+  let mut current = Some(path);
+  while let Some(candidate) = current {
+    match std::fs::symlink_metadata(candidate) {
+      Ok(metadata) if metadata.file_type().is_symlink() => return true,
+      Ok(_) => {}
+      Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+      Err(_) => return true
+    }
+    current = candidate.parent();
+  }
+  false
+}
+
 #[derive(Clone)]
 pub struct VerifiedChatTarget {
   address: u64,
@@ -339,6 +416,12 @@ pub trait MemoryReader: Send + Sync {
   fn scan_exact(&self, start: u64, length: u64, pattern: &[u8], mask: &[u8], expected: u32) -> Result<u64, AnStatus>;
   fn retained_module(&self) -> Option<RetainedModuleHandle> {
     None
+  }
+  /// Rust-only path handoff.  The production reader obtains this from the
+  /// retained module lease; fixture readers may provide a controlled path
+  /// without creating a loader handle.
+  fn retained_module_path(&self) -> Option<PathBuf> {
+    self.retained_module().map(|module| module.module_path().to_owned())
   }
 }
 
@@ -529,6 +612,7 @@ pub struct GameRegistry {
   availability: Availability,
   source_profile: SourceProfile,
   selected_profile: Option<&'static BuildProfile>,
+  game_paths: Option<FfxivGamePaths>,
   module: Option<RetainedModuleHandle>,
   provider: Option<Box<dyn ChatProvider>>
 }
@@ -540,6 +624,7 @@ impl GameRegistry {
       availability: Availability::Unavailable(AN_STATUS_NOT_READY),
       source_profile: FFXIV_SOURCE_PROFILE,
       selected_profile: None,
+      game_paths: None,
       module: None,
       provider: None
     }
@@ -561,6 +646,10 @@ impl GameRegistry {
 
   pub(crate) fn module(&self) -> Option<&RetainedModuleHandle> {
     self.module.as_ref()
+  }
+
+  pub(crate) fn game_paths(&self) -> Option<&FfxivGamePaths> {
+    self.game_paths.as_ref()
   }
 
   pub(crate) fn fingerprint(&self) -> Option<GenericBuildFingerprint> {
@@ -625,6 +714,9 @@ impl GameRegistry {
       &(dyn Fn(&CommonServices, u64) -> Result<(AnModuleV1, RetainedModuleHandle), AnStatus> + Send + Sync)
     >
   ) -> Result<Self, AnStatus> {
+    // The only non-production locator is the cfg(test) DLL fixture hook.  It
+    // must not be allowed to masquerade as a process-tied FFXIV data path.
+    let require_game_paths = locator.is_none();
     let (module, retained) = if let Some(locator) = locator {
       locator(&services, session_id)?
     } else {
@@ -646,11 +738,12 @@ impl GameRegistry {
       machine: module.machine,
       sha256: module.sha256
     };
-    Self::from_reader(
+    Self::from_reader_with_path_policy(
       identity,
       module,
       ServicesReader::new_retained(services, session_id, module, retained),
-      catalog
+      catalog,
+      require_game_paths
     )
   }
 
@@ -660,12 +753,25 @@ impl GameRegistry {
     reader: R,
     catalog: &'static [BuildProfile]
   ) -> Result<Self, AnStatus> {
+    Self::from_reader_with_path_policy(identity, module, reader, catalog, true)
+  }
+
+  fn from_reader_with_path_policy<R: MemoryReader + 'static>(
+    identity: ObservedIdentity,
+    module: AnModuleV1,
+    reader: R,
+    catalog: &'static [BuildProfile],
+    require_game_paths: bool
+  ) -> Result<Self, AnStatus> {
     if identity.machine != module.machine || identity.sha256 != module.sha256 {
       return Err(AN_STATUS_FAULT);
     }
     let fingerprint = crate::profiles::ffxiv_identity(identity.sha256);
     let selected = crate::profiles::select_profile(catalog, &fingerprint).map_err(profile_status)?;
     if selected.fingerprint != fingerprint || selected.fingerprint.target.module != FFXIV_EXE {
+      return Err(AN_STATUS_NOT_READY);
+    }
+    if !identity.executable_name.eq_ignore_ascii_case(FFXIV_EXE) {
       return Err(AN_STATUS_NOT_READY);
     }
     if selected
@@ -676,12 +782,20 @@ impl GameRegistry {
       return Err(AN_STATUS_NOT_READY);
     }
     let retained = reader.retained_module();
+    let game_paths = if require_game_paths {
+      reader
+        .retained_module_path()
+        .and_then(|module_path| derive_game_paths(&module_path).ok())
+    } else {
+      None
+    };
     let provider = FfxivProvider::resolve(reader, module)?;
     Ok(Self {
       identity: Some(identity),
       availability: Availability::Ready,
       source_profile: FFXIV_SOURCE_PROFILE,
       selected_profile: Some(selected),
+      game_paths,
       module: retained,
       provider: Some(Box::new(provider))
     })
@@ -718,27 +832,41 @@ fn runtime_status(error: RuntimeError) -> AnStatus {
 }
 
 fn current_executable_name() -> Option<String> {
-  use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW};
-  let module = unsafe { GetModuleHandleW(None).ok()? };
-  let mut buffer = vec![0u16; 1024];
-  let length = unsafe { GetModuleFileNameW(Some(module), &mut buffer) } as usize;
-  if length == 0 || length >= buffer.len() {
-    return None;
-  }
-  String::from_utf16_lossy(&buffer[..length])
-    .rsplit(['\\', '/'])
-    .next()
+  current_executable_path()?
+    .file_name()
+    .and_then(|name| name.to_str())
     .map(ToOwned::to_owned)
 }
 
 pub fn read_game_version() -> Option<String> {
-  let executable = std::env::current_exe().ok()?;
-  let value = std::fs::read_to_string(executable.parent()?.join("ffxivgame.ver"))
-    .ok()?
-    .trim()
-    .to_owned();
+  let executable = current_executable_path()?;
+  let executable_name = executable.file_name()?.to_str()?;
+  if !executable_name.eq_ignore_ascii_case(FFXIV_EXE) {
+    return None;
+  }
+  let version_file = executable.parent()?.join("ffxivgame.ver");
+  let value = std::fs::read_to_string(version_file).ok()?.trim().to_owned();
   value.parse::<FfxivGameVersion>().ok()?;
   (!value.is_empty()).then_some(value)
+}
+
+fn current_executable_path() -> Option<PathBuf> {
+  use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW};
+  let module = unsafe { GetModuleHandleW(None).ok()? };
+  let mut buffer = vec![0u16; 512];
+  loop {
+    let length = unsafe { GetModuleFileNameW(Some(module), &mut buffer) } as usize;
+    if length == 0 {
+      return None;
+    }
+    if length < buffer.len() - 1 {
+      return Some(PathBuf::from(OsString::from_wide(&buffer[..length])));
+    }
+    if buffer.len() >= 32768 {
+      return None;
+    }
+    buffer.resize(buffer.len() * 2, 0);
+  }
 }
 
 #[derive(Clone, Copy)]
@@ -1091,3 +1219,7 @@ mod tests {
     ));
   }
 }
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod discovery_tests;

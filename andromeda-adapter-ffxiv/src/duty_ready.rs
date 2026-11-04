@@ -49,7 +49,7 @@ fn notification_kind() -> AnNotificationKindV1 {
 #[cfg(all(target_arch = "x86_64", target_os = "windows"))]
 mod native {
   use super::*;
-  use andromeda_common::services::{install_binding, HookAccess, InstalledHook, MinHookBackend, PublishError};
+  use andromeda_common::services::{HookAccess, InstalledHook, MinHookBackend, PublishError, install_binding};
   use andromeda_ffxiv_api::native::{
     binding_metadata::Binding_f619f72999f5, client::game::network::ContentsFinderNotificationPacket,
     hook_bindings::client::network::packet_dispatcher::Binding_f619f72999f5Fn

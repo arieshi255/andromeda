@@ -4,6 +4,7 @@ use andromeda_abi::AnModuleV1;
 use andromeda_native::support::Admission;
 use std::{
   collections::{HashMap, HashSet},
+  path::{Path, PathBuf},
   sync::atomic::AtomicU64,
   sync::{Arc, Mutex}
 };
@@ -31,7 +32,11 @@ pub(super) struct Session {
 
 pub(super) struct ModuleLease {
   pub(super) module: HMODULE,
-  pub(super) info: AnModuleV1
+  pub(super) info: AnModuleV1,
+  /// The exact OS-native path returned by GetModuleFileNameW while this
+  /// lease's image metadata and file hash were captured.  This is deliberately
+  /// Rust-only state; it is not part of the plugin ABI.
+  pub(super) path: PathBuf
 }
 
 /// Rust-only loader ownership. Metadata is a copied wire record; this token
@@ -52,6 +57,13 @@ impl RetainedModuleHandle {
 
   pub fn generation(&self) -> u64 {
     self.lease.info.generation
+  }
+
+  /// Returns the retained module's OS-native path.  The path is retained with
+  /// the loader lease so callers do not rediscover a module through the CWD,
+  /// a DLL name, or a later filesystem lookup.
+  pub fn module_path(&self) -> &Path {
+    &self.lease.path
   }
 }
 

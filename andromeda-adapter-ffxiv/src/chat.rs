@@ -3,7 +3,7 @@
 use std::{
   cell::Cell,
   ffi::c_void,
-  panic::{catch_unwind, AssertUnwindSafe},
+  panic::{AssertUnwindSafe, catch_unwind},
   sync::atomic::{AtomicBool, Ordering},
   sync::{Arc, Mutex, OnceLock}
 };
@@ -11,7 +11,7 @@ use std::{
 use andromeda_abi::AnStatus;
 use andromeda_common::adapters::{UiRequest, UiRequestSink};
 use andromeda_common::commands::{CommandDispatchOutcome, CommandService};
-use andromeda_common::services::{install, HookAccess, HookGroup, InstalledHook, MinHookBackend, PublishError};
+use andromeda_common::services::{HookAccess, HookGroup, InstalledHook, MinHookBackend, PublishError, install};
 use andromeda_ffxiv_api::native::bindings::{
   ShellCommandsTryInvokeDebugCommandBinding, ShellCommandsTryInvokeDebugCommandFn
 };
@@ -375,11 +375,7 @@ unsafe fn dispatch_chat_command(
   }
   let mut callback = || dispatch_post_original(handler, message);
   let handled = handler.admission.with_admission(&mut callback);
-  if handled {
-    0
-  } else {
-    result
-  }
+  if handled { 0 } else { result }
 }
 
 fn dispatch_post_original(handler: &ChatHandler, message: *const c_void) -> bool {
@@ -511,8 +507,8 @@ unsafe fn read_current(address: u64, output: &mut [u8]) -> bool {
 mod tests {
   use super::*;
   use andromeda_abi::{
-    commands::{AnCommandInvocationV1, AnCommandsV1},
-    AnStr, AN_OK
+    AN_OK, AnStr,
+    commands::{AnCommandInvocationV1, AnCommandsV1}
   };
   use andromeda_common::adapters::SessionAccess;
   use andromeda_common::services::{CommonServices, CreateError, HookBackend, HookCreationBackend};
@@ -527,8 +523,8 @@ mod tests {
     NativeProvider, ProviderError, Signature, TargetDomain, ValueCarrier
   };
   use std::sync::{
-    atomic::{AtomicI32, AtomicUsize, Ordering},
-    Arc, Mutex
+    Arc, Mutex,
+    atomic::{AtomicI32, AtomicUsize, Ordering}
   };
 
   static MOCK_RESULT: AtomicI32 = AtomicI32::new(-1);

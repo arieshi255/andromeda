@@ -2,17 +2,17 @@
 #![allow(dead_code)]
 
 use crate::{
-  game_api::{factory_with_test_catalog, GAME_API_SESSION_ID},
+  FFXIV_SOURCE_PROFILE,
+  game_api::{GAME_API_SESSION_ID, factory_with_test_catalog},
   incoming_chat,
   native_runtime::FfxivNativeRuntime,
   profiles,
-  registry::GameRegistry,
-  FFXIV_SOURCE_PROFILE
+  registry::GameRegistry
 };
 use andromeda_abi::{
+  AN_OK, AnStatus,
   chat::{AnEnrichedChatEventV1, AnEnrichedChatV1},
-  notifications::{AnNotificationV1, AnNotificationsV1, NOTIFICATIONS_NAMESPACE},
-  AnStatus, AN_OK
+  notifications::{AnNotificationV1, AnNotificationsV1, NOTIFICATIONS_NAMESPACE}
 };
 use andromeda_common::{
   adapters::{
@@ -27,18 +27,17 @@ use andromeda_ffxiv_api::native::{
   chat_candidate::{self, Binding_bbac454dc957Fn},
   hook_bindings::Binding_f619f72999f5Fn
 };
-use andromeda_native::{support::BindingProfile, GenericBuildProfile};
+use andromeda_native::{GenericBuildProfile, support::BindingProfile};
 use std::{
   collections::HashMap,
   ffi::c_void,
   sync::{
-    atomic::{AtomicUsize, Ordering},
-    Arc
+    Arc,
+    atomic::{AtomicUsize, Ordering}
   },
   thread::ThreadId
 };
 use windows::{
-  core::{PCSTR, PCWSTR},
   Win32::{
     Foundation::HMODULE,
     System::{
@@ -46,7 +45,8 @@ use windows::{
       LibraryLoader::{GetProcAddress, LoadLibraryW},
       Threading::GetCurrentProcess
     }
-  }
+  },
+  core::{PCSTR, PCWSTR}
 };
 
 unsafe fn export<F: Copy>(module: u64, name: &'static [u8]) -> F {
@@ -285,7 +285,9 @@ fn real_composed_notifications_use_render_pass_and_independent_duty_hook() {
   assert!(duty_readable && duty_read == duty_bytes.len());
   assert_eq!(
     &duty_bytes[..],
-    &[0x40, 0x53, 0x57, 0x48, 0x83, 0xec, 0x78, 0x48, 0x8b, 0xd9, 0x48, 0x8d, 0x0d]
+    &[
+      0x40, 0x53, 0x57, 0x48, 0x83, 0xec, 0x78, 0x48, 0x8b, 0xd9, 0x48, 0x8d, 0x0d
+    ]
   );
   adapter.install_hooks().expect("both independent hooks install");
   let print_message: Binding_bbac454dc957Fn = unsafe { std::mem::transmute(print_target as usize) };
@@ -433,7 +435,9 @@ fn real_composed_notifications_use_render_pass_and_independent_duty_hook() {
     drop(Box::from_raw(packet));
     drop(Box::from_raw(context.cast::<u8>()));
   }
-  println!("NOTIFICATIONS_COMPOSED_BODY_DONE sale_worker=true sale_render_pass=true duty_original_once=true negatives=true cached_pull_revoked=true source_pair_exact=true");
+  println!(
+    "NOTIFICATIONS_COMPOSED_BODY_DONE sale_worker=true sale_render_pass=true duty_original_once=true negatives=true cached_pull_revoked=true source_pair_exact=true"
+  );
 }
 
 #[test]
@@ -461,9 +465,11 @@ fn real_composed_sale_remains_available_without_duty_route() {
   adapter.install_hooks().expect("candidate-only composition installs");
   let runtime = crate::game_api::test_runtime().expect("factory-owned runtime witness");
   let native_context = runtime.context().unwrap();
-  assert!(native_context
-    .prepare_hook::<andromeda_ffxiv_api::native::binding_metadata::Binding_f619f72999f5>(None)
-    .is_err());
+  assert!(
+    native_context
+      .prepare_hook::<andromeda_ffxiv_api::native::binding_metadata::Binding_f619f72999f5>(None)
+      .is_err()
+  );
   let print_target = native_context
     .prepare_hook::<chat_candidate::Binding_bbac454dc957>(None)
     .unwrap()
@@ -863,7 +869,9 @@ fn real_composed_adapter_without_candidate_keeps_enriched_unavailable() {
     "unrelated native interface remains usable"
   );
   adapter.deactivate();
-  println!("INCOMING_CHAT_COMPOSED_ABSENT_BODY_DONE factory=verified shell_target=installed candidate=unavailable enriched=not_found native=available");
+  println!(
+    "INCOMING_CHAT_COMPOSED_ABSENT_BODY_DONE factory=verified shell_target=installed candidate=unavailable enriched=not_found native=available"
+  );
   unsafe { drop(Box::from_raw(context.cast::<u8>())) };
 }
 

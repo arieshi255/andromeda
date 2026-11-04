@@ -25,6 +25,7 @@ mod lifecycle_binding_fixture;
 mod lifecycle_fixture;
 pub(crate) mod native;
 mod presentation;
+mod sampler_trace;
 pub(crate) mod stream;
 
 use crate::native_runtime::FfxivNativeRuntime;
@@ -32,7 +33,7 @@ use andromeda_abi::{AN_STATUS_FAULT, AnStatus};
 use andromeda_common::services::{HookAccess, HookGroup, InstalledHook, MinHookBackend, PublishError, install_binding};
 use andromeda_ffxiv_api::native::{
   application::network::{LogoutCallbackInterface, logout_callback_interface_members::LogoutParams},
-  binding_metadata::{self, Binding_aaf5ef350894 as LogoutBinding, Binding_c55cdb79d3f0, Binding_d5f3462815a7},
+  binding_metadata::{self, Binding_840d00bde4be, Binding_aaf5ef350894 as LogoutBinding, Binding_c55cdb79d3f0},
   client::system::framework::Framework,
   event_bindings::{
     AgentByIdBinding, FrameworkInstanceBinding, FrameworkTickBinding, FrameworkTickFn, metadata::EVENT_ENTRIES
@@ -40,6 +41,7 @@ use andromeda_ffxiv_api::native::{
   hook_bindings::application::network::logout_callback_interface::on_logout_aaf5ef3508Fn as LogoutFn,
   support::{Binding, BindingProfile, NativeProvider}
 };
+use andromeda_native::support::{CallError, ContextError};
 use std::sync::{
   Arc, LazyLock, OnceLock,
   atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering}
@@ -84,12 +86,50 @@ fn sample_login(stream: &stream::Stream, epoch: Option<u64>, any_condition: bool
   stream.sample(epoch, any_condition, local_player);
 }
 
+fn is_context_liveness_context(error: &ContextError) -> bool {
+  matches!(error, ContextError::StaleGeneration | ContextError::IdentityChanged)
+}
+
+fn is_context_liveness_failure(error: &CallError) -> bool {
+  matches!(
+    error,
+    CallError::Context(error) if is_context_liveness_context(error)
+  )
+}
+
+fn missing_presence_reason(stage: native::PresenceMissingStage) -> crate::presence_state::ClearReason {
+  match stage {
+    native::PresenceMissingStage::LocalCharacter => crate::presence_state::ClearReason::LocalCharacterMissing,
+    native::PresenceMissingStage::GameMain => crate::presence_state::ClearReason::GameMainMissing
+  }
+}
+
+fn clear_presence(
+  presence: &crate::presence_state::Service,
+  sample_epoch: u64,
+  reason: crate::presence_state::ClearReason
+) -> Option<&'static str> {
+  let changed = if matches!(reason, crate::presence_state::ClearReason::LobbyLoggedOut) {
+    presence.logged_out(sample_epoch)
+  } else {
+    presence.clear_sample(sample_epoch)
+  };
+  if changed {
+    let label = reason.label();
+    log::warn!("FFXIV presence became not ready: reason={label}");
+    Some(label)
+  } else {
+    None
+  }
+}
+
 pub(crate) struct Producer {
   runtime: Arc<FfxivNativeRuntime<'static>>,
   pub stream: Arc<stream::Stream>,
   pub condition_stream: Arc<condition_stream::ConditionStream>,
   pub callbacks: andromeda_native::support::Admission,
   active: AtomicBool,
+  trace: sampler_trace::Trace,
   started: AtomicBool,
   setup: AtomicU8,
   tick_group: HookGroup,
@@ -118,6 +158,7 @@ impl Producer {
       condition_stream: Arc::new(condition_stream::ConditionStream::new(condition_owner)),
       callbacks: andromeda_native::support::Admission::new(),
       active: AtomicBool::new(true),
+      trace: sampler_trace::Trace::new(),
       started: AtomicBool::new(false),
       setup: AtomicU8::new(0),
       tick_group: HookGroup::new().map_err(|_| AN_STATUS_FAULT)?,
@@ -184,6 +225,7 @@ impl Producer {
       .ok()
       .is_none_or(|p| p.entry(FrameworkInstanceBinding::SPEC.id).is_err())
     {
+      self.trace.state("profile-without-framework");
       return Ok(());
     }
     if self.started.swap(true, Ordering::AcqRel) {
@@ -193,11 +235,13 @@ impl Producer {
     std::thread::Builder::new()
       .name("andromeda-ffxiv-events".into())
       .spawn(move || {
+        owner.trace.state("bootstrap-signatures");
         // Data-only bootstrap: never invoke UI/agent getters from this worker.
         // Resolve the first tick's cold signatures before enabling its detour.
         // Otherwise several full-image scans run synchronously on the game
         // thread (and may wait for another cold scan's shared cache lock).
         if let Err(error) = owner.warm_signatures() {
+          owner.trace.state("bootstrap-signatures-failed");
           log::warn!("FFXIV event signature bootstrap failed: {error}");
           owner.deactivate();
           return;
@@ -207,6 +251,7 @@ impl Producer {
             Ok(true) => return,
             Ok(false) => std::thread::sleep(std::time::Duration::from_millis(50)),
             Err(error) => {
+              owner.trace.state("framework-hook-failed");
               log::warn!("FFXIV event bootstrap failed: {error}");
               owner.deactivate();
               return;
@@ -215,6 +260,7 @@ impl Producer {
         }
       })
       .map_err(|_| {
+        self.trace.state("bootstrap-thread-failed");
         self.deactivate();
         AN_STATUS_FAULT
       })?;
@@ -228,13 +274,13 @@ impl Producer {
     // here. Actual ticks reacquire/revalidate all native pointers and targets.
     context
       .prepare_hook::<AgentByIdBinding>(None)
-      .map_err(|e| format!("{e:?}"))?;
+      .map_err(|e| format!("AgentModule.GetAgentByInternalId: {e:?}"))?;
     context
       .prepare_data::<Binding_c55cdb79d3f0>()
-      .map_err(|e| format!("{e:?}"))?;
+      .map_err(|e| format!("Conditions.Instance: {e:?}"))?;
     context
-      .prepare_data::<Binding_d5f3462815a7>()
-      .map_err(|e| format!("{e:?}"))?;
+      .prepare_data::<Binding_840d00bde4be>()
+      .map_err(|e| format!("Control.GetLocalPlayer: {e:?}"))?;
     if let Some(lifecycle) = self.lifecycle.get() {
       lifecycle.install_initialization()?;
     }
@@ -244,6 +290,7 @@ impl Producer {
   fn install_tick(self: &Arc<Self>) -> Result<bool, String> {
     let context = self.runtime.context().map_err(|e| format!("{e:?}"))?;
     let Some(framework) = (unsafe { Framework::instance_5798e28e92(&context) }).map_err(|e| format!("{e:?}"))? else {
+      self.trace.state("framework-absent");
       return Ok(false);
     };
     let prepared = context
@@ -272,6 +319,7 @@ impl Producer {
       .tick_hook
       .set(installed)
       .map_err(|_| "tick hook already retained".to_owned())?;
+    self.trace.state("framework-hook-installed");
     if !self.active.load(Ordering::Acquire) {
       self.deactivate();
     }
@@ -279,9 +327,15 @@ impl Producer {
   }
 
   unsafe fn framework_tick(self: &Arc<Self>, this: *mut Framework) {
-    let Ok(context) = self.runtime.context() else {
-      self.deactivate();
-      return;
+    self.trace.tick();
+    let context = match self.runtime.context() {
+      Ok(context) => context,
+      Err(error) => {
+        self.trace.state("framework-context-failed");
+        log::warn!("[presence-sampler-v1] framework context unavailable: {error:?}");
+        self.deactivate();
+        return;
+      }
     };
     // Capture the client-state epoch before any native reads. A logout callback
     // may run between the condition and local-player samples; the captured
@@ -290,6 +344,7 @@ impl Producer {
     let condition_flags = match unsafe { native::condition_sample(&context) } {
       Ok(Some(flags)) => {
         if !self.condition_stream.observe_complete(flags.into()) {
+          self.trace.state("condition-stream-rejected-complete");
           self.deactivate();
           return;
         }
@@ -297,12 +352,25 @@ impl Producer {
       }
       Ok(None) => {
         if !self.condition_stream.observe_missing() {
+          self.trace.state("condition-stream-rejected-missing");
           self.deactivate();
           return;
         }
         None
       }
-      Err(_) => {
+      Err(error) => {
+        self.trace.context("conditions-read", error);
+        if let (Some(presence), Some(epoch)) = (self.presence_state.get(), sample_epoch) {
+          clear_presence(
+            presence,
+            epoch,
+            if is_context_liveness_context(&error) {
+              crate::presence_state::ClearReason::ContextLivenessFailure
+            } else {
+              crate::presence_state::ClearReason::ConditionFlagsReadFailure
+            }
+          );
+        }
         self.deactivate();
         return;
       }
@@ -352,6 +420,7 @@ impl Producer {
             Ok::<(), String>(())
           })();
           if let Err(error) = result {
+            self.trace.state("hook-setup-failed");
             log::warn!("FFXIV event hook setup failed: {error}");
             self.deactivate();
             return;
@@ -365,8 +434,12 @@ impl Producer {
           }
           self.setup.store(2, Ordering::Release);
         }
-        Ok(None) => self.setup.store(0, Ordering::Release),
+        Ok(None) => {
+          self.trace.state("setup-lobby-absent");
+          self.setup.store(0, Ordering::Release);
+        }
         Err(error) => {
+          self.trace.call("setup-lobby-read", error);
           log::warn!("FFXIV lobby acquisition failed: {error:?}");
           self.deactivate();
           return;
@@ -374,11 +447,15 @@ impl Producer {
       }
     }
     if self.setup.load(Ordering::Acquire) != 2 {
+      if self.setup.load(Ordering::Acquire) == 1 {
+        self.trace.state("setup-incomplete");
+      }
       return;
     }
     if already_setup {
       if let Some(lifecycle) = self.lifecycle.get() {
         if let Err(error) = unsafe { lifecycle.on_tick(this) } {
+          self.trace.state("agent-route-refresh-failed");
           log::warn!("FFXIV agent route refresh failed: {error}");
           self.deactivate();
           return;
@@ -386,8 +463,13 @@ impl Producer {
       }
     }
     let Some(condition_flags) = condition_flags else {
+      self.trace.state("conditions-absent");
       if let (Some(presence), Some(epoch)) = (self.presence_state.get(), sample_epoch) {
-        presence.clear_sample(epoch);
+        clear_presence(
+          presence,
+          epoch,
+          crate::presence_state::ClearReason::ConditionFlagsMissing
+        );
       }
       return;
     };
@@ -398,17 +480,96 @@ impl Producer {
       if let Some(sample_epoch) = sample_epoch {
         if presence.begin_sample(sample_epoch) {
           match unsafe { native::lobby(this, &context) } {
-            Ok(Some(lobby)) => match unsafe { native::presence_sample(&context, &lobby, condition_flags) } {
-              Ok(Some(sample)) if context.ensure_live().is_ok() => presence.sample(sample_epoch, sample),
-              _ => presence.clear_sample(sample_epoch)
-            },
-            _ => {
+            Ok(Some(lobby)) => {
+              if !lobby.logged_in {
+                self.trace.state("lobby-logged-out");
+                clear_presence(
+                  presence,
+                  sample_epoch,
+                  crate::presence_state::ClearReason::LobbyLoggedOut
+                );
+              } else {
+                match unsafe { native::presence_sample(&context, &lobby, condition_flags) } {
+                  Ok(native::PresenceSampleResult::Ready(sample)) => match context.ensure_live() {
+                    Ok(()) => {
+                      presence.sample(sample_epoch, sample);
+                      self.trace.state("native-sample-ready");
+                    }
+                    Err(error) => {
+                      self.trace.context("publish-liveness", error);
+                      clear_presence(
+                        presence,
+                        sample_epoch,
+                        crate::presence_state::ClearReason::ContextLivenessFailure
+                      );
+                    }
+                  },
+                  Ok(native::PresenceSampleResult::Missing(native::PresenceMissingStage::LocalCharacter)) => {
+                    match context.ensure_live() {
+                      Ok(()) => {
+                        let accepted = presence.local_character_missing(sample_epoch);
+                        self.trace.state(if accepted {
+                          "local-player-absent"
+                        } else {
+                          "absence-epoch-or-admission-rejected"
+                        });
+                      }
+                      Err(error) => {
+                        self.trace.context("absence-liveness", error);
+                        clear_presence(
+                          presence,
+                          sample_epoch,
+                          crate::presence_state::ClearReason::ContextLivenessFailure
+                        );
+                      }
+                    }
+                  }
+                  Ok(native::PresenceSampleResult::Missing(stage)) => {
+                    self.trace.state(match stage {
+                      native::PresenceMissingStage::LocalCharacter => "local-player-absent",
+                      native::PresenceMissingStage::GameMain => "game-main-absent"
+                    });
+                    clear_presence(presence, sample_epoch, missing_presence_reason(stage));
+                  }
+                  Err(error) => {
+                    self.trace.context(error.stage, error.error);
+                    clear_presence(
+                      presence,
+                      sample_epoch,
+                      if is_context_liveness_context(&error.error) {
+                        crate::presence_state::ClearReason::ContextLivenessFailure
+                      } else {
+                        crate::presence_state::ClearReason::NativeSampleFailure
+                      }
+                    );
+                  }
+                }
+              }
+            }
+            Ok(None) => {
+              self.trace.state("lobby-absent");
+              clear_presence(presence, sample_epoch, crate::presence_state::ClearReason::LobbyMissing);
+            }
+            Err(error) => {
+              self.trace.call("lobby-read", error);
               // Missing optional native projections make this sample unknown;
               // they do not tear down unrelated event routes.
-              presence.clear_sample(sample_epoch);
+              clear_presence(
+                presence,
+                sample_epoch,
+                if is_context_liveness_failure(&error) {
+                  crate::presence_state::ClearReason::ContextLivenessFailure
+                } else {
+                  crate::presence_state::ClearReason::LobbyReadFailure
+                }
+              );
             }
           }
+        } else {
+          self.trace.state("presence-epoch-or-admission-rejected");
         }
+      } else {
+        self.trace.state("client-state-epoch-closed");
       }
     }
     match unsafe { native::local_player_sample(&context) } {
@@ -419,18 +580,30 @@ impl Producer {
         local
       ),
       Ok(None) => {}
-      Err(_) => self.deactivate()
+      Err(error) => {
+        self.trace.context("login-local-player", error);
+        self.deactivate();
+      }
     }
   }
 
   unsafe fn on_logout(&self, parameters: *mut LogoutParams) {
-    let Ok(context) = self.runtime.context() else {
-      self.deactivate();
-      return;
+    let context = match self.runtime.context() {
+      Ok(context) => context,
+      Err(error) => {
+        self.trace.state("logout-context-failed");
+        log::warn!("[presence-sampler-v1] logout context unavailable: {error:?}");
+        self.deactivate();
+        return;
+      }
     };
-    let Ok(_admission) = context.provider().acquire_admission() else {
-      self.deactivate();
-      return;
+    let _admission = match context.provider().acquire_admission() {
+      Ok(admission) => admission,
+      Err(error) => {
+        self.trace.context("logout-admission", error.into());
+        self.deactivate();
+        return;
+      }
     };
     let copied = if parameters.is_null() {
       None
@@ -450,12 +623,19 @@ impl Producer {
     };
     self.stream.logout(copied);
     if let Some(presence) = self.presence_state.get() {
-      presence.logout();
+      if presence.logout() {
+        log::warn!(
+          "FFXIV presence became not ready: reason={}",
+          crate::presence_state::ClearReason::Logout.label()
+        );
+      }
     }
   }
 
   pub fn deactivate(&self) {
-    self.active.store(false, Ordering::Release);
+    if self.active.swap(false, Ordering::AcqRel) {
+      self.trace.stopped();
+    }
     self.callbacks.close();
     self.stream.close();
     self.condition_stream.close();
@@ -481,7 +661,13 @@ impl Producer {
 
 unsafe extern "win64" fn tick_detour(this: *mut Framework) -> u8 {
   let Some(handler) = TICK.get() else { return 0 };
-  let Some(lease) = handler.access.enter() else { return 0 };
+  let Some(lease) = handler.access.enter() else {
+    handler.owner.trace.state("tick-hook-entry-unavailable");
+    return 0;
+  };
+  if !lease.policy_allowed() && handler.owner.active.load(Ordering::Acquire) {
+    handler.owner.trace.state("tick-hook-policy-closed");
+  }
   unsafe {
     dispatch::tick(
       lease.original(),
@@ -518,6 +704,20 @@ unsafe extern "win64" fn logout_detour(this: *mut LogoutCallbackInterface, param
 #[cfg(test)]
 mod tests {
   use super::*;
+  use andromeda_common::adapters::AdapterEventDrain;
+
+  struct PresenceAccess {
+    context: usize,
+    id: u64
+  }
+
+  impl andromeda_common::adapters::SessionAccess for PresenceAccess {
+    fn validate(&self, context: *mut std::ffi::c_void) -> Result<u64, AnStatus> {
+      (context as usize == self.context)
+        .then_some(self.id)
+        .ok_or(andromeda_abi::AN_STATUS_REVOKED)
+    }
+  }
 
   #[test]
   fn approved_candidate_is_admitted_only_to_execution_supplement() {
@@ -572,5 +772,58 @@ mod tests {
     sample_login(&unfenced, unfenced.epoch(), true, true);
     assert_eq!(unfenced.snapshot().state, stream::ClientState::LoggedIn);
     assert_eq!(unfenced.snapshot().sequence, 2);
+  }
+
+  #[test]
+  fn native_sample_clear_branch_reports_one_bounded_reason() {
+    assert_eq!(
+      missing_presence_reason(native::PresenceMissingStage::LocalCharacter),
+      crate::presence_state::ClearReason::LocalCharacterMissing
+    );
+    assert_eq!(
+      missing_presence_reason(native::PresenceMissingStage::GameMain),
+      crate::presence_state::ClearReason::GameMainMissing
+    );
+    let context = 0xb1000usize;
+    let access = Arc::new(PresenceAccess {
+      context,
+      id: context as u64
+    });
+    let presence = crate::presence_state::Service::new(access).unwrap();
+    presence.bind_session(context as u64, context).unwrap();
+    presence.sample(
+      0,
+      native::PresenceSample {
+        character_name: [0; 64],
+        current_world_id: None,
+        home_world_id: None,
+        content_id: None,
+        free_company_tag: Some([0; 7]),
+        job_id: None,
+        level: None,
+        online_status_id: Some(0),
+        online: true,
+        condition_flags: [0; andromeda_ffxiv_api::condition::CONDITION_FLAG_COUNT],
+        territory_id: 0,
+        map_id: 0,
+        loading_state: 0,
+        party_count: None,
+        housing_original_territory_id: None,
+        housing_ward: None,
+        public_instance_id: None
+      }
+    );
+    assert_eq!(
+      clear_presence(&presence, 0, crate::presence_state::ClearReason::LocalCharacterMissing),
+      Some("local-character-missing")
+    );
+    assert_eq!(
+      clear_presence(&presence, 0, crate::presence_state::ClearReason::LocalCharacterMissing),
+      None
+    );
+    assert_eq!(
+      crate::presence_state::ClearReason::LobbyLoggedOut.label(),
+      "lobby-logged-out"
+    );
   }
 }

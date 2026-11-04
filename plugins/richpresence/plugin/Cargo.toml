@@ -10,10 +10,8 @@ publish = false
 andromeda-abi = { path = "../../../andromeda-abi" }
 andromeda-ffxiv-api = { path = "../../../andromeda-ffxiv-api" }
 andromeda-richpresence-core = { path = "../core" }
-andromeda-richpresence-game-data = { path = "../game-data" }
 andromeda-richpresence-transport = { path = "../transport" }
 andromeda-sdk = { path = "../../../andromeda-sdk" }
-physis = { version = "=0.7.1", default-features = false }
 serde = { version = "1.0.219", features = ["derive"] }
 serde_json = "=1.0.143"
 

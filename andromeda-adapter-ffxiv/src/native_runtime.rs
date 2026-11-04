@@ -252,9 +252,11 @@ mod tests {
       bindings.entries.iter().filter(|entry| entry.id == candidate_id).count(),
       1
     );
-    assert!(andromeda_ffxiv_api::native::binding_metadata::PINNED_BINDING_PROFILE
-      .entry(candidate_id)
-      .is_err());
+    assert!(
+      andromeda_ffxiv_api::native::binding_metadata::PINNED_BINDING_PROFILE
+        .entry(candidate_id)
+        .is_err()
+    );
     assert_eq!(
       andromeda_ffxiv_api::native::binding_metadata::PINNED_PROFILE_ENTRIES.len(),
       andromeda_ffxiv_api::native::bindings::FROZEN_BINDING_COUNT

@@ -37,7 +37,6 @@ def source_files() -> list[Path]:
         ROOT / "andromeda-ffxiv-api",
         ROOT / "andromeda-sdk",
         ROOT / "plugins/richpresence/core",
-        ROOT / "plugins/richpresence/game-data",
         ROOT / "plugins/richpresence/transport",
         ROOT / "plugins/richpresence/plugin",
     ]

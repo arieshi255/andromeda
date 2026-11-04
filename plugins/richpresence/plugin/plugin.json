@@ -6,7 +6,7 @@
     {
       "name": "ffxiv.presence_state",
       "major": 1,
-      "min_minor": 1,
+      "min_minor": 2,
       "min_size": 24
     },
     {
@@ -14,7 +14,13 @@
       "major": 1,
       "min_minor": 0,
       "min_size": 12
+    },
+    {
+      "name": "game.ffxiv.data",
+      "major": 1,
+      "min_minor": 1,
+      "min_size": 64
     }
   ],
-  "permissions": ["presence_state", "ui"]
+  "permissions": ["presence_state", "ui", "game.ffxiv.data"]
 }

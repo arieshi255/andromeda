@@ -1,5 +1,4 @@
 use andromeda_richpresence_core::Config;
-use physis::Language;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
@@ -34,7 +33,9 @@ pub struct PluginConfig {
   pub app_id: String,
   #[serde(default)]
   pub assets: AssetConfig,
-  #[serde(default)]
+  // Retained only so older files remain readable.  The shared data service
+  // owns game-data access; new files must not persist a private game path.
+  #[serde(default, skip_serializing)]
   pub game_path: String,
   #[serde(default = "default_language")]
   pub language: String,
@@ -103,17 +104,20 @@ fn valid_application_id(value: &str) -> bool {
     value.bytes().any(|byte| byte != b'0')
 }
 
-pub fn parse_language(value: &str) -> Option<Language> {
+/// Parse the shared service language IDs.  IDs 0..=7 are the only supported
+/// values; the legacy/Taiwanese ID 8 is intentionally unsupported.
+pub fn parse_language(value: &str) -> Option<u32> {
   match value.trim().to_ascii_lowercase().as_str() {
-    "none" => Some(Language::None),
-    "japanese" | "ja" => Some(Language::Japanese),
-    "english" | "en" => Some(Language::English),
-    "german" | "de" => Some(Language::German),
-    "french" | "fr" => Some(Language::French),
-    "chinesesimplified" | "zh-cn" => Some(Language::ChineseSimplified),
-    "chinesetraditional" | "zh-tw" => Some(Language::ChineseTraditional),
-    "korean" | "ko" => Some(Language::Korean),
-    "traditionalchinese" => Some(Language::TraditionalChinese),
+    "none" => Some(0),
+    "japanese" | "ja" => Some(1),
+    "english" | "en" => Some(2),
+    "german" | "de" => Some(3),
+    "french" | "fr" => Some(4),
+    "chinesesimplified" | "zh-cn" => Some(5),
+    "chinesetraditional" | "zh-tw" => Some(6),
+    "korean" | "ko" => Some(7),
+    // ID 8 was a legacy reader value, not a shared-service language.
+    "traditionalchinese" => None,
     _ => None
   }
 }

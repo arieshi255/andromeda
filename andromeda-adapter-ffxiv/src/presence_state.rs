@@ -65,6 +65,37 @@ pub(crate) struct Service {
   snapshot: Mutex<Snapshot>
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ClearReason {
+  ConditionFlagsMissing,
+  ConditionFlagsReadFailure,
+  LobbyMissing,
+  LobbyReadFailure,
+  LobbyLoggedOut,
+  LocalCharacterMissing,
+  GameMainMissing,
+  NativeSampleFailure,
+  ContextLivenessFailure,
+  Logout
+}
+
+impl ClearReason {
+  pub(crate) fn label(self) -> &'static str {
+    match self {
+      Self::ConditionFlagsMissing => "condition-flags-missing",
+      Self::ConditionFlagsReadFailure => "condition-flags-read-failure",
+      Self::LobbyMissing => "lobby-missing",
+      Self::LobbyReadFailure => "lobby-read-failure",
+      Self::LobbyLoggedOut => "lobby-logged-out",
+      Self::LocalCharacterMissing => "local-character-missing",
+      Self::GameMainMissing => "game-main-missing",
+      Self::NativeSampleFailure => "native-sample-failure",
+      Self::ContextLivenessFailure => "context-liveness-failure",
+      Self::Logout => "logout"
+    }
+  }
+}
+
 impl Service {
   pub(crate) fn new(access: Arc<dyn SessionAccess>) -> Result<Arc<Self>, AnStatus> {
     static NEXT_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -138,6 +169,8 @@ impl Service {
     }
     state.value.sample_sequence = next_sequence;
     state.value.flags = FLAG_PRODUCER_READY | FLAG_STATE_KNOWN | FLAG_CHARACTER_CONTINUITY;
+    state.value.observation_kind = OBSERVATION_KIND_READY;
+    state.value.observation_provenance = OBSERVATION_PROVENANCE_NATIVE_READY;
     state.value.known = KNOWN_ONLINE | KNOWN_CONDITIONS | KNOWN_LOADING | KNOWN_TERRITORY;
     state.value.content_id = content_id;
     if native.current_world_id.is_some() {
@@ -211,12 +244,60 @@ impl Service {
     state.sampled_at = Some(Instant::now());
   }
 
-  pub(crate) fn clear_sample(&self, sample_epoch: u64) {
-    let Ok(_admission) = self.gate.admit() else { return };
-    let Ok(mut state) = self.snapshot.lock() else { return };
+  /// Record only the qualifying, logged-in local-character absence. The
+  /// envelope is deliberately NOT_READY to prevent consumers from publishing
+  /// new activity data. It advances the same sequence and age contract as a
+  /// normal sample, while retaining prior identity only for a subsequent
+  /// sample in the same live epoch.
+  pub(crate) fn local_character_missing(&self, sample_epoch: u64) -> bool {
+    let Ok(_admission) = self.gate.admit() else {
+      return false;
+    };
+    let Ok(mut state) = self.snapshot.lock() else {
+      return false;
+    };
     if state.sample_epoch != sample_epoch {
-      return;
+      return false;
     }
+    let Some(next_sequence) = state.value.sample_sequence.checked_add(1) else {
+      self.gate.close();
+      return false;
+    };
+    let continuity_epoch = if state.value.continuity_epoch == 0 {
+      1
+    } else {
+      state.value.continuity_epoch
+    };
+    let mut value = AnFfxivPresenceStateV1::default();
+    value.header = header::<AnFfxivPresenceStateV1>();
+    value.flags = FLAG_PRODUCER_READY | FLAG_LOCAL_CHARACTER_ABSENT;
+    value.observation_kind = OBSERVATION_KIND_LOCAL_CHARACTER_ABSENT;
+    value.observation_provenance = OBSERVATION_PROVENANCE_LOGGED_IN_LOCAL_CHARACTER_MISSING;
+    value.owner_generation = self.generation;
+    value.sample_sequence = next_sequence;
+    value.continuity_epoch = continuity_epoch;
+    state.value = value;
+    state.sampled_at = Some(Instant::now());
+    true
+  }
+
+  pub(crate) fn clear_sample(&self, sample_epoch: u64) -> bool {
+    let Ok(_admission) = self.gate.admit() else {
+      return false;
+    };
+    let Ok(mut state) = self.snapshot.lock() else {
+      return false;
+    };
+    if state.sample_epoch != sample_epoch {
+      return false;
+    }
+    // Logout is a durable verified observation, not a failed projection. Keep
+    // it visible through subsequent incomplete menu-frame reads until a ready
+    // or logged-in-absence sample supersedes it.
+    if state.value.observation_kind == OBSERVATION_KIND_LOGGED_OUT {
+      return false;
+    }
+    let was_ready = state.sampled_at.is_some();
     let sequence = state.value.sample_sequence;
     let continuity_epoch = state.value.continuity_epoch.saturating_add(1);
     state.value = AnFfxivPresenceStateV1::default();
@@ -227,22 +308,49 @@ impl Service {
     state.sampled_at = None;
     state.last_content_id = 0;
     state.last_name = [0; 64];
+    was_ready
   }
 
-  pub(crate) fn logout(&self) {
+  /// Preserve verified logout provenance; failures/missing projections still
+  /// use the distinct zero unknown NOT_READY result.
+  pub(crate) fn logged_out(&self, sample_epoch: u64) -> bool {
+    let Ok(_admission) = self.gate.admit() else {
+      return false;
+    };
+    let Ok(mut state) = self.snapshot.lock() else {
+      return false;
+    };
+    if state.sample_epoch != sample_epoch || state.value.observation_kind == OBSERVATION_KIND_LOGGED_OUT {
+      return false;
+    }
+    self.write_logout(&mut state);
+    true
+  }
+
+  fn write_logout(&self, state: &mut Snapshot) {
+    let sequence = state.value.sample_sequence;
+    let continuity_epoch = state.value.continuity_epoch.saturating_add(1);
+    state.value = AnFfxivPresenceStateV1::default();
+    state.value.header = header::<AnFfxivPresenceStateV1>();
+    state.value.owner_generation = self.generation;
+    state.value.sample_sequence = sequence;
+    state.value.continuity_epoch = continuity_epoch;
+    state.value.observation_kind = OBSERVATION_KIND_LOGGED_OUT;
+    state.value.observation_provenance = OBSERVATION_PROVENANCE_LOBBY_LOGGED_OUT;
+    state.sampled_at = Some(Instant::now());
+    state.last_content_id = 0;
+    state.last_name = [0; 64];
+  }
+
+  pub(crate) fn logout(&self) -> bool {
     if let Ok(mut state) = self.snapshot.lock() {
-      let sequence = state.value.sample_sequence;
-      let continuity_epoch = state.value.continuity_epoch.saturating_add(1);
+      let was_ready = state.sampled_at.is_some() && state.value.observation_kind != OBSERVATION_KIND_LOGGED_OUT;
       let sample_epoch = state.sample_epoch.saturating_add(1);
-      state.value = AnFfxivPresenceStateV1::default();
-      state.value.header = header::<AnFfxivPresenceStateV1>();
-      state.value.owner_generation = self.generation;
-      state.value.sample_sequence = sequence;
-      state.value.continuity_epoch = continuity_epoch;
+      self.write_logout(&mut state);
       state.sample_epoch = sample_epoch;
-      state.sampled_at = None;
-      state.last_content_id = 0;
-      state.last_name = [0; 64];
+      was_ready
+    } else {
+      false
     }
   }
 
@@ -266,7 +374,14 @@ impl Service {
     let mut value = state.value;
     value.sample_age_millis = sampled_at.elapsed().as_millis().min(u64::MAX as u128) as u64;
     unsafe { out.write(value) };
-    Ok(())
+    if matches!(
+      value.observation_kind,
+      OBSERVATION_KIND_LOCAL_CHARACTER_ABSENT | OBSERVATION_KIND_LOGGED_OUT
+    ) {
+      Err(AN_STATUS_NOT_READY)
+    } else {
+      Ok(())
+    }
   }
 }
 
@@ -467,6 +582,8 @@ mod tests {
     assert_eq!(status, AN_OK);
     assert_eq!(value.sample_sequence, 1);
     assert_eq!(value.continuity_epoch, 1);
+    assert_eq!(value.observation_kind, OBSERVATION_KIND_READY);
+    assert_eq!(value.observation_provenance, OBSERVATION_PROVENANCE_NATIVE_READY);
     assert_eq!(&value.character_name[..4], b"Mimi");
     assert_eq!(value.content_id, 123);
     assert_eq!(value.current_world_id, 42);
@@ -513,6 +630,81 @@ mod tests {
       assert_eq!(snapshot.loading_state, loading_state);
       assert_eq!(snapshot.sample_sequence, sequence as u64 + 1);
     }
+  }
+
+  #[test]
+  fn logged_in_local_character_absence_is_a_zero_personal_data_not_ready_envelope() {
+    let fixture = Fixture::new();
+    fixture.service.sample(0, sample(Some(123), b"Mimi", Some(4)));
+    let (_, ready) = fixture.snapshot();
+
+    assert!(fixture.service.local_character_missing(0));
+    let (status, absent) = fixture.snapshot();
+    assert_eq!(status, AN_STATUS_NOT_READY);
+    let expected_header = header::<AnFfxivPresenceStateV1>();
+    assert_eq!(absent.header.struct_size, expected_header.struct_size);
+    assert_eq!(absent.header.major, expected_header.major);
+    assert_eq!(absent.header.minor, expected_header.minor);
+    assert_eq!(absent.flags, FLAG_PRODUCER_READY | FLAG_LOCAL_CHARACTER_ABSENT);
+    assert_eq!(absent.observation_kind, OBSERVATION_KIND_LOCAL_CHARACTER_ABSENT);
+    assert_eq!(
+      absent.observation_provenance,
+      OBSERVATION_PROVENANCE_LOGGED_IN_LOCAL_CHARACTER_MISSING
+    );
+    assert_eq!(absent.owner_generation, ready.owner_generation);
+    assert_eq!(absent.continuity_epoch, ready.continuity_epoch);
+    assert_eq!(absent.sample_sequence, ready.sample_sequence + 1);
+    assert_eq!(absent.known, 0);
+    assert_eq!(absent.content_id, 0);
+    assert_eq!(absent.character_name, [0; 64]);
+    assert_eq!(absent.free_company_tag, [0; 64]);
+    assert_eq!(absent.condition_flags, [0; 112]);
+    assert_eq!(absent.current_world_id, 0);
+    assert_eq!(absent.home_world_id, 0);
+    assert_eq!(absent.job_id, 0);
+    assert_eq!(absent.level, 0);
+    assert_eq!(absent.online_state, ONLINE_UNKNOWN);
+    assert_eq!(absent.loading_state, LOADING_UNKNOWN);
+    assert_eq!(absent.territory_id, 0);
+    assert_eq!(absent.map_id, 0);
+    assert_eq!(absent.party_count, 0);
+    assert_eq!(absent.housing_ward, 0);
+    assert_eq!(absent.public_instance_id, 0);
+
+    assert!(fixture.service.local_character_missing(0));
+    let (status, repeated) = fixture.snapshot();
+    assert_eq!(status, AN_STATUS_NOT_READY);
+    assert_eq!(repeated.sample_sequence, absent.sample_sequence + 1);
+    assert!(repeated.sample_age_millis < 1_000);
+
+    fixture.service.sample(0, sample(Some(123), b"Mimi", Some(4)));
+    let (status, recovered) = fixture.snapshot();
+    assert_eq!(status, AN_OK);
+    assert_eq!(recovered.sample_sequence, repeated.sample_sequence + 1);
+    assert_eq!(recovered.continuity_epoch, ready.continuity_epoch);
+    assert_eq!(recovered.observation_kind, OBSERVATION_KIND_READY);
+    assert_eq!(&recovered.character_name[..4], b"Mimi");
+  }
+
+  #[test]
+  fn hard_clear_after_absence_resets_retained_identity_and_epoch_fence() {
+    let fixture = Fixture::new();
+    fixture.service.sample(0, sample(Some(123), b"Mimi", Some(4)));
+    assert!(fixture.service.local_character_missing(0));
+    let (_, absent) = fixture.snapshot();
+    assert!(fixture.service.clear_sample(0));
+    let (status, cleared) = fixture.snapshot();
+    assert_eq!(status, AN_STATUS_NOT_READY);
+    assert_eq!(cleared.flags, 0);
+    assert_eq!(cleared.owner_generation, 0);
+    assert_eq!(cleared.sample_sequence, 0);
+    assert_eq!(cleared.continuity_epoch, 0);
+
+    fixture.service.sample(0, sample(Some(123), b"Mimi", Some(4)));
+    let (status, recovered) = fixture.snapshot();
+    assert_eq!(status, AN_OK);
+    assert_eq!(recovered.sample_sequence, absent.sample_sequence + 1);
+    assert_eq!(recovered.continuity_epoch, absent.continuity_epoch + 1);
   }
 
   #[test]
@@ -578,7 +770,7 @@ mod tests {
     assert!(unknown.known & KNOWN_ONLINE_STATUS_ID != 0);
     assert!(unknown.known & KNOWN_FREE_COMPANY_TAG != 0);
 
-    fixture.service.logout();
+    assert!(fixture.service.logout());
     let (status, cleared) = fixture.snapshot();
     assert_eq!(status, AN_STATUS_NOT_READY);
     assert_eq!(cleared.flags, 0);
@@ -592,6 +784,58 @@ mod tests {
     let (status, resumed) = fixture.snapshot();
     assert_eq!(status, AN_OK);
     assert_eq!(resumed.sample_sequence, 3);
+  }
+
+  #[test]
+  fn records_only_ready_to_not_ready_transitions_and_rearms_after_recovery() {
+    let fixture = Fixture::new();
+    fixture.service.sample(0, sample(Some(123), b"Mimi", Some(4)));
+
+    assert_eq!(ClearReason::LocalCharacterMissing.label(), "local-character-missing");
+    assert!(fixture.service.clear_sample(0));
+    assert!(!fixture.service.clear_sample(0));
+    assert_eq!(fixture.snapshot().0, AN_STATUS_NOT_READY);
+
+    fixture.service.sample(0, sample(Some(456), b"Mimi", Some(4)));
+    assert_eq!(fixture.snapshot().0, AN_OK);
+    assert!(fixture.service.clear_sample(0));
+    assert!(!fixture.service.clear_sample(0));
+    assert_eq!(fixture.snapshot().0, AN_STATUS_NOT_READY);
+  }
+
+  #[test]
+  fn logout_only_reports_a_ready_to_not_ready_transition() {
+    let fixture = Fixture::new();
+    assert!(!fixture.service.logout());
+    fixture.service.sample(1, sample(Some(123), b"Mimi", Some(4)));
+    assert!(fixture.service.logout());
+    assert!(!fixture.service.logout());
+    assert_eq!(fixture.snapshot().0, AN_STATUS_NOT_READY);
+  }
+
+  #[test]
+  fn verified_logout_marker_is_distinct_from_unknown_and_rejects_stale_epochs() {
+    let fixture = Fixture::new();
+    fixture.service.sample(0, sample(Some(123), b"Mimi", Some(4)));
+    assert!(!fixture.service.logged_out(99));
+    assert_eq!(fixture.snapshot().0, AN_OK);
+    assert!(fixture.service.logged_out(0));
+    let (status, value) = fixture.snapshot();
+    assert_eq!(status, AN_STATUS_NOT_READY);
+    assert_eq!(value.observation_kind, OBSERVATION_KIND_LOGGED_OUT);
+    assert_eq!(value.observation_provenance, OBSERVATION_PROVENANCE_LOBBY_LOGGED_OUT);
+    assert_eq!(value.header.minor, 3);
+    assert_eq!(value.flags | value.known | value.content_id, 0);
+    assert_eq!(value.character_name, [0; 64]);
+    assert!(!fixture.service.logged_out(0));
+    assert!(!fixture.service.clear_sample(0));
+    assert_eq!(fixture.snapshot().1.observation_kind, OBSERVATION_KIND_LOGGED_OUT);
+    fixture.service.sample(0, sample(Some(456), b"Returned", Some(1)));
+    assert!(fixture.service.clear_sample(0));
+    let (status, unknown) = fixture.snapshot();
+    assert_eq!(status, AN_STATUS_NOT_READY);
+    assert_eq!(unknown.observation_kind, OBSERVATION_KIND_UNKNOWN);
+    assert_eq!(unknown.observation_provenance, OBSERVATION_PROVENANCE_NONE);
   }
 
   #[test]

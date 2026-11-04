@@ -40,6 +40,8 @@ pub struct TransportSnapshot {
   pub stage: TransportStage,
   pub last_ack_sequence: Option<u64>,
   pub ack_count: u64,
+  pub lease_expiry_count: u64,
+  pub clear_ack_count: u64,
   pub last_heartbeat: Option<EnqueueStatus>,
   pub last_publish: Option<EnqueueStatus>
 }
@@ -60,8 +62,11 @@ pub(super) struct TransportStatus {
   ack_sequence: AtomicU64,
   ack_sequence_present: AtomicBool,
   ack_count: AtomicU64,
+  lease_expiry_count: AtomicU64,
+  clear_ack_count: AtomicU64,
   heartbeat: AtomicU8,
-  publish: AtomicU8
+  publish: AtomicU8,
+  retain: AtomicU8
 }
 
 impl TransportStatus {
@@ -72,8 +77,11 @@ impl TransportStatus {
       ack_sequence: AtomicU64::new(0),
       ack_sequence_present: AtomicBool::new(false),
       ack_count: AtomicU64::new(0),
+      lease_expiry_count: AtomicU64::new(0),
+      clear_ack_count: AtomicU64::new(0),
       heartbeat: AtomicU8::new(STATUS_ENQUEUE_NONE),
-      publish: AtomicU8::new(STATUS_ENQUEUE_NONE)
+      publish: AtomicU8::new(STATUS_ENQUEUE_NONE),
+      retain: AtomicU8::new(STATUS_ENQUEUE_NONE)
     }
   }
 
@@ -99,12 +107,24 @@ impl TransportStatus {
     self.set_stage(TransportStage::CommandAck);
   }
 
+  pub(super) fn record_lease_expiry(&self) {
+    self.lease_expiry_count.fetch_add(1, Ordering::AcqRel);
+  }
+
+  pub(super) fn record_clear_ack(&self) {
+    self.clear_ack_count.fetch_add(1, Ordering::AcqRel);
+  }
+
   pub(super) fn record_heartbeat(&self, status: EnqueueStatus) {
     self.heartbeat.store(enqueue_code(status), Ordering::Release);
   }
 
   pub(super) fn record_publish(&self, status: EnqueueStatus) {
     self.publish.store(enqueue_code(status), Ordering::Release);
+  }
+
+  pub(super) fn record_retain(&self, status: EnqueueStatus) {
+    self.retain.store(enqueue_code(status), Ordering::Release);
   }
 
   pub(super) fn snapshot(&self) -> TransportSnapshot {
@@ -124,6 +144,8 @@ impl TransportStatus {
         .load(Ordering::Acquire)
         .then(|| self.ack_sequence.load(Ordering::Acquire)),
       ack_count: self.ack_count.load(Ordering::Acquire),
+      lease_expiry_count: self.lease_expiry_count.load(Ordering::Acquire),
+      clear_ack_count: self.clear_ack_count.load(Ordering::Acquire),
       last_heartbeat: decode_enqueue(self.heartbeat.load(Ordering::Acquire)),
       last_publish: decode_enqueue(self.publish.load(Ordering::Acquire))
     }

@@ -16,7 +16,7 @@ use std::sync::LazyLock;
 
 mod reviewed;
 
-pub use reviewed::{reviewed_production_profiles, REVIEWED_IMAGE_SHA256};
+pub use reviewed::{REVIEWED_IMAGE_SHA256, reviewed_production_profiles};
 
 pub use andromeda_native::support::{BindingId, BindingKind, BindingRoute, CallingConvention, HiddenReturn};
 

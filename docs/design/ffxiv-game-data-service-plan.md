@@ -1,47 +1,113 @@
 ---
-status: not-started
-phase: 1
+status: implemented-bounded
+phase: D
 updated: 2026-11-03
 ---
 
-# Implementation Plan: Shared FFXIV Game Data
+# Shared FFXIV Game Data Service
 
-## Goal
-Let FFXIV plugins query version-checked, copied game-data values without configuring a game path or shipping their own EXD schemas, while preserving Andromeda's exact executable-profile authorization.
+This document records the bounded implementation handoff. It is not a native
+Windows production-runtime or live-game authorization. The data service is
+optional and data-local failure does not veto otherwise authorized native
+adapter construction.
 
-## Context & Decisions
-| Decision | Rationale | Source |
-| --- | --- | --- |
-| Put the reader, schema catalog, and data compatibility policy in `andromeda-adapter-ffxiv`, with a copied ABI in `andromeda-ffxiv-api`; leave the generic host game-free. | The adapter already owns reviewed FFXIV identity, service publication, and session revocation; one runtime reader can serve multiple plugins. | `ref:ses_e6182721effeELSI1sAdDEFZdP`, `ref:ses_e617ea55fffepY2VAq3rpnm5xE` |
-| Derive `game/sqpack` from the selected process's full executable-module path, not the DLL, current directory, runner, or a plugin config path. | Dalamud derives data from its injected process; Andromeda currently retains only the executable basename and independently reads `ffxivgame.ver`. | `ref:ses_e6182721effeELSI1sAdDEFZdP`, `ref:ses_e6182531affeq51OfVjANKqpiw` |
-| Keep executable identity/profile, observed installation/data revision, schema bundle, and semantic ABI version distinct. | Several executable profiles can share one EXD layout; a version string or matching EXH structure neither selects nor authorizes native bindings or proves unchanged semantics. | `ref:ses_e617ea55fffepY2VAq3rpnm5xE` |
-| Start with typed semantic queries and a central extensible sheet catalog, not a raw column-ordinal ABI or an all-sheet generator. | Plugins need names and joins without duplicating physical schemas; the four Rich Presence query families are a bounded first consumer. | `ref:ses_e617ea55fffepY2VAq3rpnm5xE`, `ref:ses_e6182531affeq51OfVjANKqpiw` |
-| Treat Dalamud/Lumina as design references, not source to transplant; resolve schema input/distribution rights first. | Lumina's typed generator and per-sheet EXH checksum checks are useful patterns, but Dalamud code is AGPL and EXDSchema has no declared license in the researched repository. | `ref:ses_e6182531affeq51OfVjANKqpiw`, `ref:ses_e617ea55fffepY2VAq3rpnm5xE` |
+## Implemented boundary
 
-## Phase 1: Provenance and compatibility contract [PENDING]
-- [ ] **1.1 Record a source/license/distribution decision** for schema names/mappings, existing AGPL Rich Presence reader code, physis parser dependency and any host linkage; distinguish permission to read an installed game file from rights to derive and distribute a schema artifact. Do not move existing plugin code merely because it carries an AGPL notice; do not copy the read-only FFXIVClientStructs clone or wholesale vendor EXDSchema. ← CURRENT
-- [ ] 1.2 Inventory reviewed executable profiles, their native-binding provenance, and game/data revisions; specify an explicit reviewed `(executable fingerprint, selected catalog entry, observed data revision, schema bundle)` compatibility table. Explicitly resolve today's native-source `2026.10.16` versus Rich Presence schema `2026.09.01` pairing; matching EXH layout alone cannot establish it. Current global `SOURCE_VERSION`/catalog assumptions must be reviewed before claiming two distinct native-binding generations. No version/CRC-driven profile promotion. → `ref:ses_e617ea55fffepY2VAq3rpnm5xE`
-- [ ] 1.3 Define a separate immutable schema-bundle identity with per-sheet EXH column/variant/fixed-data signatures, semantic field mappings, and provenance. A matching signature validates physical layout only; a reviewed mapping must establish semantic compatibility. Reject unknown, ambiguous, or mismatched combinations with categorized errors. → `ref:ses_e6182531affeq51OfVjANKqpiw`, `ref:ses_e617ea55fffepY2VAq3rpnm5xE`
-- [ ] 1.4 Agree the evidence inputs: an approved genuine EXH→EXD sample and an independently known named row for a small positive preflight. Seek explicit authorization before reading any user installation or new private game files; synthetic fixtures remain useful but cannot alone establish real schema semantics. Record source provenance for expected row and data revision independently of the decoder. → `ref:ses_e617ea55fffepY2VAq3rpnm5xE`
+The adapter admits data only when the optional, exact reviewed pairing is
+available: one selected executable profile, its observed data revision/marker,
+and the pinned generated-schema input manifest
+`f45417d85743fec614c95a398ce802bd437eaa90577c0a44f3a7aeca9259fa8f` (see
+[`PROVENANCE.md`](../../andromeda-ffxiv-sheets/PROVENANCE.md)). The marker is
+read through an anchored read-only handle on the same retained root used by
+SqPack. Missing identity, marker, schema admission, or supported assets makes
+the data service unavailable while leaving native services alone. A changed
+marker or observed archive generation permanently retires that data
+generation; it is not silently refreshed.
 
-## Phase 2: Process-tied data source [PENDING]
-- [ ] 2.1 Retain the selected main executable's full OS-native module path alongside its current basename/machine/file-hash observation (`andromeda-common/src/services/modules.rs`, `andromeda-adapter-ffxiv/src/registry.rs`); after exact profile selection, require `ffxiv_dx11.exe`, derive its parent `game/` and `sqpack/`, and observe sibling `ffxivgame.ver`. Do not infer a game directory for `andromeda-runner`. → `ref:ses_e6182721effeELSI1sAdDEFZdP`
-- [ ] 2.2 Open only read-only archive handles, validate path/file identity and selected data markers against the reviewed compatibility table, and bind the reader to one installation/data generation. On missing/changed files, path ambiguity, or unsupported data revision, fail the data service closed while leaving otherwise authorized native services alone. No path override in the MVP; a later override needs a separate explicit policy/evidence gate and cannot be inferred safe from version or EXH matches. → `ref:ses_e617ea55fffepY2VAq3rpnm5xE`
-- [ ] 2.3 Test executable/runner separation, wrong basename/digest, symlink/canonicalization and file-replacement cases, plus permitted A/B profile/data/schema combinations. Do not present disk hash as a hash of mapped image bytes. → `ref:ses_e6182721effeELSI1sAdDEFZdP`
+These are four independent identities:
 
-## Phase 3: Shared copied-data service [PENDING]
-- [ ] 3.1 Publish `ffxiv.game_data` as a versioned adapter interface with caller-owned POD/byte-buffer outputs and SDK wrappers. Start with `world`+data-center, `class_job`, `territory`+linked place name, and `online_status`; keep presentation, Discord policy, and asset selection in plugins. Add new sheet mappings centrally as consumers justify them; do not expose physical ordinals. → `ref:ses_e617ea55fffepY2VAq3rpnm5xE`
-- [ ] 3.2 Include explicit requested/resolved language, generation and required buffer size; distinguish missing row, unavailable sheet/language, unsupported schema, stale generation, insufficient capacity, and revoked session. Never return archive pointers, silently truncate text, or interpret unknown as zero. Expose selected executable fingerprint and schema-bundle ID as distinct non-authorizing metadata; any catalog-entry/binding-profile ID must be defined and obtained from the selected object, never a global constant. → `ref:ses_e617ea55fffepY2VAq3rpnm5xE`
-- [ ] 3.3 Use a bounded worker-only reader/cache keyed by installation generation, bundle, sheet, language, and row; cap decoded page bytes and text as well as row count. Validate session, service/adapter admission, and data generation on every call including cached function-pointer/cache-hit paths; retain callable owners and admitted operations through quiescent retirement. Require restart rather than silently mixing data after an on-disk revision change. No I/O on render/framework callbacks. → `ref:ses_e617ea55fffepY2VAq3rpnm5xE`
-- [ ] 3.4 Gate the vertical proof on a genuine approved `World` EXH/EXD row: selected profile → data generation → schema check → host table → independent expected name in a consumer, **in the same executed Windows-target test/DLL fixture** with a nonzero body-completion marker. Record selected fingerprint/bundle/generation, command, CWD/environment, exit, raw diagnostics and input/output hashes. Compilation, a skipped test, or separate synthetic host and real-data tests do not satisfy this gate. Only then expand to the other Rich Presence queries. → `ref:ses_e617ea55fffepY2VAq3rpnm5xE`
+1. the reviewed executable/profile identity;
+2. the observed installation/data revision;
+3. the content-sensitive generated schema-bundle identity; and
+4. the `game.ffxiv.data` API identity (major `1`, minor `1`).
 
-## Phase 4: Consumer migration and acceptance [PENDING]
-- [ ] 4.1 Replace Rich Presence's `MetadataProvider` backend with the shared service on its worker; remove manual path entry and stop using saved `game_path` (read old configs without deleting other settings). Remove its production game-data/schema dependency once the four query families pass; preserve consent, language, templates, and privacy diagnostics. → `ref:ses_e6182721effeELSI1sAdDEFZdP`, `ref:ses_e617ea55fffepY2VAq3rpnm5xE`
-- [ ] 4.2 Fixture-only A/B catalog tests cover distinct profile/data pairings and deliberate schema sharing; reject unknown/ambiguous executable and prohibited pairings even with matching EXH signature, wrong field offset/type, missing language/row, truncated data, stale generation and callbacks after revocation. Include two plugin sessions/languages and an in-flight retirement case. A second **production** executable pairing is claimed only after its own reviewed profile authorization, not invented to complete this MVP. → `ref:ses_e617ea55fffepY2VAq3rpnm5xE`
-- [ ] 4.3 Run Windows GNU checks and the **same** approved genuine-data → copied-table → consumer assertion test/DLL body from 3.4, plus ABI/C layout checks, architecture/core-isolation guards, format checks and real-DLL lifecycle fixtures. Archive exact commands, CWD/environment, nonzero observable body marker, source/input/output hashes, exits, raw diagnostics and limitations. Separate fixture correctness from installed-data semantics, live FFXIV, native profile authorization and Discord delivery; request separate approval for any live/deployment gate. → `ref:ses_e617ea55fffepY2VAq3rpnm5xE`
+An EXH structural check is performed for each requested sheet: physical
+ordinals, types, fixed-row layout, and field spans must agree with the
+generated descriptors before values are published. This requested-sheet check
+does not authorize every sheet or convert an EXH match into native profile
+authorization.
 
-## Notes
-- 2026-11-03: This is a plan only; no implementation, game-file read, profile promotion, dependency acquisition, or deployment is authorized by writing it.
-- Multiple **catalogued profiles per game** means exactly one reviewed executable profile is selected per process. Simultaneous profile multiplexing or hot replacement is out of MVP scope; current adapter replacement is disabled. → `ref:ses_e617ea55fffepY2VAq3rpnm5xE`
-- Phase 2 establishes path discovery but does not change the consumer's path field. Phase 4 removes that field; Phases 3–4 remove duplicated schemas/caches and deliver the whole goal. → `ref:ses_e617ea55fffepY2VAq3rpnm5xE`
-- Source ledger: explorer `ref:ses_e6182721effeELSI1sAdDEFZdP` surveyed `andromeda-adapter-ffxiv/src/registry.rs:628–742`, `andromeda-lib/src/plugins/loader/dispatch.rs:603–738`, and Rich Presence `game-data/src/lib.rs:1629–1647`; librarian `ref:ses_e6182531affeq51OfVjANKqpiw` surveyed `goatcorp/Dalamud` `DataManager.cs`/`IDataManager.cs`, `NotAdam/Lumina` `ExcelModule.cs` and `Lumina.Excel` generator (source versions in its report); oracle `ref:ses_e617ea55fffepY2VAq3rpnm5xE` supplied architectural risks and review gates. These are research/plan inputs, not executable validation or permission to reuse third-party material.
+## Reader behavior
+
+The reader retains anchored, read-only SqPack root/index/dat handles, uses
+`ironworks` for on-demand archive decoding and EXH parsing, and validates EXD
+rows in its retained reader. It opens `root.exl` to list installed sheet names
+deterministically, then reads only the requested EXH and EXD page data. Row
+and subrow keys are actual parsed keys;
+page overlap, duplicate IDs, malformed layouts, unsupported language/layout,
+and positional-subrow failures are rejected. There is no eager all-archive or
+all-sheet scan, integer-row probing, path reopen, or output cache.
+
+The requested-page evidence includes default rows and a genuine subrow. The
+default-row sentinel is `AN_FFXIV_NO_SUBROW == UINT32_MAX`; subrow keys are
+explicit otherwise. The stock compressed inflater's peak allocation is not
+bounded and is an accepted implementation risk. The service's copied-output
+and concurrency policies do not claim to bound that inflater risk.
+
+## Copied API
+
+The independent C/Rust table is `game.ffxiv.data`, major 1, minor 1. Its
+callbacks are:
+
+- `metadata`: generation, schema identity, data revision, profile identity,
+  and the installed `root.exl` sheet count;
+- `sheet_names`: deterministic installed names;
+- `sheet_info`: requested EXH page ranges and supported languages;
+- `field_descriptors`: generated names, ordinals, and exact value kinds;
+- `row_keys`: requested-page row/subrow keys; and
+- `row_values`: copied values for one requested row/subrow.
+
+The ABI is defined in
+[`data_abi.rs`](../../andromeda-ffxiv-api/src/data_abi.rs) and the standalone C
+declarations are in
+[`andromeda_ffxiv_data.h`](../../andromeda-ffxiv-api/include/andromeda_ffxiv_data.h),
+which includes the canonical
+[`andromeda.h`](../../andromeda-abi/include/andromeda.h). Records and raw
+encoded bytes are always copied into caller-owned buffers; no provider or Rust
+pointer crosses the boundary. Every callback validates the session and
+`expected_generation`.
+
+Each output operation supports a capacity probe. On insufficient capacity it
+reports required sizes without copying any records or bytes; successful calls
+do not partially copy. Fixed-width tags cover bool, signed/unsigned 8/16/32/64
+bits, `f32` bits, and raw encoded SeString bytes. One callback's combined
+records-plus-bytes output is capped at 8 MiB. At most 16 operations are
+concurrent, and provider output is not cached. Stale generations, revoked or
+inactive sessions, unavailable data, unsupported language/layout, schema
+mismatch, missing rows, and invalid buffers have explicit status results.
+
+## Rust surface and non-goals
+
+The deterministic generated Rust sheet modules are public source types through
+[`andromeda-ffxiv-sheets/src/lib.rs`](../../andromeda-ffxiv-sheets/src/lib.rs).
+There is no typed shared-service retrieval client and no Rust row struct across
+the C ABI; callers use the copied table when they need runtime rows.
+
+The following executed Wine checks are bounded product-path evidence:
+
+- `World.Name(21) = Ravana`;
+- `Addon`, English language 1; and
+- `MapMarker`, row 2 with an actual subrow.
+
+The records and review reports are under
+[`/tmp/opencode/ffxiv-full-sheet-b1/`](file:///tmp/opencode/ffxiv-full-sheet-b1/),
+[`/tmp/opencode/ffxiv-full-sheet-b2/`](file:///tmp/opencode/ffxiv-full-sheet-b2/),
+and [`/tmp/opencode/ffxiv-full-sheet-publish/`](file:///tmp/opencode/ffxiv-full-sheet-publish/).
+The accepted gate summaries are [`b2-review.md`](../../.slim/deepwork/ffxiv-shared-game-data/b2-review.md)
+and [`c-review.md`](../../.slim/deepwork/ffxiv-shared-game-data/c-review.md).
+
+This evidence does **not** establish native Windows production identity,
+universal sheet coverage, DLL loading, or live FFXIV execution. It also does
+not authorize archive mutation: unchanged markers and a trusted installation
+are a limitation of the current admission model. No Rich Presence migration,
+deployment, upload, commit, or profile promotion follows from this document.

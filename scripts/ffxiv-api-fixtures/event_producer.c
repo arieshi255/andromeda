@@ -23,14 +23,14 @@ static void record_agent(void *self, uint32_t variant) {
   if(ACTIVE_AGENT_OP<8) AGENT_OPS[id][ACTIVE_AGENT_OP]++;
 }
 static _Alignas(8) uint8_t CONDITIONS[116];
-static _Alignas(8) uint8_t OBJECTS[19744];
-static uintptr_t FRAMEWORK_SLOT, CONDITIONS_SLOT, OBJECTS_SLOT;
+static _Alignas(8) uint8_t LOCAL_PLAYER[30448];
+static uintptr_t FRAMEWORK_SLOT, CONDITIONS_SLOT, LOCAL_PLAYER_SLOT;
 static uintptr_t FRAMEWORK_VTABLE[5], UI_VTABLE[187], LOGOUT_VTABLE[2];
 static uint32_t TICKS, LOGOUTS, UI_CALLS, AGENT_CALLS, BAD_RECEIVERS, CURRENT_UI;
 static uint32_t CLASS_CHANGES, LAST_CLASS_JOB;
 static uint8_t FRAMEWORK_MARKER[12] = {0xd1, 0x71, 0xa9, 0x31, 0x22, 0xe7, 0x14, 0x91};
 static uint8_t CONDITIONS_MARKER[12] = {0xd2, 0x72, 0xa9, 0x31, 0x22, 0xe7, 0x14, 0x92};
-static uint8_t OBJECTS_MARKER[12] = {0xd3, 0x73, 0xa9, 0x31, 0x22, 0xe7, 0x14, 0x93};
+static uint8_t LOCAL_PLAYER_MARKER[12] = {0xd3, 0x73, 0xa9, 0x31, 0x22, 0xe7, 0x14, 0x93};
 static uint8_t AGENT_MARKER[9] = {0xe8, 0, 0, 0, 0, 0x83, 0x7b, 0x48, 0};
 /* No receiver/code lives here. The Rust test makes this entire owned page
  * unreadable after bootstrap: cold full-image scans must then fail, while
@@ -142,11 +142,11 @@ __declspec(dllexport) int producer_reset(void) {
   uint16_t id=7;memcpy(ADDONS[0]+484,&id,2);id=8;memcpy(ADDONS[1]+484,&id,2);
   FRAMEWORK_SLOT = 0; /* Exercise data-only bootstrap while singleton is absent. */
   CONDITIONS_SLOT = (uintptr_t)CONDITIONS;
-  OBJECTS_SLOT = (uintptr_t)OBJECTS;
+  LOCAL_PLAYER_SLOT = 0;
   LOBBY[4824] = 1; /* Late-loaded producer must establish a baseline, not Login. */
   return relative(FRAMEWORK_MARKER, 8, (uintptr_t)&FRAMEWORK_SLOT)
       && relative(CONDITIONS_MARKER, 8, (uintptr_t)&CONDITIONS_SLOT)
-      && relative(OBJECTS_MARKER, 8, (uintptr_t)&OBJECTS_SLOT)
+      && relative(LOCAL_PLAYER_MARKER, 8, (uintptr_t)&LOCAL_PLAYER_SLOT)
       && relative(AGENT_MARKER, 1, (uintptr_t)&get_agent)
       && addon_fixture_reset(MANAGER,ADDONS);
 }
@@ -202,7 +202,7 @@ __declspec(dllexport) void producer_agent_replace(void) {store_pointer(REPLACED_
 __declspec(dllexport) void producer_flags(int32_t flag, uint32_t player) {
   memset(CONDITIONS, 0, sizeof(CONDITIONS));
   if (flag >= 0 && flag < 112) CONDITIONS[flag] = 1;
-  store_pointer(OBJECTS + 32, player ? (uintptr_t)LOBBY : 0);
+  LOCAL_PLAYER_SLOT = player ? (uintptr_t)LOCAL_PLAYER : 0;
 }
 /* Fixture-only control for exercising the native singleton re-read. */
 __declspec(dllexport) void producer_condition_singleton(uint32_t present) {

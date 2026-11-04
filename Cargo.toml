@@ -12,6 +12,7 @@ members = [
   "andromeda-ffxiv-sdk",
   "andromeda-adapter-ffxiv",
   "andromeda-bootstrap-ffxiv",
+  "andromeda-ffxiv-sheets",
   "examples/plugins/rust"
 ]
 exclude = ["third_party/sokol-rust", "plugins/discordbridge", "plugins/richpresence"]
