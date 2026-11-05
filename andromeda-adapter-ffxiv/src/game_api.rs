@@ -127,6 +127,27 @@ impl AdapterEventDrain for RetainerSaleDrain {
     }
   }
 
+  fn rebind_session(
+    &self,
+    id: u64,
+    previous: std::thread::ThreadId,
+    replacement: std::thread::ThreadId
+  ) -> andromeda_abi::AnStatus {
+    let Ok(lifecycle) = self.lifecycle.lock() else {
+      self.failed.store(true, Ordering::Release);
+      return andromeda_abi::AN_STATUS_FAULT;
+    };
+    if self.failed.load(Ordering::Acquire) {
+      return andromeda_abi::AN_STATUS_FAULT;
+    }
+    // Pending sessions do not own the shared reader. Leaving it untouched
+    // avoids changing the active route before an actual session handoff.
+    if !lifecycle.active_sessions.contains(&id) {
+      return andromeda_abi::AN_OK;
+    }
+    self.sale.rebind_session(previous, replacement)
+  }
+
   fn begin_pass(&self) -> Result<Box<dyn AdapterEventPass + '_>, andromeda_abi::AnStatus> {
     let lifecycle = self.lifecycle.lock().map_err(|_| {
       self.failed.store(true, Ordering::Release);
@@ -168,10 +189,14 @@ mod retainer_sale_lifecycle_tests {
   use std::{
     collections::HashMap,
     ffi::c_void,
-    sync::{Arc, Barrier}
+    sync::{
+      Arc, Barrier,
+      atomic::{AtomicUsize, Ordering}
+    }
   };
 
   const SALE_MESSAGE: &[u8] = &[0x02, 0x27, 0x07, 0x03, 0xf2, 0x30, 0xf9, 0x02, 0x01, 0x03];
+  static NEXT_CONTEXT: AtomicUsize = AtomicUsize::new(0xB000);
 
   struct DrainSessions(Mutex<HashMap<usize, u64>>);
 
@@ -201,21 +226,12 @@ mod retainer_sale_lifecycle_tests {
     context_two: usize
   }
 
-  impl Drop for ActualDrainFixture {
-    fn drop(&mut self) {
-      unsafe {
-        drop(Box::from_raw(self.context_one as *mut u8));
-        drop(Box::from_raw(self.context_two as *mut u8));
-      }
-    }
-  }
-
   fn actual_fixture() -> ActualDrainFixture {
     let sessions = Arc::new(DrainSessions(Mutex::new(HashMap::new())));
     let chat = EnrichedChatService::new(Admission::new(), sessions.clone()).unwrap();
     let notifications = NotificationService::new(Admission::new(), sessions.clone()).unwrap();
-    let context_one = Box::into_raw(Box::new(1u8)) as usize;
-    let context_two = Box::into_raw(Box::new(2u8)) as usize;
+    let context_one = NEXT_CONTEXT.fetch_add(1, Ordering::Relaxed);
+    let context_two = NEXT_CONTEXT.fetch_add(1, Ordering::Relaxed);
     sessions.register(context_one, 1);
     sessions.register(context_two, 2);
     notifications.bind_session(1, context_one).unwrap();
@@ -245,7 +261,7 @@ mod retainer_sale_lifecycle_tests {
     assert_eq!(fixture.drain.activate_session(1), AN_OK);
   }
 
-  fn publish_sale_and_pull(fixture: &ActualDrainFixture) {
+  fn publish_sale(fixture: &ActualDrainFixture) {
     fixture
       .chat
       .publish(
@@ -262,8 +278,14 @@ mod retainer_sale_lifecycle_tests {
         SALE_MESSAGE
       )
       .unwrap();
+  }
+
+  fn process_sale(fixture: &ActualDrainFixture) {
     let mut pass = fixture.drain.begin_pass().unwrap();
     assert!(pass.step().unwrap().is_none());
+  }
+
+  fn pull_sale_notification(fixture: &ActualDrainFixture) -> AnNotificationV1 {
     let mut notification = AnNotificationV1::default();
     assert_eq!(
       fixture
@@ -276,6 +298,13 @@ mod retainer_sale_lifecycle_tests {
       crate::retainer_sale::RETAINER_SALE_NOTIFICATION_KIND
     );
     assert_eq!(notification.subject_id, 12_537);
+    notification
+  }
+
+  fn publish_sale_and_pull(fixture: &ActualDrainFixture) {
+    publish_sale(fixture);
+    process_sale(fixture);
+    let _ = pull_sale_notification(fixture);
   }
 
   #[test]
@@ -340,6 +369,101 @@ mod retainer_sale_lifecycle_tests {
     assert_eq!(fixture.drain.activate_session(2), AN_OK);
     fixture.drain.close_session(3);
     publish_sale_and_pull(&fixture);
+  }
+
+  #[test]
+  fn actual_drain_rebinds_notification_and_reader_across_b_and_c_with_cursor_continuity() {
+    let fixture = actual_fixture();
+    bind_and_activate_first(&fixture);
+    let owner_a = std::thread::current().id();
+    publish_sale_and_pull(&fixture);
+
+    let drain_b = fixture.drain.clone();
+    let chat_b = fixture.chat.clone();
+    let notifications_b = fixture.notifications.clone();
+    let context_two = fixture.context_two;
+    let b = std::thread::spawn(move || {
+      let owner_b = std::thread::current().id();
+      assert_eq!(drain_b.rebind_session(1, owner_a, owner_b), AN_OK);
+      assert_eq!(notifications_b.rebind_session(2, owner_a, owner_b), AN_OK);
+      chat_b
+        .publish(
+          AnEnrichedChatKindV1 {
+            namespace: crate::incoming_chat::FFXIV_CHAT_KIND_NAMESPACE,
+            value: crate::retainer_sale::RETAINER_SALE_CHAT_KIND,
+            provenance: AN_CHAT_KIND_PROVENANCE_ADAPTER,
+            presence: AN_CHAT_KIND_PRESENCE_VALUE
+          },
+          AN_ENRICHED_CHAT_PRESENCE_MESSAGE,
+          0,
+          &[],
+          AN_CHAT_ENCODING_OPAQUE_SESTRING,
+          SALE_MESSAGE
+        )
+        .unwrap();
+      let mut pass = drain_b.begin_pass().unwrap();
+      assert!(pass.step().unwrap().is_none());
+      let mut notification = AnNotificationV1::default();
+      assert_eq!(
+        notifications_b.pull(context_two as *mut c_void, &mut notification),
+        AN_OK
+      );
+      assert_eq!(notification.sequence, 2);
+
+      let drain_c = drain_b.clone();
+      let chat_c = chat_b.clone();
+      let notifications_c = notifications_b.clone();
+      let c = std::thread::spawn(move || {
+        let owner_c = std::thread::current().id();
+        assert_eq!(drain_c.rebind_session(1, owner_b, owner_c), AN_OK);
+        assert_eq!(notifications_c.rebind_session(2, owner_b, owner_c), AN_OK);
+        chat_c
+          .publish(
+            AnEnrichedChatKindV1 {
+              namespace: crate::incoming_chat::FFXIV_CHAT_KIND_NAMESPACE,
+              value: crate::retainer_sale::RETAINER_SALE_CHAT_KIND,
+              provenance: AN_CHAT_KIND_PROVENANCE_ADAPTER,
+              presence: AN_CHAT_KIND_PRESENCE_VALUE
+            },
+            AN_ENRICHED_CHAT_PRESENCE_MESSAGE,
+            0,
+            &[],
+            AN_CHAT_ENCODING_OPAQUE_SESTRING,
+            SALE_MESSAGE
+          )
+          .unwrap();
+        let mut pass = drain_c.begin_pass().unwrap();
+        assert!(pass.step().unwrap().is_none());
+        let mut notification = AnNotificationV1::default();
+        assert_eq!(
+          notifications_c.pull(context_two as *mut c_void, &mut notification),
+          AN_OK
+        );
+        assert_eq!(notification.sequence, 3);
+        assert_eq!(drain_c.rebind_session(1, owner_c, owner_a), AN_OK);
+        assert_eq!(notifications_c.rebind_session(2, owner_c, owner_a), AN_OK);
+      });
+      c.join().unwrap();
+    });
+    b.join().unwrap();
+
+    publish_sale(&fixture);
+    process_sale(&fixture);
+    assert_eq!(pull_sale_notification(&fixture).sequence, 4);
+
+    fixture.drain.close_session(1);
+    fixture.drain.close_session(2);
+    assert_eq!(fixture.drain.rebind_session(1, owner_a, owner_a), AN_OK);
+    assert!(matches!(fixture.drain.begin_pass(), Err(AN_STATUS_NOT_READY)));
+  }
+
+  #[test]
+  fn actual_drain_rebind_does_not_resurrect_unactivated_reader() {
+    let fixture = actual_fixture();
+    let owner_a = std::thread::current().id();
+    let owner_b = std::thread::spawn(|| std::thread::current().id()).join().unwrap();
+    assert_eq!(fixture.drain.rebind_session(1, owner_a, owner_b), AN_OK);
+    assert!(matches!(fixture.drain.begin_pass(), Err(AN_STATUS_NOT_READY)));
   }
 }
 

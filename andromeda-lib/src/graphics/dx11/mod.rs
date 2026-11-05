@@ -5,6 +5,7 @@
 
 pub(crate) mod continuations;
 mod creation_handoff;
+pub(crate) mod diagnostics;
 mod discovery;
 mod factory_hooks;
 mod late_capture;

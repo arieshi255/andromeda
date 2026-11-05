@@ -1,4 +1,4 @@
-use std::{ffi::c_void, mem::size_of, path::PathBuf, sync::Arc};
+use std::{cell::RefCell, ffi::c_void, mem::size_of, path::PathBuf, sync::Arc};
 
 use andromeda_abi::{ABI_MAJOR, ABI_MINOR, AN_STATUS_REVOKED, AnHeader, AnHostV1, AnRuntimeV1, AnStatus, AnStr};
 use andromeda_common::lifecycle::LifecycleRuntime;
@@ -14,6 +14,87 @@ use super::{
 };
 
 struct SessionBridge;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CallbackKind {
+  Entry,
+  Start,
+  Frame,
+  UiAction,
+  Lifecycle,
+  Adapter,
+  Stop,
+  Internal,
+  NativeCommand
+}
+
+thread_local! {
+  static CALLBACK_SCOPES: RefCell<Vec<(u64, CallbackKind)>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn with_callback_scope<T>(session: u64, kind: CallbackKind, operation: impl FnOnce() -> T) -> T {
+  CALLBACK_SCOPES.with(|scopes| scopes.borrow_mut().push((session, kind)));
+  struct ScopeGuard;
+  impl Drop for ScopeGuard {
+    fn drop(&mut self) {
+      CALLBACK_SCOPES.with(|scopes| {
+        scopes.borrow_mut().pop();
+      });
+    }
+  }
+  let _guard = ScopeGuard;
+  operation()
+}
+
+pub(crate) fn callback_scope_hook(session: u64, entering: bool) {
+  callback_scope_hook_kind(session, entering, CallbackKind::Lifecycle);
+}
+
+pub(crate) fn adapter_callback_scope_hook(session: u64, entering: bool) {
+  callback_scope_hook_kind(session, entering, CallbackKind::Adapter);
+}
+
+pub(crate) fn command_callback_scope_hook(session: u64, entering: bool) {
+  callback_scope_hook_kind(session, entering, CallbackKind::NativeCommand);
+}
+
+fn callback_scope_hook_kind(session: u64, entering: bool, kind: CallbackKind) {
+  if entering {
+    CALLBACK_SCOPES.with(|scopes| scopes.borrow_mut().push((session, kind)));
+  } else {
+    CALLBACK_SCOPES.with(|scopes| {
+      let _ = scopes.borrow_mut().pop();
+    });
+  }
+}
+
+pub(crate) fn install_callback_scope_hooks() {
+  let _ = andromeda_common::lifecycle::install_callback_scope_hook(callback_scope_hook);
+  let _ = andromeda_common::adapters::install_callback_scope_hook(adapter_callback_scope_hook);
+  let _ = andromeda_common::adapters::install_command_scope_hook(command_callback_scope_hook);
+}
+
+pub(super) fn callback_authorized(session: u64) -> bool {
+  CALLBACK_SCOPES.with(|scopes| {
+    scopes
+      .borrow()
+      .last()
+      .is_some_and(|(id, kind)| *id == session && *kind != CallbackKind::NativeCommand)
+  })
+}
+
+/// UI tokens remain usable only while the same plugin is in a frame or
+/// UI-action callback.  In particular, a synchronous native command may run
+/// on the caller's thread while a cached UI table and tokens are still live;
+/// that command scope must not inherit UI authority.
+pub(crate) fn ui_callback_authorized(session: u64) -> bool {
+  CALLBACK_SCOPES.with(|scopes| {
+    scopes
+      .borrow()
+      .last()
+      .is_some_and(|(id, kind)| *id == session && matches!(kind, CallbackKind::Frame | CallbackKind::UiAction))
+  })
+}
 
 static PLUGIN_MESSAGES: OnceLock<Arc<PluginMessagesService>> = OnceLock::new();
 static PLUGIN_MESSAGE_POLICY: OnceLock<MessagePolicy> = OnceLock::new();

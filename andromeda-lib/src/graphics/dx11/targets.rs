@@ -275,6 +275,9 @@ pub(crate) fn candidate_target(backend: Backend) -> Option<(usize, usize)> {
   } else if hwnds.len() == 1 {
     hwnds[0]
   } else {
+    super::diagnostics::detail(2, 0, "no-unique-window", || {
+      format!("backend={backend:?} visible_hwnds={hwnds:x?} foreground={foreground:#x}")
+    });
     debug!("skipping overlay target selection: multiple visible top-level game windows are ambiguous");
     return None;
   };
@@ -283,9 +286,22 @@ pub(crate) fn candidate_target(backend: Backend) -> Option<(usize, usize)> {
     .filter(|target| target.backend == backend && target.hwnd == hwnd);
   let target = matching.next()?;
   if matching.next().is_some() {
+    super::diagnostics::detail(2, hwnd, "multiple-swapchains", || {
+      format!(
+        "backend={backend:?} chains={:x?}",
+        targets
+          .iter()
+          .filter(|target| target.backend == backend && target.hwnd == hwnd)
+          .map(|target| target.key)
+          .collect::<Vec<_>>()
+      )
+    });
     debug!("skipping overlay target selection: multiple swap chains belong to one game window");
     None
   } else {
+    super::diagnostics::detail(2, hwnd, "unique-target", || {
+      format!("backend={backend:?} chain={:#x}", target.key)
+    });
     Some((hwnd, target.key))
   }
 }

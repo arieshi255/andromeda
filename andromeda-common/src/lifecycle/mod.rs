@@ -8,8 +8,8 @@
 mod subscriptions;
 
 pub use subscriptions::{
-  LifecycleDispatchOutcome, LifecycleDispatchPass, LifecycleDispatchReport, LifecycleError, LifecycleRuntime,
-  LifecycleSession, LifecycleTableBridge
+  CallbackScopeHook, LifecycleDispatchOutcome, LifecycleDispatchPass, LifecycleDispatchReport, LifecycleError,
+  LifecycleRuntime, LifecycleSession, LifecycleTableBridge, install_callback_scope_hook
 };
 
 #[cfg(test)]

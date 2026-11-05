@@ -17,6 +17,14 @@
 //! `AN_OK` is success, while a negative value is an explicit capability,
 //! lifecycle, validation, or fault result. No Rust ownership is transferred by
 //! a raw pointer or callback field unless a table's contract says so.
+//! Plugin lifecycle callbacks are serialized, but the host may deliver them on
+//! different render callback threads over the plugin lifetime. The ABI does
+//! not silently assert `Send` for plugin state. Plugin-owned state and callback
+//! userdata must support exclusive serialized handoffs on different OS
+//! threads, with any required synchronization and happens-before ordering;
+//! affine resources must not be used or destroyed incompatibly. Invalid use
+//! may be undefined behavior, which the host does not detect or repair, and
+//! existing unsafe legacy binaries are not made safe by this contract.
 //!
 //! [`commands`] is an optional, generic `game.commands` service. It carries a
 //! normalized token plus borrowed argument bytes and dispatches synchronously

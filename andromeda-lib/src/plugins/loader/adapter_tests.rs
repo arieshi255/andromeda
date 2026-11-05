@@ -251,239 +251,241 @@ fn selected_fixture_adapter_publishes_and_revokes_a_real_plugin_interface() {
   assert_eq!(FIXTURE_FACTORY_PREPARES.load(Ordering::Acquire), 1);
 
   let session = create_session().expect("session creation");
-  let mut output = ptr::null();
-  assert_eq!(
-    unsafe {
-      host_query(
-        session.context(),
-        an_str("fixture.sandbox.table"),
-        7,
-        1,
-        size_of::<AnHeader>() as u32,
-        &mut output
-      )
-    },
-    AN_OK
-  );
-  assert!(!output.is_null());
-  let table = unsafe { &*(output as *const FixtureInterfaceV1) };
-  let mut value = 0;
-  assert_eq!(
-    unsafe { (table.callback.unwrap())(session.context(), &mut value) },
-    AN_OK
-  );
-  assert_eq!(value, session.id + 7);
-  assert_eq!(FIXTURE_INTERFACE_CALLS.load(Ordering::Acquire), 1);
-  let mut output_v2 = ptr::null();
-  assert_eq!(
-    unsafe {
-      host_query(
-        session.context(),
-        an_str("fixture.sandbox.table"),
-        8,
-        0,
-        size_of::<AnHeader>() as u32,
-        &mut output_v2
-      )
-    },
-    AN_OK
-  );
-  let table_v2 = unsafe { &*(output_v2 as *const FixtureInterfaceV1) };
-  let mut value_v2 = 0;
-  assert_eq!(
-    unsafe { (table_v2.callback.unwrap())(session.context(), &mut value_v2) },
-    AN_OK
-  );
-  assert_eq!(value_v2, session.id + 8);
-  let mut bogus = 0;
-  assert_eq!(
-    unsafe { (table.callback.unwrap())(1usize as *mut c_void, &mut bogus) },
-    AN_STATUS_REVOKED
-  );
-  let mut malformed = 1usize as *const c_void;
-  assert_eq!(
-    unsafe {
-      host_query(
-        session.context(),
-        an_str("fixture.sandbox.malformed"),
-        9,
-        0,
-        size_of::<AnHeader>() as u32,
-        &mut malformed
-      )
-    },
-    AN_STATUS_VERSION
-  );
-  assert!(malformed.is_null());
+  with_callback_scope(session.id, CallbackKind::Start, || {
+    let mut output = ptr::null();
+    assert_eq!(
+      unsafe {
+        host_query(
+          session.context(),
+          an_str("fixture.sandbox.table"),
+          7,
+          1,
+          size_of::<AnHeader>() as u32,
+          &mut output
+        )
+      },
+      AN_OK
+    );
+    assert!(!output.is_null());
+    let table = unsafe { &*(output as *const FixtureInterfaceV1) };
+    let mut value = 0;
+    assert_eq!(
+      unsafe { (table.callback.unwrap())(session.context(), &mut value) },
+      AN_OK
+    );
+    assert_eq!(value, session.id + 7);
+    assert_eq!(FIXTURE_INTERFACE_CALLS.load(Ordering::Acquire), 1);
+    let mut output_v2 = ptr::null();
+    assert_eq!(
+      unsafe {
+        host_query(
+          session.context(),
+          an_str("fixture.sandbox.table"),
+          8,
+          0,
+          size_of::<AnHeader>() as u32,
+          &mut output_v2
+        )
+      },
+      AN_OK
+    );
+    let table_v2 = unsafe { &*(output_v2 as *const FixtureInterfaceV1) };
+    let mut value_v2 = 0;
+    assert_eq!(
+      unsafe { (table_v2.callback.unwrap())(session.context(), &mut value_v2) },
+      AN_OK
+    );
+    assert_eq!(value_v2, session.id + 8);
+    let mut bogus = 0;
+    assert_eq!(
+      unsafe { (table.callback.unwrap())(1usize as *mut c_void, &mut bogus) },
+      AN_STATUS_REVOKED
+    );
+    let mut malformed = 1usize as *const c_void;
+    assert_eq!(
+      unsafe {
+        host_query(
+          session.context(),
+          an_str("fixture.sandbox.malformed"),
+          9,
+          0,
+          size_of::<AnHeader>() as u32,
+          &mut malformed
+        )
+      },
+      AN_STATUS_VERSION
+    );
+    assert!(malformed.is_null());
 
-  let race_session = create_session().expect("session creation");
-  let mut race_output = 1usize as *const c_void;
-  assert_eq!(
-    unsafe {
-      host_query(
-        race_session.context(),
-        an_str("fixture.sandbox.race"),
-        10,
-        0,
-        size_of::<AnHeader>() as u32,
-        &mut race_output
-      )
-    },
-    AN_STATUS_REVOKED
-  );
-  assert!(race_output.is_null());
-  let mut revoked_common = 1usize as *const c_void;
-  assert_eq!(
-    unsafe {
-      host_query(
-        race_session.context(),
-        an_str("common.memory"),
-        ABI_MAJOR,
-        0,
-        size_of::<AnHeader>() as u32,
-        &mut revoked_common
-      )
-    },
-    AN_STATUS_REVOKED
-  );
-  assert!(revoked_common.is_null());
+    let race_session = create_session().expect("session creation");
+    let mut race_output = 1usize as *const c_void;
+    assert_eq!(
+      unsafe {
+        host_query(
+          race_session.context(),
+          an_str("fixture.sandbox.race"),
+          10,
+          0,
+          size_of::<AnHeader>() as u32,
+          &mut race_output
+        )
+      },
+      AN_STATUS_REVOKED
+    );
+    assert!(race_output.is_null());
+    let mut revoked_common = 1usize as *const c_void;
+    assert_eq!(
+      unsafe {
+        host_query(
+          race_session.context(),
+          an_str("common.memory"),
+          ABI_MAJOR,
+          0,
+          size_of::<AnHeader>() as u32,
+          &mut revoked_common
+        )
+      },
+      AN_STATUS_REVOKED
+    );
+    assert!(revoked_common.is_null());
 
-  let id = format!("fixture.plugin.{}", NEXT_SESSION_ID.load(Ordering::Relaxed));
-  let candidate = LoadedCandidate {
-    manifest: PluginManifest {
-      id: id.clone(),
-      binary: PathBuf::from("fixture.dll"),
-      abi_major: ABI_MAJOR,
-      name: None,
-      description: None,
-      logo: None,
-      required_interfaces: vec![RequiredInterface {
-        name: String::from("fixture.sandbox.table"),
-        major: 7,
-        min_minor: 1,
-        min_size: size_of::<AnHeader>() as u32
-      }],
-      games: Some(vec![GameConstraint {
+    let id = format!("fixture.plugin.{}", NEXT_SESSION_ID.load(Ordering::Relaxed));
+    let candidate = LoadedCandidate {
+      manifest: PluginManifest {
+        id: id.clone(),
+        binary: PathBuf::from("fixture.dll"),
+        abi_major: ABI_MAJOR,
         name: None,
-        id: Some(String::from("fixture.sandbox")),
-        version: Some(String::from("season-blue")),
-        fingerprint: Some(String::from("fixture-digest"))
-      }]),
-      fingerprint: None,
+        description: None,
+        logo: None,
+        required_interfaces: vec![RequiredInterface {
+          name: String::from("fixture.sandbox.table"),
+          major: 7,
+          min_minor: 1,
+          min_size: size_of::<AnHeader>() as u32
+        }],
+        games: Some(vec![GameConstraint {
+          name: None,
+          id: Some(String::from("fixture.sandbox")),
+          version: Some(String::from("season-blue")),
+          fingerprint: Some(String::from("fixture-digest"))
+        }]),
+        fingerprint: None,
+        version: None,
+        dependencies: std::collections::BTreeMap::new()
+      },
+      module: LoadedModule {
+        _handle: 0x77,
+        entry: EntryAddress(mock_entry as usize)
+      },
+      session: create_session().expect("session creation"),
+      inventory_key: format!("test:{id}"),
       version: None,
       dependencies: std::collections::BTreeMap::new()
-    },
-    module: LoadedModule {
-      _handle: 0x77,
-      entry: EntryAddress(mock_entry as usize)
-    },
-    session: create_session().expect("session creation"),
-    inventory_key: format!("test:{id}"),
-    version: None,
-    dependencies: std::collections::BTreeMap::new()
-  };
-  activate_candidate(candidate);
-  assert_eq!(lock_manager().plugins.get(&id).unwrap().lifecycle, Lifecycle::Active);
+    };
+    activate_candidate(candidate);
+    assert_eq!(lock_manager().plugins.get(&id).unwrap().lifecycle, Lifecycle::Active);
 
-  for (suffix, requirement) in [
-    (
-      "wrong-id",
-      (Some("fixture.other"), Some("season-blue"), Some("fixture-digest"))
-    ),
-    (
-      "wrong-version",
-      (Some("fixture.sandbox"), Some("season-red"), Some("fixture-digest"))
-    ),
-    (
-      "wrong-fingerprint",
-      (Some("fixture.sandbox"), Some("season-blue"), Some("other-digest"))
-    ),
-    (
-      "invalid-id",
-      (Some("Fixture.sandbox"), Some("season-blue"), Some("fixture-digest"))
-    )
-  ] {
-    let wrong_id = format!("fixture.plugin.{suffix}.{}", NEXT_SESSION_ID.load(Ordering::Relaxed));
-    let mut wrong = mock_candidate(&wrong_id, 0x79);
-    wrong.manifest.games = Some(vec![GameConstraint {
-      name: None,
-      id: requirement.0.map(str::to_owned),
-      version: requirement.1.map(str::to_owned),
-      fingerprint: requirement.2.map(str::to_owned)
-    }]);
-    activate_candidate(wrong);
+    for (suffix, requirement) in [
+      (
+        "wrong-id",
+        (Some("fixture.other"), Some("season-blue"), Some("fixture-digest"))
+      ),
+      (
+        "wrong-version",
+        (Some("fixture.sandbox"), Some("season-red"), Some("fixture-digest"))
+      ),
+      (
+        "wrong-fingerprint",
+        (Some("fixture.sandbox"), Some("season-blue"), Some("other-digest"))
+      ),
+      (
+        "invalid-id",
+        (Some("Fixture.sandbox"), Some("season-blue"), Some("fixture-digest"))
+      )
+    ] {
+      let wrong_id = format!("fixture.plugin.{suffix}.{}", NEXT_SESSION_ID.load(Ordering::Relaxed));
+      let mut wrong = mock_candidate(&wrong_id, 0x79);
+      wrong.manifest.games = Some(vec![GameConstraint {
+        name: None,
+        id: requirement.0.map(str::to_owned),
+        version: requirement.1.map(str::to_owned),
+        fingerprint: requirement.2.map(str::to_owned)
+      }]);
+      activate_candidate(wrong);
+      assert_eq!(
+        lock_manager().plugins.get(&wrong_id).unwrap().lifecycle,
+        Lifecycle::Disabled
+      );
+    }
+
+    crate::adapters::disable_selected();
+    let mut unavailable = 1usize as *const c_void;
     assert_eq!(
-      lock_manager().plugins.get(&wrong_id).unwrap().lifecycle,
-      Lifecycle::Disabled
+      unsafe {
+        host_query(
+          session.context(),
+          an_str("fixture.sandbox.table"),
+          7,
+          1,
+          size_of::<AnHeader>() as u32,
+          &mut unavailable
+        )
+      },
+      AN_STATUS_NOT_FOUND
     );
-  }
+    assert!(unavailable.is_null());
+    let mut after = 0;
+    assert_eq!(
+      unsafe { (table.callback.unwrap())(session.context(), &mut after) },
+      AN_STATUS_NOT_READY
+    );
+    let mut common = ptr::null();
+    assert_eq!(
+      unsafe {
+        host_query(
+          session.context(),
+          an_str("common.memory"),
+          ABI_MAJOR,
+          0,
+          size_of::<AnHeader>() as u32,
+          &mut common
+        )
+      },
+      AN_OK
+    );
+    assert!(!common.is_null());
+    let mut ui = ptr::null();
+    assert_eq!(
+      unsafe {
+        host_query(
+          session.context(),
+          an_str("ui.immediate"),
+          ABI_MAJOR,
+          0,
+          size_of::<AnHeader>() as u32,
+          &mut ui
+        )
+      },
+      AN_OK
+    );
+    assert!(!ui.is_null());
+    session.revoke();
+    assert_eq!(
+      unsafe { (table.callback.unwrap())(session.context(), &mut after) },
+      AN_STATUS_REVOKED
+    );
 
-  crate::adapters::disable_selected();
-  let mut unavailable = 1usize as *const c_void;
-  assert_eq!(
-    unsafe {
-      host_query(
-        session.context(),
-        an_str("fixture.sandbox.table"),
-        7,
-        1,
-        size_of::<AnHeader>() as u32,
-        &mut unavailable
-      )
-    },
-    AN_STATUS_NOT_FOUND
-  );
-  assert!(unavailable.is_null());
-  let mut after = 0;
-  assert_eq!(
-    unsafe { (table.callback.unwrap())(session.context(), &mut after) },
-    AN_STATUS_NOT_READY
-  );
-  let mut common = ptr::null();
-  assert_eq!(
-    unsafe {
-      host_query(
-        session.context(),
-        an_str("common.memory"),
-        ABI_MAJOR,
-        0,
-        size_of::<AnHeader>() as u32,
-        &mut common
-      )
-    },
-    AN_OK
-  );
-  assert!(!common.is_null());
-  let mut ui = ptr::null();
-  assert_eq!(
-    unsafe {
-      host_query(
-        session.context(),
-        an_str("ui.immediate"),
-        ABI_MAJOR,
-        0,
-        size_of::<AnHeader>() as u32,
-        &mut ui
-      )
-    },
-    AN_OK
-  );
-  assert!(!ui.is_null());
-  session.revoke();
-  assert_eq!(
-    unsafe { (table.callback.unwrap())(session.context(), &mut after) },
-    AN_STATUS_REVOKED
-  );
-
-  let ordinary_id = format!("ordinary.plugin.{}", NEXT_SESSION_ID.load(Ordering::Relaxed));
-  activate_candidate(mock_candidate(&ordinary_id, 0x78));
-  let frames_before = MOCK_FRAMES.load(Ordering::Acquire);
-  draw_real_frame(&egui::Context::default());
-  assert!(MOCK_FRAMES.load(Ordering::Acquire) > frames_before);
-  assert_eq!(
-    lock_manager().plugins.get(&ordinary_id).unwrap().lifecycle,
-    Lifecycle::Active
-  );
+    let ordinary_id = format!("ordinary.plugin.{}", NEXT_SESSION_ID.load(Ordering::Relaxed));
+    activate_candidate(mock_candidate(&ordinary_id, 0x78));
+    let frames_before = MOCK_FRAMES.load(Ordering::Acquire);
+    draw_real_frame(&egui::Context::default());
+    assert!(MOCK_FRAMES.load(Ordering::Acquire) > frames_before);
+    assert_eq!(
+      lock_manager().plugins.get(&ordinary_id).unwrap().lifecycle,
+      Lifecycle::Active
+    );
+  });
 }
 
 #[test]
@@ -506,80 +508,82 @@ fn adapter_hook_failure_isolated_for_error_and_panic() {
     );
 
     let session = create_session().expect("session creation");
-    let mut output = ptr::null();
-    assert_eq!(
-      unsafe {
-        host_query(
-          session.context(),
-          an_str("fixture.sandbox.table"),
-          7,
-          1,
-          size_of::<AnHeader>() as u32,
-          &mut output
-        )
-      },
-      AN_OK
-    );
-    let table = unsafe { &*(output as *const FixtureInterfaceV1) };
-    let mut before = 0;
-    assert_eq!(
-      unsafe { (table.callback.unwrap())(session.context(), &mut before) },
-      AN_OK
-    );
-
-    let install_status = crate::adapters::install_selected_hooks();
-    assert_eq!(install_status, Err(AN_STATUS_FAULT));
-    assert_eq!(crate::adapters::install_selected_hooks(), Ok(()));
-    assert_eq!(hook_calls.load(Ordering::Acquire), 1);
-    assert_eq!(deactivate_calls.load(Ordering::Acquire), 1);
-
-    let mut after = 0;
-    assert_eq!(
-      unsafe { (table.callback.unwrap())(session.context(), &mut after) },
-      AN_STATUS_NOT_READY
-    );
-    let mut unavailable = 1usize as *const c_void;
-    assert_eq!(
-      unsafe {
-        host_query(
-          session.context(),
-          an_str("fixture.sandbox.table"),
-          7,
-          1,
-          size_of::<AnHeader>() as u32,
-          &mut unavailable
-        )
-      },
-      AN_STATUS_NOT_FOUND
-    );
-    assert!(unavailable.is_null());
-
-    for name in ["common.memory", "ui.immediate"] {
-      let mut common = ptr::null();
+    with_callback_scope(session.id, CallbackKind::Start, || {
+      let mut output = ptr::null();
       assert_eq!(
         unsafe {
           host_query(
             session.context(),
-            an_str(name),
-            ABI_MAJOR,
-            0,
+            an_str("fixture.sandbox.table"),
+            7,
+            1,
             size_of::<AnHeader>() as u32,
-            &mut common
+            &mut output
           )
         },
         AN_OK
       );
-      assert!(!common.is_null());
-    }
+      let table = unsafe { &*(output as *const FixtureInterfaceV1) };
+      let mut before = 0;
+      assert_eq!(
+        unsafe { (table.callback.unwrap())(session.context(), &mut before) },
+        AN_OK
+      );
 
-    let ordinary_id = format!("ordinary.failure.{}", NEXT_SESSION_ID.load(Ordering::Relaxed));
-    activate_candidate(mock_candidate(&ordinary_id, 0x91));
-    let frames_before = MOCK_FRAMES.load(Ordering::Acquire);
-    draw_real_frame(&egui::Context::default());
-    assert!(MOCK_FRAMES.load(Ordering::Acquire) > frames_before);
-    assert_eq!(
-      lock_manager().plugins.get(&ordinary_id).unwrap().lifecycle,
-      Lifecycle::Active
-    );
+      let install_status = crate::adapters::install_selected_hooks();
+      assert_eq!(install_status, Err(AN_STATUS_FAULT));
+      assert_eq!(crate::adapters::install_selected_hooks(), Ok(()));
+      assert_eq!(hook_calls.load(Ordering::Acquire), 1);
+      assert_eq!(deactivate_calls.load(Ordering::Acquire), 1);
+
+      let mut after = 0;
+      assert_eq!(
+        unsafe { (table.callback.unwrap())(session.context(), &mut after) },
+        AN_STATUS_NOT_READY
+      );
+      let mut unavailable = 1usize as *const c_void;
+      assert_eq!(
+        unsafe {
+          host_query(
+            session.context(),
+            an_str("fixture.sandbox.table"),
+            7,
+            1,
+            size_of::<AnHeader>() as u32,
+            &mut unavailable
+          )
+        },
+        AN_STATUS_NOT_FOUND
+      );
+      assert!(unavailable.is_null());
+
+      for name in ["common.memory", "ui.immediate"] {
+        let mut common = ptr::null();
+        assert_eq!(
+          unsafe {
+            host_query(
+              session.context(),
+              an_str(name),
+              ABI_MAJOR,
+              0,
+              size_of::<AnHeader>() as u32,
+              &mut common
+            )
+          },
+          AN_OK
+        );
+        assert!(!common.is_null());
+      }
+
+      let ordinary_id = format!("ordinary.failure.{}", NEXT_SESSION_ID.load(Ordering::Relaxed));
+      activate_candidate(mock_candidate(&ordinary_id, 0x91));
+      let frames_before = MOCK_FRAMES.load(Ordering::Acquire);
+      draw_real_frame(&egui::Context::default());
+      assert!(MOCK_FRAMES.load(Ordering::Acquire) > frames_before);
+      assert_eq!(
+        lock_manager().plugins.get(&ordinary_id).unwrap().lifecycle,
+        Lifecycle::Active
+      );
+    });
   }
 }

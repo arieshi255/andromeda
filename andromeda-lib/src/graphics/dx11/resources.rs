@@ -118,7 +118,10 @@ impl ResizeGate {
         *state = ResizeState::Open {
           owner: Some(std::thread::current().id())
         };
-        Some(PresentLease { gate: Arc::clone(self) })
+        Some(PresentLease {
+          gate: Arc::clone(self),
+          owner_thread: std::marker::PhantomData
+        })
       }
       ResizeState::Open { owner: Some(_) } |
       ResizeState::Draining { .. } |
@@ -250,7 +253,10 @@ pub(crate) enum ResizeBegin {
 }
 
 pub(crate) struct PresentLease {
-  gate: Arc<ResizeGate>
+  gate: Arc<ResizeGate>,
+  // Selection uses this lease as proof that the calling thread owns the frame.
+  // Neither the lease nor a reference to it may migrate to another thread.
+  owner_thread: std::marker::PhantomData<std::rc::Rc<()>>
 }
 
 impl Drop for PresentLease {
@@ -288,13 +294,35 @@ pub(crate) struct DX11Swapchain {
 }
 impl DX11Swapchain {
   pub unsafe fn from_present(this: *mut IDXGISwapChain, meta: TargetMetadata) -> Option<Self> {
-    let lease = meta.gate.acquire_present()?;
+    use super::diagnostics;
+    let Some(lease) = meta.gate.acquire_present() else {
+      diagnostics::detail(3, meta.key, "present-lease-unavailable", || {
+        format!("generation={} resize gate blocked or suspended", meta.generation)
+      });
+      return None;
+    };
     let sc = IDXGISwapChain::from_raw_borrowed(&(this as *mut _))?.clone();
-    let device = sc.GetDevice::<ID3D11Device>().ok()?;
+    let device = sc
+      .GetDevice::<ID3D11Device>()
+      .map_err(|error| {
+        diagnostics::detail(3, meta.key, "get-device-error", || format!("{error:?}"));
+      })
+      .ok()?;
     if dx11_device_identity(&device) != meta.device_identity {
+      diagnostics::detail(3, meta.key, "device-identity-mismatch", || {
+        format!("expected={:#x}", meta.device_identity)
+      });
       return None;
     }
-    let context = device.GetImmediateContext().ok()?;
+    let context = device
+      .GetImmediateContext()
+      .map_err(|error| {
+        diagnostics::detail(3, meta.key, "get-context-error", || format!("{error:?}"));
+      })
+      .ok()?;
+    diagnostics::detail(3, meta.key, "present-resources-ready", || {
+      format!("generation={}", meta.generation)
+    });
     Some(Self {
       swapchain: sc,
       device,

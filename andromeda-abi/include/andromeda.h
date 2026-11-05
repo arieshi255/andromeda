@@ -118,28 +118,32 @@ typedef struct AnHostV1 {
 } AnHostV1;
 
 /**
- * @brief Start a plugin on the selected render callback thread.
+ * @brief Start a plugin on the host-selected render callback thread.
  * @param plugin_context Plugin-owned context returned to each plugin callback.
  * @param host Host table borrowed for the host session.
+ * The serialized callback thread may change over the plugin lifetime; this
+ * ABI does not provide a stable-thread or TLS-state guarantee.
  * @return `AN_OK` to activate the plugin; any other status prevents normal
  *         activation and is handled as a plugin failure by the host.
  */
 typedef AnStatus (AN_CALL *AnPluginStartFn)(void *plugin_context, const AnHostV1 *host);
 
 /**
- * @brief Deliver one serialized frame callback on the selected render thread.
+ * @brief Deliver one serialized frame callback on the host-selected render thread.
  * @param plugin_context Plugin-owned context.
  * @param frame_token Opaque token valid only for the current frame callback.
  * @param scope_token Opaque UI scope token valid only for its documented scope.
+ * The serialized callback thread may change between callbacks.
  * @return `AN_OK` on successful callback completion; a non-OK result is a
  *         callback failure handled by the host.
  */
 typedef AnStatus (AN_CALL *AnPluginFrameFn)(void *plugin_context, uint64_t frame_token, uint64_t scope_token);
 
 /**
- * @brief Request cooperative plugin stop on the selected render callback thread.
+ * @brief Request cooperative plugin stop on the host-selected render callback thread.
  * @param plugin_context Plugin-owned context.
  * @param reason Host-defined stop reason.
+ * The serialized callback thread may change over the plugin lifetime.
  * @return Status from the plugin's bounded stop callback.
  */
 typedef AnStatus (AN_CALL *AnPluginStopFn)(void *plugin_context, uint32_t reason);
@@ -147,11 +151,19 @@ typedef AnStatus (AN_CALL *AnPluginStopFn)(void *plugin_context, uint32_t reason
 /**
  * @brief Plugin callbacks and plugin-owned context returned by entry negotiation.
  *
- * `start`, `frame`, and normal `stop` are serialized on the selected render
- * callback thread and are not invoked while a host lock is held.  Stop is
- * cooperative: the host does not preempt plugin workers.  A successfully
- * loaded plugin DLL remains resident until process termination; normal stop
- * disables callbacks but does not unload the DLL or free plugin code.
+ * `start`, `frame`, and normal `stop` are serialized and may be delivered on
+ * different host-selected render callback threads over the plugin lifetime;
+ * they are not invoked while a host lock is held.  Plugins relying on a
+ * stable callback thread or thread-local persistent state retain that legacy
+ * compatibility caveat, but new plugin state must not require initialization
+ * on one old thread.  Plugin-owned state and callback userdata must support
+ * serialized callbacks on different OS threads; affine resources must not be
+ * used or destroyed incompatibly with those handoffs.  Invalid use may be
+ * undefined behavior; the host does not detect or repair it, and this ABI does
+ * not make existing unsafe legacy binaries safe.  Stop is cooperative: the
+ * host does not preempt plugin workers.  A successfully loaded plugin DLL
+ * remains resident until process termination; normal stop disables callbacks
+ * but does not unload the DLL or free plugin code.
  */
 typedef struct AnPluginV1 {
     AnHeader header;

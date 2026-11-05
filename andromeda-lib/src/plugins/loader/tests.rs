@@ -1,4 +1,6 @@
-use super::{catalog::*, discovery::*, dispatch::*, interfaces::*, model::*, native_loader::*, session::*};
+use super::{
+  catalog, catalog::*, discovery::*, dispatch::*, interfaces::*, model::*, native_loader::*, render_lane, session::*
+};
 use andromeda_abi::lifecycle::{AnLifecycleStateV1, AnSubscription};
 use andromeda_abi::{
   ABI_MAJOR, ABI_MINOR, AN_OK, AN_STATUS_FAULT, AN_STATUS_INVALID_ARGUMENT, AN_STATUS_NOT_FOUND, AN_STATUS_NOT_READY,
@@ -35,6 +37,8 @@ mod event_tests;
 mod framework_tests;
 #[path = "interception_tests.rs"]
 mod interception_tests;
+#[path = "migration_tests.rs"]
+mod migration_tests;
 #[path = "native_package_tests.rs"]
 mod native_package_tests;
 #[path = "object_lifecycle_tests.rs"]
@@ -51,6 +55,23 @@ static MOCK_HOST_CALLS: AtomicU64 = AtomicU64::new(0);
 static START_FAIL_CALLBACKS: AtomicU64 = AtomicU64::new(0);
 static LIFECYCLE_A_CALLBACKS: AtomicU64 = AtomicU64::new(0);
 static LIFECYCLE_B_CALLBACKS: AtomicU64 = AtomicU64::new(0);
+static LIFECYCLE_B_QUERY_OK: AtomicU64 = AtomicU64::new(0);
+#[derive(Clone, Default)]
+struct LifecycleMigrationRecord {
+  sessions: Vec<u64>,
+  threads: Vec<std::thread::ThreadId>,
+  sequences: Vec<u64>,
+  readiness_bits: Vec<u64>,
+  capability_revisions: Vec<u64>,
+  query_statuses: Vec<AnStatus>,
+  host_context: usize
+}
+impl LifecycleMigrationRecord {
+  fn clear(&mut self) {
+    *self = Self::default();
+  }
+}
+static LIFECYCLE_MIGRATION_RECORD: OnceLock<Mutex<LifecycleMigrationRecord>> = OnceLock::new();
 static MOCK_REENTRANT_DRAW: AtomicBool = AtomicBool::new(false);
 static BLOCK_FRAME: AtomicBool = AtomicBool::new(false);
 static TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -68,6 +89,7 @@ struct AlignedOutput {
 fn reset_test_state() {
   super::initialize_test_host();
   crate::adapters::reset_for_test();
+  super::render_lane::clear();
   let mut manager = lock_manager();
   for candidate in manager.pending.drain(..) {
     candidate.session.revoke();
@@ -75,7 +97,16 @@ fn reset_test_state() {
   for record in manager.plugins.values() {
     record.session.revoke();
   }
+  let previous_lifecycle_owner = manager.render_owner;
   drop(manager);
+  if let (Some(previous), Some(replacement)) = (previous_lifecycle_owner, LIFECYCLE_RENDER_THREAD_ID.get().copied()) {
+    let runtime = LifecycleRuntime::new();
+    if runtime.rebind_selected_thread(previous, replacement) == AN_STATUS_NOT_READY {
+      // A preceding non-lifecycle fixture may already have left the global
+      // lifecycle owner on the dedicated thread; make that state explicit.
+      let _ = runtime.rebind_selected_thread(replacement, replacement);
+    }
+  }
   let mut manager = lock_manager();
   manager.plugins.clear();
   manager.blocked_plugins.clear();
@@ -83,8 +114,9 @@ fn reset_test_state() {
   manager.disable_requests.clear();
   manager.ui_requests.clear();
   manager.render_owner = None;
+  manager.handoff_fence = None;
+  manager.handoff_progress = None;
   manager.restart_notice_pending = false;
-  manager.render_owner_restart_latched = false;
   drop(manager);
   let sessions = lock_sessions().values().cloned().collect::<Vec<_>>();
   for session in sessions {
@@ -105,6 +137,12 @@ fn reset_test_state() {
   START_FAIL_CALLBACKS.store(0, Ordering::Relaxed);
   LIFECYCLE_A_CALLBACKS.store(0, Ordering::Relaxed);
   LIFECYCLE_B_CALLBACKS.store(0, Ordering::Relaxed);
+  LIFECYCLE_B_QUERY_OK.store(0, Ordering::Relaxed);
+  LIFECYCLE_MIGRATION_RECORD
+    .get_or_init(|| Mutex::new(LifecycleMigrationRecord::default()))
+    .lock()
+    .unwrap_or_else(|poisoned| poisoned.into_inner())
+    .clear();
   let (state, _) = FRAME_GATE.get_or_init(|| (Mutex::new((false, false)), Condvar::new()));
   *state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = (false, false);
 }
@@ -131,6 +169,14 @@ fn draw_lifecycle_frame(context: &egui::Context) {
   let (done, finished) = std::sync::mpsc::channel();
   sender.send((context.clone(), done)).expect("lifecycle render command");
   finished.recv().expect("lifecycle render completion");
+}
+
+fn thread_id_from_short_lived_thread() -> std::thread::ThreadId {
+  let (sender, receiver) = std::sync::mpsc::channel();
+  std::thread::spawn(move || sender.send(std::thread::current().id()).unwrap())
+    .join()
+    .expect("thread-id fixture must finish");
+  receiver.recv().expect("thread-id fixture must report")
 }
 
 fn lifecycle_render_thread_id() -> std::thread::ThreadId {
@@ -218,9 +264,59 @@ unsafe extern "C" fn lifecycle_a_callback(_userdata: *mut c_void, _state: *const
   AN_OK
 }
 
-unsafe extern "C" fn lifecycle_b_callback(_userdata: *mut c_void, _state: *const AnLifecycleStateV1) -> AnStatus {
+unsafe extern "C" fn lifecycle_b_callback(userdata: *mut c_void, _state: *const AnLifecycleStateV1) -> AnStatus {
   LIFECYCLE_B_CALLBACKS.fetch_add(1, Ordering::AcqRel);
-  AN_OK
+  let host = unsafe { &*(userdata as *const AnHostV1) };
+  let mut output = ptr::null();
+  let status = unsafe {
+    host.query_interface.expect("query interface")(
+      host.session_context,
+      an_str("common.runtime"),
+      ABI_MAJOR,
+      0,
+      size_of::<AnHeader>() as u32,
+      &mut output
+    )
+  };
+  if status == AN_OK && !output.is_null() {
+    LIFECYCLE_B_QUERY_OK.fetch_add(1, Ordering::AcqRel);
+    AN_OK
+  } else {
+    AN_STATUS_FAULT
+  }
+}
+
+unsafe extern "C" fn lifecycle_migration_callback(userdata: *mut c_void, state: *const AnLifecycleStateV1) -> AnStatus {
+  if userdata.is_null() || state.is_null() {
+    return AN_STATUS_FAULT;
+  }
+  let state = unsafe { &*state };
+  let host = unsafe { &*(userdata as *const AnHostV1) };
+  let mut output = ptr::null();
+  let query_status = unsafe {
+    host.query_interface.expect("query interface")(
+      host.session_context,
+      an_str("common.runtime"),
+      ABI_MAJOR,
+      0,
+      size_of::<AnHeader>() as u32,
+      &mut output
+    )
+  };
+  let record = LIFECYCLE_MIGRATION_RECORD.get_or_init(|| Mutex::new(LifecycleMigrationRecord::default()));
+  let mut record = record.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+  record.sessions.push(state.session_generation);
+  record.threads.push(std::thread::current().id());
+  record.sequences.push(state.sequence);
+  record.readiness_bits.push(state.readiness_bits);
+  record.capability_revisions.push(state.capability_revision);
+  record.query_statuses.push(query_status);
+  record.host_context = userdata as usize;
+  if query_status == AN_OK && !output.is_null() {
+    AN_OK
+  } else {
+    AN_STATUS_FAULT
+  }
 }
 
 unsafe fn subscribe_lifecycle(
@@ -264,6 +360,11 @@ unsafe extern "C" fn mock_start_lifecycle_a(context: *mut c_void, host: *const A
 unsafe extern "C" fn mock_start_lifecycle_b(context: *mut c_void, host: *const AnHostV1) -> AnStatus {
   MOCK_STARTS.fetch_add(1, Ordering::Relaxed);
   unsafe { subscribe_lifecycle(context, host, lifecycle_b_callback) }
+}
+
+unsafe extern "C" fn mock_start_lifecycle_migration(context: *mut c_void, host: *const AnHostV1) -> AnStatus {
+  MOCK_STARTS.fetch_add(1, Ordering::Relaxed);
+  unsafe { subscribe_lifecycle(context, host, lifecycle_migration_callback) }
 }
 
 unsafe extern "C" fn mock_frame(context: *mut c_void, _frame: u64, _scope: u64) -> AnStatus {
@@ -405,6 +506,21 @@ unsafe extern "C" fn mock_entry_lifecycle_b(
   status
 }
 
+unsafe extern "C" fn mock_entry_lifecycle_migration(
+  requested_major: u32,
+  host: *const AnHeader,
+  output: *mut c_void,
+  capacity: u32
+) -> AnStatus {
+  let status = unsafe { mock_entry(requested_major, host, output, capacity) };
+  if status == AN_OK {
+    unsafe {
+      (*output.cast::<andromeda_abi::AnPluginV1>()).start = Some(mock_start_lifecycle_migration);
+    }
+  }
+  status
+}
+
 #[test]
 fn pe_probe_rejects_non_pe_and_wrong_architecture() {
   let _lock = TEST_LOCK.lock().unwrap();
@@ -460,20 +576,22 @@ fn session_queries_revoke_and_game_requirements_fail_closed() {
   reset_test_state();
   let session = create_session().expect("session creation");
   let mut output = ptr::null();
-  assert_eq!(
-    unsafe {
-      host_query(
-        session.context(),
-        an_str("ui.immediate"),
-        ABI_MAJOR,
-        0,
-        size_of::<AnHeader>() as u32,
-        &mut output
-      )
-    },
-    AN_OK
-  );
-  assert!(!output.is_null());
+  with_callback_scope(session.id, CallbackKind::Frame, || {
+    assert_eq!(
+      unsafe {
+        host_query(
+          session.context(),
+          an_str("ui.immediate"),
+          ABI_MAJOR,
+          0,
+          size_of::<AnHeader>() as u32,
+          &mut output
+        )
+      },
+      AN_OK
+    );
+    assert!(!output.is_null());
+  });
   assert!(!required_interfaces_available(
     &session,
     &[RequiredInterface {
@@ -523,19 +641,21 @@ fn host_strings_are_bounded_and_strict_utf8() {
     AN_STATUS_INVALID_ARGUMENT
   );
   let mut output = 1usize as *const c_void;
-  assert_eq!(
-    unsafe {
-      host_query(
-        session.context(),
-        invalid,
-        ABI_MAJOR,
-        0,
-        size_of::<AnHeader>() as u32,
-        &mut output
-      )
-    },
-    AN_STATUS_INVALID_ARGUMENT
-  );
+  with_callback_scope(session.id, CallbackKind::Frame, || {
+    assert_eq!(
+      unsafe {
+        host_query(
+          session.context(),
+          invalid,
+          ABI_MAJOR,
+          0,
+          size_of::<AnHeader>() as u32,
+          &mut output
+        )
+      },
+      AN_STATUS_INVALID_ARGUMENT
+    );
+  });
   assert!(output.is_null());
 }
 
@@ -894,7 +1014,7 @@ fn require_lifecycle(candidate: &mut LoadedCandidate) {
 }
 
 #[test]
-fn pending_lifecycle_consumer_is_fenced_before_entry_after_owner_replacement() {
+fn pending_lifecycle_consumer_activates_after_owner_replacement() {
   let _lock = TEST_LOCK.lock().unwrap();
   reset_test_state();
   let mut bound = mock_candidate("mock.bound.lifecycle", 0x73);
@@ -915,23 +1035,20 @@ fn pending_lifecycle_consumer_is_fenced_before_entry_after_owner_replacement() {
   let frames_before = MOCK_FRAMES.load(Ordering::Acquire);
   draw_real_frame(&egui::Context::default());
 
-  assert_eq!(MOCK_STARTS.load(Ordering::Acquire), starts_before);
-  assert_eq!(MOCK_FRAMES.load(Ordering::Acquire), frames_before);
+  assert_eq!(MOCK_STARTS.load(Ordering::Acquire), starts_before + 1);
+  assert!(MOCK_FRAMES.load(Ordering::Acquire) > frames_before);
   assert_eq!(MOCK_STOPS.load(Ordering::Acquire), 0);
-  assert!(pending_session.is_revoked());
+  assert!(!pending_session.is_revoked());
   let manager = lock_manager();
-  let record = manager
-    .plugins
-    .get("mock.pending.lifecycle")
-    .expect("fenced pending record");
-  assert_eq!(record.lifecycle, Lifecycle::Quarantined);
-  assert!(record.restart_required);
-  assert_eq!(record.frame_calls, 0);
+  let record = manager.plugins.get("mock.pending.lifecycle").expect("pending record");
+  assert_eq!(record.lifecycle, Lifecycle::Active);
+  assert!(!record.restart_required);
+  assert!(record.frame_calls > 0);
   assert_eq!(record.stop_calls, 0);
 }
 
 #[test]
-fn pending_optional_lifecycle_consumer_is_fenced_across_restart_latch() {
+fn pending_optional_lifecycle_consumer_activates_after_owner_replacement() {
   let _lock = TEST_LOCK.lock().unwrap();
   reset_test_state();
   let mut bound = mock_candidate("mock.bound.optional.lifecycle", 0x76);
@@ -957,23 +1074,23 @@ fn pending_optional_lifecycle_consumer_is_fenced_across_restart_latch() {
   let callbacks_before = LIFECYCLE_B_CALLBACKS.load(Ordering::Acquire);
   let stops_before = MOCK_STOPS.load(Ordering::Acquire);
   draw_real_frame(&egui::Context::default());
-  assert_eq!(MOCK_ENTRIES.load(Ordering::Acquire), entries_before);
-  assert_eq!(MOCK_STARTS.load(Ordering::Acquire), starts_before);
-  assert_eq!(MOCK_FRAMES.load(Ordering::Acquire), frames_before);
-  assert_eq!(LIFECYCLE_B_CALLBACKS.load(Ordering::Acquire), callbacks_before);
+  assert_eq!(MOCK_ENTRIES.load(Ordering::Acquire), entries_before + 1);
+  assert_eq!(MOCK_STARTS.load(Ordering::Acquire), starts_before + 1);
+  assert!(MOCK_FRAMES.load(Ordering::Acquire) > frames_before);
+  assert!(LIFECYCLE_B_CALLBACKS.load(Ordering::Acquire) > callbacks_before);
+  assert!(LIFECYCLE_B_QUERY_OK.load(Ordering::Acquire) > 0);
   assert_eq!(MOCK_STOPS.load(Ordering::Acquire), stops_before);
-  assert!(pending_session.is_revoked());
+  assert!(!pending_session.is_revoked());
   {
     let manager = lock_manager();
     let record = manager
       .plugins
       .get("mock.pending.optional.lifecycle")
-      .expect("optional fenced pending record");
-    assert_eq!(record.lifecycle, Lifecycle::Quarantined);
-    assert!(record.restart_required);
-    assert_eq!(record.frame_calls, 0);
+      .expect("optional pending record");
+    assert_eq!(record.lifecycle, Lifecycle::Active);
+    assert!(!record.restart_required);
+    assert!(record.frame_calls > 0);
     assert_eq!(record.stop_calls, 0);
-    assert!(manager.render_owner_restart_latched);
   }
 
   let mut later = mock_candidate("mock.later.optional.lifecycle", 0x78);
@@ -982,20 +1099,21 @@ fn pending_optional_lifecycle_consumer_is_fenced_across_restart_latch() {
   let later_session = later.session.clone();
   lock_manager().pending.push_back(later);
   draw_real_frame(&egui::Context::default());
-  assert_eq!(MOCK_ENTRIES.load(Ordering::Acquire), entries_before);
-  assert_eq!(MOCK_STARTS.load(Ordering::Acquire), starts_before);
-  assert_eq!(MOCK_FRAMES.load(Ordering::Acquire), frames_before);
-  assert_eq!(LIFECYCLE_B_CALLBACKS.load(Ordering::Acquire), callbacks_before);
+  assert_eq!(MOCK_ENTRIES.load(Ordering::Acquire), entries_before + 2);
+  assert_eq!(MOCK_STARTS.load(Ordering::Acquire), starts_before + 2);
+  assert!(MOCK_FRAMES.load(Ordering::Acquire) > frames_before);
+  assert!(LIFECYCLE_B_CALLBACKS.load(Ordering::Acquire) > callbacks_before);
+  assert!(LIFECYCLE_B_QUERY_OK.load(Ordering::Acquire) > 0);
   assert_eq!(MOCK_STOPS.load(Ordering::Acquire), stops_before);
-  assert!(later_session.is_revoked());
+  assert!(!later_session.is_revoked());
   let manager = lock_manager();
   let record = manager
     .plugins
     .get("mock.later.optional.lifecycle")
-    .expect("later optional fenced pending record");
-  assert_eq!(record.lifecycle, Lifecycle::Quarantined);
-  assert!(record.restart_required);
-  assert_eq!(record.frame_calls, 0);
+    .expect("later optional pending record");
+  assert_eq!(record.lifecycle, Lifecycle::Active);
+  assert!(!record.restart_required);
+  assert!(record.frame_calls > 0);
   assert_eq!(record.stop_calls, 0);
 }
 
@@ -1211,29 +1329,6 @@ fn phase2_child_proof_rejects_zero_test_negative_control() {
 }
 
 #[test]
-fn render_owner_rejects_other_thread_before_pending_negotiation() {
-  let _lock = TEST_LOCK.lock().unwrap();
-  reset_test_state();
-  let first = mock_candidate("mock.owner.first", 0x60);
-  lock_manager().pending.push_back(first);
-  let context = egui::Context::default();
-  draw_real_frame(&context);
-  assert_eq!(MOCK_STARTS.load(Ordering::Relaxed), 1);
-
-  lock_manager()
-    .pending
-    .push_back(mock_candidate("mock.owner.second", 0x61));
-  let other_thread = std::thread::spawn(|| draw_real_frame(&egui::Context::default()));
-  other_thread.join().unwrap();
-  assert_eq!(MOCK_STARTS.load(Ordering::Relaxed), 1);
-  assert_eq!(lock_manager().pending.len(), 1);
-
-  draw_real_frame(&context);
-  assert_eq!(MOCK_STARTS.load(Ordering::Relaxed), 2);
-  assert!(lock_manager().pending.is_empty());
-}
-
-#[test]
 fn reentrant_draw_is_rejected_while_dispatching() {
   let _lock = TEST_LOCK.lock().unwrap();
   reset_test_state();
@@ -1247,88 +1342,6 @@ fn reentrant_draw_is_rejected_while_dispatching() {
   );
 }
 
-#[test]
-fn render_owner_handoff_quarantines_checked_out_plugin_without_cleanup() {
-  let _lock = TEST_LOCK.lock().unwrap();
-  reset_test_state();
-  let candidate = mock_candidate("mock.handoff", 0x63);
-  let session = candidate.session.clone();
-  lock_manager().pending.push_back(candidate);
-  BLOCK_FRAME.store(true, Ordering::Release);
-  let (owner_tx, owner_rx) = std::sync::mpsc::channel();
-  let owner_thread = std::thread::spawn(move || {
-    owner_tx.send(std::thread::current().id()).unwrap();
-    draw_real_frame(&egui::Context::default());
-  });
-  let previous = owner_rx.recv().unwrap();
-  let (state, wake) = FRAME_GATE.get().unwrap();
-  let mut state = state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-  while !state.0 {
-    state = wake.wait(state).unwrap_or_else(|poisoned| poisoned.into_inner());
-  }
-  drop(state);
-
-  let replacement = std::thread::current().id();
-  notify_render_owner_change(previous, replacement);
-  let (state, wake) = FRAME_GATE.get().unwrap();
-  let mut state = state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-  state.1 = true;
-  wake.notify_all();
-  drop(state);
-  owner_thread.join().unwrap();
-  BLOCK_FRAME.store(false, Ordering::Release);
-
-  draw_real_frame(&egui::Context::default());
-  let manager = lock_manager();
-  let record = manager.plugins.get("mock.handoff").unwrap();
-  assert_eq!(record.lifecycle, Lifecycle::Quarantined);
-  assert!(record.restart_required);
-  assert_eq!(record.frame_calls, 1);
-  assert_eq!(record.stop_calls, 0);
-  assert_eq!(record.module._handle, 0x63);
-  let view = manager
-    .inventory
-    .get("test:mock.handoff")
-    .expect("handoff inventory row");
-  assert_eq!(view.state, PluginState::RestartRequired);
-  assert!(view.resident);
-  assert!(!manager.restart_notice_pending);
-  drop(manager);
-
-  let mut output = 1usize as *const c_void;
-  assert_eq!(
-    unsafe {
-      host_query(
-        session.context(),
-        an_str("ui.immediate"),
-        ABI_MAJOR,
-        0,
-        size_of::<AnHeader>() as u32,
-        &mut output
-      )
-    },
-    AN_STATUS_REVOKED
-  );
-  assert!(output.is_null());
-}
-
-#[test]
-fn same_render_owner_notification_preserves_dispatch() {
-  let _lock = TEST_LOCK.lock().unwrap();
-  reset_test_state();
-  activate_candidate(mock_candidate("mock.same-owner", 0x64));
-  let context = egui::Context::default();
-  draw_real_frame(&context);
-  let owner = std::thread::current().id();
-  notify_render_owner_change(owner, owner);
-  draw_real_frame(&context);
-  let manager = lock_manager();
-  let record = manager.plugins.get("mock.same-owner").unwrap();
-  assert_eq!(record.lifecycle, Lifecycle::Active);
-  assert_eq!(record.frame_calls, 2);
-  assert!(!manager.restart_notice_pending);
-}
-
 #[cfg(windows)]
 #[test]
 fn common_tables_operate_on_real_process_memory_and_module_image() {
@@ -1336,19 +1349,21 @@ fn common_tables_operate_on_real_process_memory_and_module_image() {
   reset_test_state();
   let session = create_session().expect("session creation");
   let mut memory_ptr = ptr::null();
-  assert_eq!(
-    unsafe {
-      host_query(
-        session.context(),
-        an_str("common.memory"),
-        ABI_MAJOR,
-        0,
-        size_of::<AnHeader>() as u32,
-        &mut memory_ptr
-      )
-    },
-    AN_OK
-  );
+  with_callback_scope(session.id, CallbackKind::Frame, || {
+    assert_eq!(
+      unsafe {
+        host_query(
+          session.context(),
+          an_str("common.memory"),
+          ABI_MAJOR,
+          0,
+          size_of::<AnHeader>() as u32,
+          &mut memory_ptr
+        )
+      },
+      AN_OK
+    );
+  });
   let memory = unsafe { &*(memory_ptr as *const AnMemoryV1) };
   let mut short_memory = andromeda_abi::AnMemoryRegionV1 {
     header: AnHeader {
@@ -1385,19 +1400,21 @@ fn common_tables_operate_on_real_process_memory_and_module_image() {
   assert_eq!(short_memory.kind, short_memory_before.kind);
   assert_eq!(short_memory.reserved, short_memory_before.reserved);
   let mut incompatible = 1usize as *const c_void;
-  assert_eq!(
-    unsafe {
-      host_query(
-        session.context(),
-        an_str("common.memory"),
-        ABI_MAJOR,
-        0,
-        (size_of::<AnMemoryV1>() + 1) as u32,
-        &mut incompatible
-      )
-    },
-    AN_STATUS_VERSION
-  );
+  with_callback_scope(session.id, CallbackKind::Frame, || {
+    assert_eq!(
+      unsafe {
+        host_query(
+          session.context(),
+          an_str("common.memory"),
+          ABI_MAJOR,
+          0,
+          (size_of::<AnMemoryV1>() + 1) as u32,
+          &mut incompatible
+        )
+      },
+      AN_STATUS_VERSION
+    );
+  });
   assert!(incompatible.is_null());
   let mut target = [1u8; 8];
   let address = target.as_mut_ptr() as u64;
@@ -1437,19 +1454,21 @@ fn common_tables_operate_on_real_process_memory_and_module_image() {
   assert_eq!(&target[..2], &[9, 8]);
 
   let mut scan_ptr = ptr::null();
-  assert_eq!(
-    unsafe {
-      host_query(
-        session.context(),
-        an_str("common.scan"),
-        ABI_MAJOR,
-        0,
-        size_of::<AnHeader>() as u32,
-        &mut scan_ptr
-      )
-    },
-    AN_OK
-  );
+  with_callback_scope(session.id, CallbackKind::Frame, || {
+    assert_eq!(
+      unsafe {
+        host_query(
+          session.context(),
+          an_str("common.scan"),
+          ABI_MAJOR,
+          0,
+          size_of::<AnHeader>() as u32,
+          &mut scan_ptr
+        )
+      },
+      AN_OK
+    );
+  });
   let scan = unsafe { &*(scan_ptr as *const AnScanV1) };
   let mut module = MaybeUninit::<andromeda_abi::AnModuleV1>::uninit();
   assert_eq!(

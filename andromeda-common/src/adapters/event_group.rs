@@ -41,6 +41,22 @@ impl AdapterEventDrain for EventDrainGroup {
   fn session_failure(&self, id: u64) -> Option<AnStatus> {
     self.drains.iter().find_map(|d| d.session_failure(id))
   }
+  fn rebind_session(&self, id: u64, previous: std::thread::ThreadId, replacement: std::thread::ThreadId) -> AnStatus {
+    let mut rebound = 0;
+    for drain in &self.drains {
+      let status = drain.rebind_session(id, previous, replacement);
+      if status != AN_OK {
+        // A group is one serialized service boundary. Undo any earlier
+        // service-local changes if a later service cannot rebind.
+        for applied in self.drains[..rebound].iter().rev() {
+          let _ = applied.rebind_session(id, replacement, previous);
+        }
+        return status;
+      }
+      rebound += 1;
+    }
+    AN_OK
+  }
   fn begin_pass(&self) -> Result<Box<dyn AdapterEventPass + '_>, AnStatus> {
     let passes = self
       .drains
@@ -100,6 +116,11 @@ mod tests {
     fn session_failure(&self, _: u64) -> Option<AnStatus> {
       (self.status != AN_OK).then_some(self.status)
     }
+    fn rebind_session(&self, _: u64, _: std::thread::ThreadId, _: std::thread::ThreadId) -> AnStatus {
+      // This fixture is deliberately stateless; production owner-affine
+      // drains must implement real routing instead of inheriting this case.
+      AN_OK
+    }
     fn begin_pass(&self) -> Result<Box<dyn AdapterEventPass + '_>, AnStatus> {
       Ok(Box::new(GroupPass {
         passes: Vec::new(),
@@ -125,6 +146,10 @@ mod tests {
     assert!(a.closed.load(Ordering::Acquire) && b.closed.load(Ordering::Acquire));
     assert!(!group.session_quiescent(1));
     assert_eq!(group.session_failure(1), Some(andromeda_abi::AN_STATUS_FAULT));
+    assert_eq!(
+      group.rebind_session(1, std::thread::current().id(), std::thread::current().id()),
+      AN_OK
+    );
     b.quiet.store(true, Ordering::Release);
     assert!(group.session_quiescent(1));
     assert!(group.begin_pass().unwrap().step().unwrap().is_none());

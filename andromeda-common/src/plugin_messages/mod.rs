@@ -320,6 +320,28 @@ impl PluginMessagesService {
     AN_OK
   }
 
+  /// Move an existing receiver's serialized pull authority without changing
+  /// its mailbox cursor or route identity. The host calls this only while the
+  /// render lane is exclusively held.
+  pub fn rebind_session(&self, id: u64, previous: ThreadId, replacement: ThreadId) -> AnStatus {
+    let binding = match self.state.try_lock() {
+      Ok(state) => state.bindings.get(&id).cloned(),
+      Err(_) => return AN_STATUS_NOT_READY
+    };
+    let Some(binding) = binding else { return AN_OK };
+    if binding.gate.is_closed() {
+      return AN_OK;
+    }
+    let Ok(mut owner) = binding.owner_thread.try_lock() else {
+      return AN_STATUS_NOT_READY;
+    };
+    if owner.is_some_and(|selected| selected != previous && selected != replacement) {
+      return AN_STATUS_NOT_READY;
+    }
+    *owner = Some(replacement);
+    AN_OK
+  }
+
   pub fn close_session(&self, id: u64) -> Result<(), AnStatus> {
     let binding = match self.state.try_lock() {
       Ok(state) => state.bindings.get(&id).cloned(),
@@ -562,7 +584,7 @@ impl PluginMessagesService {
     let Ok(owner) = receiver.owner_thread.try_lock() else {
       return AN_STATUS_NOT_READY;
     };
-    if *owner != Some(std::thread::current().id()) {
+    if owner.is_some_and(|selected| selected != std::thread::current().id()) {
       return AN_STATUS_REVOKED;
     }
     drop(owner);

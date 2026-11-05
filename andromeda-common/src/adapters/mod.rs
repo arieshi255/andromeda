@@ -15,7 +15,10 @@ use crate::services::CommonServices;
 mod event_group;
 mod events;
 pub use event_group::EventDrainGroup;
-pub use events::{AdapterEventDrain, AdapterEventOutcome, AdapterEventPass, SharedEventDrain};
+pub use events::{
+  AdapterEventDrain, AdapterEventOutcome, AdapterEventPass, CallbackScopeGuard, SharedEventDrain, callback_scope,
+  callback_scope_guard, command_callback_scope_guard, install_callback_scope_hook, install_command_scope_hook
+};
 
 pub use andromeda_native::{GameId, GameIdError};
 

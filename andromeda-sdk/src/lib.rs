@@ -15,6 +15,19 @@
 //! game command API is available. Game-specific parsing and adapters remain
 //! outside this SDK.
 //!
+//! Plugin lifecycle callbacks are serialized by the host but may move between
+//! render callback threads over the plugin lifetime. The safe [`Plugin`] trait
+//! deliberately does not assert `Send` or `Sync` for persistent plugin state;
+//! implementing it does not establish portability, and the SDK does not
+//! verify exclusive access, synchronization, happens-before, or reentrancy.
+//! It is not permission to share an `Rc` with owner-thread TLS or other
+//! thread-affine state. Borrowed callback-local [`Host`] and [`UiFrame`] values
+//! remain scoped and are neither `Send` nor `Sync`. Worker and native command
+//! callbacks retain their existing service-specific concurrency contracts and
+//! must not violate exclusive plugin-state access. The SDK provides no safe
+//! cross-thread runner; such invocation occurs only through the unsafe FFI
+//! boundary.
+//!
 //! # Static command callback
 //!
 //! A command callback is invoked synchronously on the native caller's thread.

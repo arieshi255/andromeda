@@ -3,7 +3,8 @@ use super::*;
 use andromeda_abi::commands::*;
 use andromeda_common::adapters::SharedEventDrain;
 use andromeda_common::commands::{CommandDispatchOutcome, CommandService};
-use std::sync::Barrier;
+use std::sync::atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Barrier, Mutex};
 
 struct Adapter {
   identity: BuildIdentity,
@@ -138,6 +139,127 @@ struct Block {
   entered: Barrier,
   finish: Barrier,
   calls: AtomicU64
+}
+
+struct CachedUiCommandProbe {
+  commands: Arc<CommandService>,
+  frame: AtomicU64,
+  scope: AtomicU64,
+  ui_table: AtomicUsize,
+  command_thread: Mutex<Option<std::thread::ThreadId>>,
+  ui_status: AtomicI32,
+  after_status: AtomicI32
+}
+
+unsafe extern "C" fn cached_ui_command(user: *mut c_void, _invocation: *const AnCommandInvocationV1) -> AnStatus {
+  let probe = unsafe { &*(user as *const CachedUiCommandProbe) };
+  *probe.command_thread.lock().unwrap() = Some(std::thread::current().id());
+  let label = andromeda_abi::AnStr {
+    ptr: b"native command cached UI".as_ptr(),
+    len: 24
+  };
+  let table = probe.ui_table.load(Ordering::Acquire);
+  assert_ne!(table, 0, "the command must use the cached UI table");
+  let status = unsafe {
+    (*(table as *const andromeda_abi::AnUiV1)).label.unwrap()(
+      probe.frame.load(Ordering::Acquire),
+      probe.scope.load(Ordering::Acquire),
+      label
+    )
+  };
+  probe.ui_status.store(status, Ordering::Release);
+  AN_OK
+}
+
+unsafe extern "C" fn dispatch_cached_ui_command(frame: u64, scope: u64, user: *mut c_void) -> AnStatus {
+  let probe = unsafe { &*(user as *const CachedUiCommandProbe) };
+  probe.frame.store(frame, Ordering::Release);
+  probe.scope.store(scope, Ordering::Release);
+  assert_eq!(
+    probe.commands.dispatch("cached-ui", "synchronous"),
+    CommandDispatchOutcome::Consumed
+  );
+  let label = andromeda_abi::AnStr {
+    ptr: b"frame UI remains valid".as_ptr(),
+    len: 22
+  };
+  let table = probe.ui_table.load(Ordering::Acquire);
+  assert_ne!(table, 0, "the frame must cache the UI table before dispatch");
+  let status = unsafe { (*(table as *const andromeda_abi::AnUiV1)).label.unwrap()(frame, scope, label) };
+  probe.after_status.store(status, Ordering::Release);
+  AN_OK
+}
+
+#[test]
+fn cached_ui_table_is_denied_inside_synchronous_native_command_without_moving_caller() {
+  let _guard = TEST_LOCK.lock().unwrap();
+  reset_test_state();
+  let commands = install();
+  let candidate = mock_candidate("commands-cached-ui", 0xfc03);
+  let session = candidate.session.clone();
+  let probe = Arc::new(CachedUiCommandProbe {
+    commands: commands.clone(),
+    frame: AtomicU64::new(0),
+    scope: AtomicU64::new(0),
+    ui_table: AtomicUsize::new(0),
+    command_thread: Mutex::new(None),
+    ui_status: AtomicI32::new(AN_STATUS_FAULT),
+    after_status: AtomicI32::new(AN_STATUS_FAULT)
+  });
+  let _handle = register(&session, "cached-ui", cached_ui_command, Arc::as_ptr(&probe) as usize);
+  lock_manager().pending.push_back(candidate);
+  draw_lifecycle_frame(&egui::Context::default());
+
+  let context = egui::Context::default();
+  let probe_on_thread = probe.clone();
+  let worker = std::thread::spawn(move || {
+    let caller = std::thread::current().id();
+    let mut panel_status = AN_STATUS_FAULT;
+    let _ = context.run(egui::RawInput::default(), |ctx| {
+      with_callback_scope(session.id, CallbackKind::Frame, || {
+        crate::ui::plugin_api::with_scope(ctx, session.id, |frame, root| {
+          let title = andromeda_abi::AnStr {
+            ptr: b"cached UI command".as_ptr(),
+            len: 17
+          };
+          let mut output = std::ptr::null();
+          assert_eq!(
+            unsafe {
+              host_query(
+                session.context(),
+                andromeda_abi::AnStr {
+                  ptr: b"ui.immediate".as_ptr(),
+                  len: 12
+                },
+                andromeda_abi::ABI_MAJOR,
+                0,
+                std::mem::size_of::<andromeda_abi::AnUiV1>() as u32,
+                &mut output
+              )
+            },
+            AN_OK
+          );
+          probe_on_thread.ui_table.store(output as usize, Ordering::Release);
+          panel_status = unsafe {
+            (crate::ui::plugin_api::TABLE.panel.unwrap())(
+              frame,
+              root,
+              700,
+              title,
+              Some(dispatch_cached_ui_command),
+              Arc::as_ptr(&probe_on_thread) as *mut c_void
+            )
+          };
+        });
+      });
+    });
+    (caller, panel_status)
+  });
+  let (caller, panel_status) = worker.join().unwrap();
+  assert_eq!(panel_status, AN_OK);
+  assert_eq!(*probe.command_thread.lock().unwrap(), Some(caller));
+  assert_eq!(probe.ui_status.load(Ordering::Acquire), AN_STATUS_STALE);
+  assert_eq!(probe.after_status.load(Ordering::Acquire), AN_OK);
 }
 
 unsafe extern "C" fn blocked(user: *mut c_void, invocation: *const AnCommandInvocationV1) -> AnStatus {

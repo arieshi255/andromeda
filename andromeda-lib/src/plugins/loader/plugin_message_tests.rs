@@ -108,7 +108,7 @@ unsafe fn fixture_export<T>(record: &PluginRecord, name: &[u8]) -> T {
 
 fn query_messages(session: &Arc<Session>) -> (*const std::ffi::c_void, AnStatus) {
   let mut output = ptr::null();
-  let status = unsafe {
+  let status = with_callback_scope(session.id, CallbackKind::Start, || unsafe {
     host_query(
       session.context(),
       an_str(PLUGIN_MESSAGES_NAMESPACE),
@@ -117,7 +117,7 @@ fn query_messages(session: &Arc<Session>) -> (*const std::ffi::c_void, AnStatus)
       size_of::<AnPluginMessagesV1>() as u32,
       &mut output
     )
-  };
+  });
   (output, status)
 }
 

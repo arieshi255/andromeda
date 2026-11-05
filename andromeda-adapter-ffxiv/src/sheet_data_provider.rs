@@ -629,6 +629,17 @@ impl AdapterEventDrain for SheetDataProvider {
     quiet
   }
 
+  /// Sheet reads use per-call admission and the data-local reader; this
+  /// provider retains no render-owner thread or serialized cursor.
+  fn rebind_session(
+    &self,
+    _id: u64,
+    _previous: std::thread::ThreadId,
+    _replacement: std::thread::ThreadId
+  ) -> AnStatus {
+    AN_OK
+  }
+
   fn begin_pass(&self) -> Result<Box<dyn AdapterEventPass + '_>, AnStatus> {
     Ok(Box::new(EmptyPass))
   }

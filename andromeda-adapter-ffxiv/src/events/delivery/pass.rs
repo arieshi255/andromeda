@@ -21,11 +21,11 @@ pub(super) fn begin(owner: &Service) -> Result<Box<dyn AdapterEventPass + '_>, A
   if thread.is_some_and(|selected| selected != current) {
     return Err(AN_STATUS_NOT_READY);
   }
-  *thread = Some(current);
-  drop(thread);
   if owner.dispatching.swap(true, Ordering::AcqRel) {
     return Err(AN_STATUS_NOT_READY);
   }
+  *thread = Some(current);
+  drop(thread);
   let mut pass = Pass {
     owner,
     candidates: Vec::new(),
@@ -69,6 +69,33 @@ pub(super) fn begin(owner: &Service) -> Result<Box<dyn AdapterEventPass + '_>, A
   }
   drop(state);
   Ok(Box::new(pass))
+}
+
+pub(super) fn rebind(
+  owner: &Service,
+  id: u64,
+  previous: std::thread::ThreadId,
+  replacement: std::thread::ThreadId
+) -> AnStatus {
+  let mut thread = match owner.thread.try_lock() {
+    Ok(thread) => thread,
+    Err(_) => return AN_STATUS_NOT_READY
+  };
+  let has_session = match owner.state.try_lock() {
+    Ok(state) => state.sessions.contains_key(&id),
+    Err(_) => return AN_STATUS_NOT_READY
+  };
+  if !has_session {
+    return AN_OK;
+  }
+  if owner.dispatching.load(Ordering::Acquire) {
+    return AN_STATUS_NOT_READY;
+  }
+  if thread.is_some_and(|selected| selected != previous && selected != replacement) {
+    return AN_STATUS_NOT_READY;
+  }
+  *thread = Some(replacement);
+  AN_OK
 }
 
 impl AdapterEventPass for Pass<'_> {
@@ -130,6 +157,7 @@ impl AdapterEventPass for Pass<'_> {
       };
       registration.next.store(next, Ordering::Release);
       registration.lost.store(packet.lost_total, Ordering::Release);
+      let _callback_scope = andromeda_common::adapters::callback_scope_guard(session.id);
       let status = unsafe { (registration.callback)(registration.userdata as *mut c_void, &packet) };
       if status != AN_OK {
         self.owner.close(session);

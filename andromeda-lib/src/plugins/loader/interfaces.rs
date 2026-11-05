@@ -77,6 +77,9 @@ pub(super) unsafe fn host_query_impl(
   if session.is_revoked() {
     return AN_STATUS_REVOKED;
   }
+  if !callback_authorized(session.id) {
+    return AN_STATUS_REVOKED;
+  }
   let Ok(name) = copy_host_string(name) else {
     return AN_STATUS_INVALID_ARGUMENT;
   };

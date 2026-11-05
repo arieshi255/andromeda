@@ -341,6 +341,10 @@ impl AdapterEventDrain for Service {
     })
   }
 
+  fn rebind_session(&self, id: u64, previous: std::thread::ThreadId, replacement: std::thread::ThreadId) -> AnStatus {
+    pass::rebind(self, id, previous, replacement)
+  }
+
   fn begin_pass(&self) -> Result<Box<dyn AdapterEventPass + '_>, AnStatus> {
     pass::begin(self)
   }

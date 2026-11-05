@@ -338,6 +338,9 @@ impl AdapterEventDrain for Service {
       .lock()
       .is_ok_and(|s| s.sessions.get(&id).is_none_or(|s| s.gate.is_quiescent()))
   }
+  fn rebind_session(&self, id: u64, previous: std::thread::ThreadId, replacement: std::thread::ThreadId) -> AnStatus {
+    pass::rebind(self, id, previous, replacement)
+  }
   fn begin_pass(&self) -> Result<Box<dyn AdapterEventPass + '_>, AnStatus> {
     pass::begin(self)
   }

@@ -16,7 +16,10 @@ use andromeda_common::lifecycle::{LifecycleDispatchOutcome, LifecycleRuntime};
 use crate::ui::plugin_api::with_scope;
 
 use super::super::inventory::PluginState;
-use super::{catalog::*, discovery::*, interfaces::*, model::*, parser::parse_plugin_descriptor};
+use super::{
+  catalog::*, discovery::*, interfaces::*, model::*, parser::parse_plugin_descriptor, render_lane::try_enter,
+  session::*
+};
 
 thread_local! {
   static DISPATCHING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -41,22 +44,32 @@ impl Drop for DispatchGuard {
 
 pub(super) fn owns_render_thread() -> bool {
   let current = thread::current().id();
-  let (accepted, owner) = {
+  let (accepted, owner, fenced) = {
     let mut manager = lock_manager();
-    match manager.render_owner {
-      Some(owner) => (owner == current, Some(owner)),
-      None => {
-        manager.render_owner = Some(current);
-        (true, None)
-      }
+    if manager.handoff_fence.is_some() {
+      (false, manager.render_owner, true)
+    } else {
+      let result = match manager.render_owner {
+        Some(owner) => (owner == current, Some(owner)),
+        None => {
+          manager.render_owner = Some(current);
+          (true, None)
+        }
+      };
+      (result.0, result.1, false)
     }
   };
   if !accepted {
     log_message(format!(
-      "render dispatch rejected on non-owner thread {current:?}; owner={owner:?}"
+      "render dispatch rejected on non-owner thread {current:?}; owner={owner:?} fenced={fenced}"
     ));
   }
   accepted
+}
+
+fn can_process_render_handoff(current: thread::ThreadId) -> bool {
+  let owner = lock_manager().render_owner;
+  super::render_lane::has_pending_for(current, owner)
 }
 
 pub(super) fn take_restart_notice() -> bool {
@@ -112,6 +125,20 @@ pub(crate) fn initialize_test_host() {
 }
 
 pub fn draw_plugins(ctx: &egui::Context) {
+  install_callback_scope_hooks();
+  let current = thread::current().id();
+  if !owns_render_thread() && !can_process_render_handoff(current) {
+    return;
+  }
+  let Some(_render_lane) = try_enter() else {
+    log_message("render lane busy; forwarding plugin dispatch");
+    return;
+  };
+  if !super::catalog::apply_pending_render_owner_changes() {
+    return;
+  }
+  // Owner selection can race between the optimistic admission above and lane
+  // acquisition.  Recheck under the lane before touching plugin state.
   if !owns_render_thread() {
     return;
   }
@@ -121,7 +148,7 @@ pub fn draw_plugins(ctx: &egui::Context) {
     return;
   };
   if take_restart_notice() {
-    log_message("render owner changed; resident plugin contexts quarantined, restart required");
+    log_message("render owner changed; resident plugin sessions rebound");
   }
   let pending = if HOST_INIT_COMPLETE.load(std::sync::atomic::Ordering::Acquire) {
     take_pending_dependency_order()
@@ -142,9 +169,7 @@ pub fn draw_plugins(ctx: &egui::Context) {
       }
       DependencyStatus::Ready => {}
     }
-    if render_owner_restart_latched() ||
-      (candidate_requires_lifecycle(&candidate.manifest) && LifecycleRuntime::new().bind_selected_thread() != AN_OK)
-    {
+    if candidate_requires_lifecycle(&candidate.manifest) && LifecycleRuntime::new().bind_selected_thread() != AN_OK {
       reject_pending_candidate(
         candidate,
         "lifecycle render owner is incompatible; restart required".to_string()
@@ -260,14 +285,16 @@ fn dispatch_requested_ui_actions(ctx: &egui::Context) {
       reconcile_dependency_health();
       continue;
     }
-    let status = with_scope(ctx, record.session.id, |frame_token, scope_token| {
-      let service = super::ui_actions::service(super::session::session_access());
-      service.dispatch(
-        record.session.id,
-        matches!(action, UiAction::Main),
-        frame_token,
-        scope_token
-      )
+    let status = with_callback_scope(record.session.id, CallbackKind::UiAction, || {
+      with_scope(ctx, record.session.id, |frame_token, scope_token| {
+        let service = super::ui_actions::service(super::session::session_access());
+        service.dispatch(
+          record.session.id,
+          matches!(action, UiAction::Main),
+          frame_token,
+          scope_token
+        )
+      })
     });
     if record.session.is_revoked() {
       let mut record = record;
@@ -302,10 +329,6 @@ fn candidate_requires_lifecycle(manifest: &PluginManifest) -> bool {
     .required_interfaces
     .iter()
     .any(|interface| interface.name == "common.lifecycle")
-}
-
-fn render_owner_restart_latched() -> bool {
-  lock_manager().render_owner_restart_latched
 }
 
 fn reject_pending_candidate(candidate: LoadedCandidate, reason: String) {
@@ -733,7 +756,9 @@ pub(super) unsafe fn call_frame(record: &PluginRecord, frame_token: u64, scope_t
   let Some(descriptor) = record.descriptor else {
     return AN_STATUS_NOT_READY;
   };
-  unsafe { (descriptor.frame)(descriptor.context as *mut c_void, frame_token, scope_token) }
+  with_callback_scope(record.session.id, CallbackKind::Frame, || unsafe {
+    (descriptor.frame)(descriptor.context as *mut c_void, frame_token, scope_token)
+  })
 }
 
 pub(super) fn stop_requested_plugins() {
@@ -798,7 +823,9 @@ pub(super) fn normal_stop(mut record: PluginRecord) {
   }
   if let Some(descriptor) = record.descriptor {
     record.stop_calls = record.stop_calls.saturating_add(1);
-    let status = unsafe { (descriptor.stop)(descriptor.context as *mut c_void, 0) };
+    let status = with_callback_scope(record.session.id, CallbackKind::Stop, || unsafe {
+      (descriptor.stop)(descriptor.context as *mut c_void, 0)
+    });
     if status != AN_OK {
       log_message(format!("plugin {} stop returned status {status}", record.id));
     }
@@ -875,10 +902,6 @@ pub(super) fn insert_record(record: PluginRecord) {
 
 pub(super) fn activate_candidate(candidate: LoadedCandidate) {
   let id = candidate.manifest.id.clone();
-  if render_owner_restart_latched() {
-    reject_pending_candidate(candidate, "render owner changed; restart required".to_string());
-    return;
-  }
   if !HOST_INIT_COMPLETE.load(std::sync::atomic::Ordering::Acquire) {
     lock_manager().pending.push_back(candidate);
     return;
@@ -953,12 +976,14 @@ pub(super) fn activate_candidate(candidate: LoadedCandidate) {
   record.lifecycle = Lifecycle::Negotiated;
   let mut output = MaybeUninit::<andromeda_abi::AnPluginV1>::uninit();
   let status = unsafe {
-    record.module.entry.invoke(
-      ABI_MAJOR,
-      record.session.host() as *const AnHeader,
-      output.as_mut_ptr().cast(),
-      size_of::<andromeda_abi::AnPluginV1>() as u32
-    )
+    with_callback_scope(record.session.id, CallbackKind::Entry, || {
+      record.module.entry.invoke(
+        ABI_MAJOR,
+        record.session.host() as *const AnHeader,
+        output.as_mut_ptr().cast(),
+        size_of::<andromeda_abi::AnPluginV1>() as u32
+      )
+    })
   };
   // Entry is a native callback too: it may synchronously revoke or disable a
   // dependency.  Reconcile before admitting the next callback in this same
@@ -998,7 +1023,9 @@ pub(super) fn activate_candidate(candidate: LoadedCandidate) {
     quarantine(record, reason);
     return;
   }
-  let status = unsafe { (descriptor.start)(descriptor.context as *mut c_void, record.session.host()) };
+  let status = with_callback_scope(record.session.id, CallbackKind::Start, || unsafe {
+    (descriptor.start)(descriptor.context as *mut c_void, record.session.host())
+  });
   process_all_pending_disables();
   reconcile_dependency_health();
   let disabled_during_start = consume_disable_request(&id);
@@ -1060,19 +1087,21 @@ pub(super) fn activate_candidate(candidate: LoadedCandidate) {
 }
 
 pub(super) fn required_interfaces_available(session: &Arc<Session>, required: &[RequiredInterface]) -> bool {
-  required.iter().all(|interface| {
-    let mut output = ptr::null();
-    let status = unsafe {
-      host_query(
-        session.context(),
-        an_str(&interface.name),
-        interface.major,
-        interface.min_minor,
-        interface.min_size,
-        &mut output
-      )
-    };
-    status == AN_OK && !output.is_null()
+  with_callback_scope(session.id, CallbackKind::Internal, || {
+    required.iter().all(|interface| {
+      let mut output = ptr::null();
+      let status = unsafe {
+        host_query(
+          session.context(),
+          an_str(&interface.name),
+          interface.major,
+          interface.min_minor,
+          interface.min_size,
+          &mut output
+        )
+      };
+      status == AN_OK && !output.is_null()
+    })
   })
 }
 

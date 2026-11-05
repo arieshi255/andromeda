@@ -213,4 +213,14 @@ impl AdapterEventDrain for ObjectLifecycleService {
   fn session_failure(&self, id: u64) -> Option<AnStatus> {
     ObjectLifecycleService::session_failure(self, id)
   }
+  /// Lifecycle registrations are admission-gated and contain no retained
+  /// render-owner state; callbacks remain serialized by the host pass.
+  fn rebind_session(
+    &self,
+    _id: u64,
+    _previous: std::thread::ThreadId,
+    _replacement: std::thread::ThreadId
+  ) -> AnStatus {
+    AN_OK
+  }
 }

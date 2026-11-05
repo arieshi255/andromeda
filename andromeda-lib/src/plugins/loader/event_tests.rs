@@ -1,5 +1,7 @@
 use super::*;
-use andromeda_common::adapters::{AdapterEventDrain, AdapterEventOutcome, AdapterEventPass, SharedEventDrain};
+use andromeda_common::adapters::{
+  AdapterEventDrain, AdapterEventOutcome, AdapterEventPass, SharedEventDrain, callback_scope_guard
+};
 use semver::{Version, VersionReq};
 use std::collections::BTreeMap;
 
@@ -8,6 +10,7 @@ static CLOSED_AT_STOP: AtomicU64 = AtomicU64::new(0);
 static CACHED_FRAME: AtomicU64 = AtomicU64::new(0);
 static CACHED_SCOPE: AtomicU64 = AtomicU64::new(0);
 static UNEXPECTED_DRAW: AtomicU64 = AtomicU64::new(0);
+static ORIGINAL_LIFECYCLE_OBSERVATIONS: OnceLock<Mutex<Vec<(std::thread::ThreadId, u64)>>> = OnceLock::new();
 static DRAIN: OnceLock<Mutex<Option<Arc<Drain>>>> = OnceLock::new();
 #[derive(Clone)]
 struct Bound {
@@ -19,17 +22,23 @@ struct Bound {
 }
 struct Drain {
   sessions: Mutex<BTreeMap<u64, Bound>>,
+  callback_threads: Mutex<Vec<std::thread::ThreadId>>,
+  ui_query_threads: Mutex<Vec<std::thread::ThreadId>>,
   head: AtomicU64,
   ui_denied: AtomicU64,
-  fail: AtomicU64
+  fail: AtomicU64,
+  rebind_fail_once: AtomicU64
 }
 impl Drain {
   fn new() -> Self {
     Self {
       sessions: Mutex::new(BTreeMap::new()),
+      callback_threads: Mutex::new(Vec::new()),
+      ui_query_threads: Mutex::new(Vec::new()),
       head: AtomicU64::new(0),
       ui_denied: AtomicU64::new(0),
-      fail: AtomicU64::new(0)
+      fail: AtomicU64::new(0),
+      rebind_fail_once: AtomicU64::new(0)
     }
   }
   fn calls(&self, id: u64) -> u64 {
@@ -57,11 +66,24 @@ impl AdapterEventPass for Pass<'_> {
         session.calls += 1;
         session.context
       };
+      self
+        .owner
+        .callback_threads
+        .lock()
+        .unwrap()
+        .push(std::thread::current().id());
+      let _callback_scope = callback_scope_guard(id);
       let mut output = ptr::null();
       assert_eq!(
         unsafe { host_query(context as *mut c_void, an_str("ui.immediate"), 1, 0, 12, &mut output) },
         AN_OK
       );
+      self
+        .owner
+        .ui_query_threads
+        .lock()
+        .unwrap()
+        .push(std::thread::current().id());
       assert!(!output.is_null());
       let ui = unsafe { &*(output as *const andromeda_abi::AnUiV1) };
       unsafe extern "C" fn body(_: u64, _: u64, _: *mut c_void) -> AnStatus {
@@ -124,6 +146,17 @@ impl AdapterEventDrain for Drain {
       session.active = false;
     }
   }
+  fn rebind_session(&self, id: u64, _previous: std::thread::ThreadId, _replacement: std::thread::ThreadId) -> AnStatus {
+    if self
+      .rebind_fail_once
+      .compare_exchange(id, 0, Ordering::AcqRel, Ordering::Acquire)
+      .is_ok()
+    {
+      AN_STATUS_FAULT
+    } else {
+      AN_OK
+    }
+  }
   fn begin_pass(&self) -> Result<Box<dyn AdapterEventPass + '_>, AnStatus> {
     let ids = self.sessions.lock().unwrap().keys().copied().collect::<Vec<_>>();
     let mut candidates = Vec::new();
@@ -177,6 +210,18 @@ unsafe extern "C" fn common(_: *mut c_void, _: *const AnLifecycleStateV1) -> AnS
   COMMON.fetch_add(1, Ordering::Relaxed);
   AN_OK
 }
+unsafe extern "C" fn original_lifecycle(_: *mut c_void, state: *const AnLifecycleStateV1) -> AnStatus {
+  COMMON.fetch_add(1, Ordering::Relaxed);
+  let state = unsafe { &*state };
+  if state.capability_revision == 99 {
+    ORIGINAL_LIFECYCLE_OBSERVATIONS
+      .get_or_init(|| Mutex::new(Vec::new()))
+      .lock()
+      .unwrap()
+      .push((std::thread::current().id(), state.capability_revision));
+  }
+  AN_OK
+}
 unsafe extern "C" fn many_start(context: *mut c_void, host: *const AnHostV1) -> AnStatus {
   let status = unsafe { mock_start(context, host) };
   if status != AN_OK {
@@ -198,7 +243,20 @@ unsafe extern "C" fn many_start(context: *mut c_void, host: *const AnHostV1) -> 
     return status;
   }
   let table = unsafe { &*(output as *const andromeda_abi::lifecycle::AnLifecycleV1) };
-  for _ in 0..128 {
+  let mut original = AnSubscription::default();
+  let status = unsafe {
+    table.subscribe.unwrap()(
+      host.session_context,
+      Some(original_lifecycle),
+      ptr::null_mut(),
+      &mut original,
+      16
+    )
+  };
+  if status != AN_OK {
+    return status;
+  }
+  for _ in 0..127 {
     let mut handle = AnSubscription::default();
     let status =
       unsafe { table.subscribe.unwrap()(host.session_context, Some(common), ptr::null_mut(), &mut handle, 16) };
@@ -242,6 +300,11 @@ fn adapter_events_share_budget_and_close_before_stop_and_quarantine() {
   CACHED_FRAME.store(0, Ordering::Relaxed);
   CACHED_SCOPE.store(0, Ordering::Relaxed);
   UNEXPECTED_DRAW.store(0, Ordering::Relaxed);
+  ORIGINAL_LIFECYCLE_OBSERVATIONS
+    .get_or_init(|| Mutex::new(Vec::new()))
+    .lock()
+    .unwrap()
+    .clear();
   let drain = Arc::new(Drain::new());
   *DRAIN.get_or_init(|| Mutex::new(None)).lock().unwrap() = Some(drain.clone());
   let adapter = Arc::new(Adapter {
@@ -292,6 +355,50 @@ fn adapter_events_share_budget_and_close_before_stop_and_quarantine() {
   assert_eq!(drain.calls(failed_id), 0);
   assert!(drain.sessions.lock().unwrap()[&failed_id].closed);
   assert_eq!(drain.ui_denied.load(Ordering::Acquire), 32);
+
+  let owner_a = lifecycle_render_thread_id();
+  let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+  let (go_tx, go_rx) = std::sync::mpsc::channel();
+  let context_on_b = context.clone();
+  let b_thread = std::thread::spawn(move || {
+    ready_tx.send(std::thread::current().id()).unwrap();
+    go_rx.recv().unwrap();
+    for _ in 0..8 {
+      let _ = context_on_b.run(egui::RawInput::default(), |context| draw_plugins(context));
+    }
+  });
+  let owner_b = ready_rx.recv().unwrap();
+  drain.rebind_fail_once.store(bid, Ordering::Release);
+  notify_render_owner_change(owner_a, owner_b);
+  {
+    let manager = lock_manager();
+    assert_eq!(manager.render_owner, Some(owner_a));
+    assert_eq!(manager.handoff_fence, Some((owner_a, owner_b)));
+  }
+  notify_render_owner_change(owner_a, owner_b);
+  assert_eq!(lock_manager().render_owner, Some(owner_b));
+  assert_eq!(
+    LifecycleRuntime::new().publish(1, 99),
+    AN_OK,
+    "new lifecycle revision must publish before the replacement pass"
+  );
+  drain.head.store(2, Ordering::Release);
+  go_tx.send(()).unwrap();
+  b_thread.join().unwrap();
+  assert!(drain.callback_threads.lock().unwrap().contains(&owner_b));
+  assert!(drain.ui_denied.load(Ordering::Acquire) > 32);
+  assert!(drain.ui_query_threads.lock().unwrap().contains(&owner_b));
+  assert!(
+    ORIGINAL_LIFECYCLE_OBSERVATIONS
+      .get_or_init(|| Mutex::new(Vec::new()))
+      .lock()
+      .unwrap()
+      .iter()
+      .any(|(thread, revision)| *thread == owner_b && *revision == 99),
+    "the original lifecycle subscription must observe the new revision on B"
+  );
+  notify_render_owner_change(owner_b, owner_a);
+
   crate::plugins::request_disable("events-a");
   draw_lifecycle_frame(&context);
   assert_eq!(CLOSED_AT_STOP.load(Ordering::Acquire), 1);

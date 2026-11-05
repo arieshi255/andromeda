@@ -14,6 +14,20 @@ use crate::status::{Result, Status, invalid, unsupported};
 use crate::ui::UiFrame;
 
 /// A plugin implemented entirely in Rust but exported only through the C ABI.
+///
+/// Lifecycle callbacks are serialized, but the host may deliver them on
+/// different render callback threads over the plugin lifetime. This trait
+/// intentionally has no `Send` or `Sync` bound and makes no promise that
+/// persistent plugin state is `Send`. Implementing `Plugin` does not establish
+/// portability across callback threads, and the SDK does not verify the
+/// implementation's state, synchronization, happens-before, or reentrancy
+/// properties. A plugin must not use this contract as permission to share an
+/// `Rc` with owner-thread TLS or other thread-affine state. Borrowed
+/// callback-local [`Host`] and [`UiFrame`] values remain scoped and are
+/// neither `Send` nor `Sync`; their non-`Send` status does not make persistent
+/// plugin state portable. Stable-thread/TLS-dependent legacy plugins retain
+/// that compatibility caveat. The SDK provides no safe cross-thread runner;
+/// cross-thread invocation occurs only through the unsafe FFI boundary.
 pub trait Plugin: Default + 'static {
   /// Opt-in capability flags. Hosts that predate `ui.actions` simply leave
   /// these capabilities unavailable.
@@ -92,6 +106,20 @@ fn entry_inner<P: Plugin>(
 }
 
 /// C export implementation used by [`export_plugin!`].
+///
+/// # Safety
+///
+/// The caller must provide a readable `host` header and writable
+/// `out_plugin` storage for `capacity` bytes, and must keep the host tables,
+/// plugin context, callbacks, and every callback-reachable allocation valid
+/// for their documented lifetimes. The host serializes callbacks but may
+/// hand them to different OS threads, so `P` and its persistent state must
+/// remain valid under that execution model. Mutable plugin state must have
+/// exclusive, non-reentrant access, with synchronization and a happens-before
+/// relationship across owner-thread handoffs. Worker and native command
+/// callbacks must not access the plugin state in a way that violates that
+/// exclusivity. This unsafe boundary does not establish those properties or
+/// make a non-`Send` implementation portable.
 pub unsafe fn entry<P: Plugin>(
   requested_major: u32,
   host: *const AnHeader,
@@ -224,17 +252,27 @@ unsafe extern "C" fn stop_callback<P: Plugin>(context: *mut c_void, reason: u32)
 }
 
 /// Generate the sole C ABI export for a Rust plugin type.
+///
+/// The generated unsafe function has the same safety preconditions as
+/// [`entry`]. The macro does not inspect or establish callback-thread
+/// portability, state synchronization, userdata lifetime, or reentrancy
+/// guarantees for the plugin type.
 #[macro_export]
 macro_rules! export_plugin {
   ($plugin:ty) => {
     #[unsafe(no_mangle)]
+    /// # Safety
+    ///
+    /// The caller must uphold the safety contract documented on `entry`,
+    /// including valid pointers/lifetimes and exclusive, synchronized plugin
+    /// state across serialized callbacks that may run on different threads.
     pub unsafe extern "C" fn andromeda_plugin_entry(
       requested_major: u32,
       host: *const $crate::AnHeader,
       out_plugin: *mut ::core::ffi::c_void,
       capacity: u32
     ) -> $crate::AnStatus {
-      $crate::entry::<$plugin>(requested_major, host, out_plugin, capacity)
+      unsafe { $crate::entry::<$plugin>(requested_major, host, out_plugin, capacity) }
     }
   };
 }

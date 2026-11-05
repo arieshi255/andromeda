@@ -19,8 +19,12 @@ extern "C" {
  *
  * The frame and scope tokens are borrowed for this synchronous call. The host
  * retains the borrowed `user` pointer until callback admission is closed; the
- * plugin must keep it valid through callback quiescence. The callback is not
- * admitted after stop, revocation, or quarantine.
+ * plugin must keep it valid through callback quiescence, including callbacks
+ * delivered on different OS threads. Userdata and callback-reachable state
+ * must support serialized handoffs; thread-affine resources must not be used
+ * or destroyed incompatibly. Invalid use may be undefined behavior; the host
+ * does not detect or repair it. The callback is not admitted after stop,
+ * revocation, or quarantine.
  */
 typedef AnStatus (AN_CALL *AnUiActionFn)(
     uint64_t frame_token, uint64_t scope_token, void *user);
@@ -31,6 +35,8 @@ typedef AnStatus (AN_CALL *AnUiActionFn)(
  * Register once during start, before session activation. At least one callback
  * and `user` must be non-NULL. `user` remains plugin-owned; the host closes
  * callback admission automatically when the session stops or is revoked.
+ * Registration does not require or provide a stable old render thread or
+ * thread-local initialization guarantee.
  */
 typedef AnStatus (AN_CALL *AnUiActionsRegisterFn)(
     void *session,

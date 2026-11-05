@@ -1,5 +1,12 @@
 use super::*;
-use std::sync::{Barrier, atomic::AtomicUsize};
+use std::{
+  sync::{
+    Barrier, Mutex,
+    atomic::{AtomicUsize, Ordering},
+    mpsc::channel
+  },
+  thread
+};
 
 struct Access {
   contexts: [usize; 2],
@@ -49,6 +56,13 @@ impl Drop for Fixture {
 }
 unsafe extern "C" fn count(user: *mut c_void, _: *const AnFrameworkTickV1) -> AnStatus {
   unsafe { &*(user as *const AtomicUsize) }.fetch_add(1, Ordering::Relaxed);
+  AN_OK
+}
+
+struct TickRecords(Mutex<Vec<u64>>);
+unsafe extern "C" fn record_tick(user: *mut c_void, packet: *const AnFrameworkTickV1) -> AnStatus {
+  let records = unsafe { &*(user as *const TickRecords) };
+  records.0.lock().unwrap().push(unsafe { (*packet).tick });
   AN_OK
 }
 
@@ -127,6 +141,49 @@ fn all_updates_run_without_render_budget_and_wrong_thread_is_rejected() {
   assert_eq!(calls.load(Ordering::Acquire), 256);
   f.service.close_session(1);
   println!("FRAMEWORK_AFFINITY_BODY_DONE every_listener=128 wrong_thread=blocked render_budget=independent");
+}
+
+#[test]
+fn framework_render_rebind_does_not_change_native_update_owner() {
+  let f = Fixture::new();
+  let context = f.context() as usize;
+  f.service.activate_session(1);
+  let records = Box::new(TickRecords(Mutex::new(Vec::new())));
+  f.service
+    .subscribe(f.context(), record_tick, records.as_ref() as *const _ as usize, false)
+    .unwrap();
+  let owner_a = thread::current().id();
+  let (native_ready_tx, native_ready_rx) = channel();
+  let (native_go_tx, native_go_rx) = channel();
+  let native_service = f.service.clone();
+  let native = thread::spawn(move || {
+    let owner_native = thread::current().id();
+    assert_eq!(unsafe { native_service.tick() }, Ok(1));
+    native_ready_tx.send(owner_native).unwrap();
+    native_go_rx.recv().unwrap();
+    assert_eq!(unsafe { native_service.tick() }, Ok(1));
+  });
+  let owner_native = native_ready_rx.recv().unwrap();
+  assert_ne!(owner_native, owner_a);
+  assert!(!f.service.is_framework_thread(f.context()).unwrap());
+
+  let (render_b_id_tx, render_b_id_rx) = channel();
+  let (render_b_go_tx, render_b_go_rx) = channel();
+  let render_service = f.service.clone();
+  let render_b = thread::spawn(move || {
+    let owner_b = thread::current().id();
+    render_b_id_tx.send(owner_b).unwrap();
+    render_b_go_rx.recv().unwrap();
+    assert!(!render_service.is_framework_thread(context as *mut c_void).unwrap());
+    assert_eq!(unsafe { render_service.tick() }, Err(AN_STATUS_NOT_READY));
+  });
+  let owner_b = render_b_id_rx.recv().unwrap();
+  assert_eq!(f.service.rebind_session(1, owner_a, owner_b), AN_OK);
+  render_b_go_tx.send(()).unwrap();
+  render_b.join().unwrap();
+  native_go_tx.send(()).unwrap();
+  native.join().unwrap();
+  assert_eq!(*records.0.lock().unwrap(), [1, 2]);
 }
 
 #[test]

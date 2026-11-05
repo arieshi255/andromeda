@@ -16,6 +16,16 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::ThreadId;
 
+/// Host-installed notification used to scope plugin callbacks.  The lifecycle
+/// core remains generic: it only reports the session whose callback is about
+/// to run and never interprets the host's authorization state.
+pub type CallbackScopeHook = fn(u64, bool);
+static CALLBACK_SCOPE_HOOK: OnceLock<CallbackScopeHook> = OnceLock::new();
+
+pub fn install_callback_scope_hook(hook: CallbackScopeHook) -> bool {
+  CALLBACK_SCOPE_HOOK.set(hook).is_ok()
+}
+
 const MAX_SUBSCRIPTIONS: usize = 128;
 
 // The ABI owns these exact values.  Keep the aliases local to make validation
@@ -131,6 +141,13 @@ impl LifecycleRuntime {
 
   pub fn bind_selected_thread(self) -> AnStatus {
     self.owner.bind_selected_thread()
+  }
+
+  /// Rebind the render-owned lifecycle pass after the host has drained its
+  /// exclusive render lane.  This is deliberately explicit; ordinary calls
+  /// to `bind_selected_thread` remain thread-affine.
+  pub fn rebind_selected_thread(self, previous: ThreadId, replacement: ThreadId) -> AnStatus {
+    self.owner.rebind_selected_thread(previous, replacement)
   }
 
   pub fn publish(self, readiness_bits: u64, capability_revision: u64) -> AnStatus {
@@ -446,6 +463,22 @@ impl LifecycleOwner {
     }
   }
 
+  fn rebind_selected_thread(&self, previous: ThreadId, replacement: ThreadId) -> AnStatus {
+    let Ok(mut selected) = self.selected_thread.lock() else {
+      return AN_STATUS_FAULT;
+    };
+    if self.dispatching.load(Ordering::Acquire) {
+      return AN_STATUS_NOT_READY;
+    }
+    match *selected {
+      Some(bound) if bound != previous => AN_STATUS_NOT_READY,
+      _ => {
+        *selected = Some(replacement);
+        AN_OK
+      }
+    }
+  }
+
   fn is_terminal(&self) -> bool {
     self.terminal.load(Ordering::Acquire)
   }
@@ -533,20 +566,22 @@ impl LifecycleOwner {
 
   fn begin_pass(&'static self) -> Result<LifecycleDispatchPass, LifecycleError> {
     let current = std::thread::current().id();
-    {
-      let mut selected = self
-        .selected_thread
-        .lock()
-        .map_err(|_| LifecycleError(AN_STATUS_FAULT))?;
-      match *selected {
-        None => *selected = Some(current),
-        Some(bound) if bound == current => {}
-        Some(_) => return Err(LifecycleError(AN_STATUS_NOT_READY))
-      }
+    let mut selected = self
+      .selected_thread
+      .lock()
+      .map_err(|_| LifecycleError(AN_STATUS_FAULT))?;
+    if self.dispatching.load(Ordering::Acquire) {
+      return Err(LifecycleError(AN_STATUS_NOT_READY));
+    }
+    match *selected {
+      None => *selected = Some(current),
+      Some(bound) if bound == current => {}
+      Some(_) => return Err(LifecycleError(AN_STATUS_NOT_READY))
     }
     if self.dispatching.swap(true, Ordering::AcqRel) {
       return Err(LifecycleError(AN_STATUS_NOT_READY));
     }
+    drop(selected);
     let gate = DispatchGateGuard { owner: self };
     #[cfg(test)]
     if self.construction_fault.swap(false, Ordering::AcqRel) {
@@ -670,6 +705,13 @@ impl LifecycleOwner {
       drop(session_guard);
       return DispatchOneResult::Fault(AN_STATUS_FAULT);
     }
+    let _callback_scope = CALLBACK_SCOPE_HOOK.get().copied().map(|hook| {
+      hook(session.session_generation, true);
+      CallbackScopeGuard {
+        hook,
+        session: session.session_generation
+      }
+    });
     let status = unsafe {
       (registration.callback)(
         registration.userdata as *mut c_void,
@@ -704,6 +746,17 @@ impl LifecycleOwner {
       sequence: state.sequence,
       status: AN_OK
     })
+  }
+}
+
+struct CallbackScopeGuard {
+  hook: CallbackScopeHook,
+  session: u64
+}
+
+impl Drop for CallbackScopeGuard {
+  fn drop(&mut self) {
+    (self.hook)(self.session, false);
   }
 }
 

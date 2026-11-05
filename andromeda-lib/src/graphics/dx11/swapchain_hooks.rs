@@ -21,6 +21,7 @@ use windows_core::{IUnknown, Interface};
 use super::{
   continuations::*,
   creation_handoff::{CreationGuard, drain_creation_handoffs},
+  diagnostics,
   factory_hooks::DX11_HOOKS,
   late_capture::{self, ProbeScope},
   resources::{DX11Swapchain, ResizeBegin, ResizeGate},
@@ -46,21 +47,24 @@ unsafe fn render_present_overlay(target: Arc<DX11Swapchain>, flags: u32) {
   let Some(interfaces) = INTERFACES.get() else {
     return;
   };
-  let (accepted, owner_change) = interfaces
+  let (accepted, owner_change, owner_epoch) = interfaces
     .lock()
     .ok()
     .map(|mut interfaces| {
       let accepted = interfaces.accept_target(&target);
       let owner_change = accepted.then(|| interfaces.take_owner_change()).flatten();
-      (accepted, owner_change)
+      (accepted, owner_change, interfaces.render_owner_epoch())
     })
-    .unwrap_or((false, None));
+    .unwrap_or((false, None, 0));
   // No plugin or render callback is invoked while Interfaces is locked.
   if let Some((previous_thread, replacement_thread)) = owner_change {
     crate::plugins::notify_render_owner_change(previous_thread, replacement_thread);
   }
   if accepted {
-    render_on_present_thread(target, flags);
+    diagnostics::count(&diagnostics::ACCEPTED);
+    render_on_present_thread(target, flags, owner_epoch);
+  } else {
+    diagnostics::count(&diagnostics::REJECTED);
   }
 }
 
@@ -136,6 +140,7 @@ pub(crate) unsafe extern "system" fn dxgi_present_hook(
     return forward_present(forwarding_original, this, sync_interval, flags);
   }
   let metadata = find_dx11(this as usize);
+  diagnostics::count(&diagnostics::PRESENT);
   // Until plugin staging has published eligibility, an unknown chain must be
   // a zero-work forward.  In particular, do not wait on the render host or
   // attempt COM adoption on this callback.
@@ -196,6 +201,7 @@ pub(crate) unsafe extern "system" fn dxgi_present1_hook(
     return original(this, sync_interval, flags, parameters);
   }
   let metadata = find_dx11(this as usize);
+  diagnostics::count(&diagnostics::PRESENT1);
   if metadata.is_none() && !late_capture::eligible() {
     return original(this, sync_interval, flags, parameters);
   }
@@ -263,6 +269,11 @@ pub(crate) unsafe extern "system" fn dxgi_resize_buffers_hook(
       // before Present and the Present lease has drained before this point.
       let hr = forward_resize(original, this, count, width, height, format, flags);
       target.gate.finish_resize(hr.is_ok());
+      log::debug!(
+        "DX11 ResizeBuffers: chain={:#x} size={width}x{height} count={count} format={format} flags={flags:#x} result={hr:?} overlay_suspended={}",
+        target.key,
+        hr.is_err()
+      );
       hr
     }
   }

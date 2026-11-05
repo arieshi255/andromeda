@@ -14,12 +14,19 @@ pub const UI_ACTIONS_ABI_MINOR: u32 = 0;
 pub const UI_ACTIONS_TAG: u64 = 0x414e_5549_4143_5431;
 
 /// A plugin-owned action callback. Frame and scope tokens are borrowed for the
-/// duration of the call and are valid only on the render owner thread.
+/// duration of the call and are valid only for that serialized invocation. The
+/// render owner may change OS threads between invocations; callback userdata
+/// and reachable state must remain valid with exclusive synchronized access.
 pub type AnUiActionFn = unsafe extern "C" fn(frame_token: u64, scope_token: u64, user: *mut c_void) -> AnStatus;
 
 /// Registers the optional callbacks for the calling host session. A null
 /// callback means that capability is absent. The host does not own `user` and
 /// automatically closes admission when the session stops or is revoked.
+/// Registered userdata must support serialized callbacks on different OS
+/// threads; this API does not make thread-affine state portable or verify its
+/// synchronization and lifetime preconditions. There is no stable old-thread
+/// or thread-local initialization guarantee, and violating these requirements
+/// may be undefined behavior.
 pub type AnUiActionsRegisterFn = unsafe extern "C" fn(
   session: *mut c_void,
   main: Option<AnUiActionFn>,

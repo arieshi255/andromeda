@@ -157,6 +157,39 @@ fn ui_actions_queue_coalesces_dispatches_before_frame_and_rejects_absent_target(
 }
 
 #[test]
+fn ordinary_ui_plugin_migrates_across_render_owner_changes() {
+  let _lock = TEST_LOCK.lock().unwrap();
+  reset_test_state();
+  reset_ui_action_state();
+  let id = "ui.action.movable";
+  activate_candidate(ui_action_candidate(id, 0x65));
+  let context = egui::Context::default();
+  draw_real_frame(&context);
+  let owner_a = std::thread::current().id();
+
+  request_open_main_ui(id);
+  let context_b = context.clone();
+  let owner_b = std::thread::spawn(move || {
+    let replacement = std::thread::current().id();
+    notify_render_owner_change(owner_a, replacement);
+    draw_real_frame(&context_b);
+    replacement
+  })
+  .join()
+  .unwrap();
+  assert_eq!(UI_MAIN_CALLBACKS.load(Ordering::Acquire), 1);
+
+  notify_render_owner_change(owner_b, owner_a);
+  request_open_main_ui(id);
+  draw_real_frame(&context);
+  assert_eq!(UI_MAIN_CALLBACKS.load(Ordering::Acquire), 2);
+
+  request_disable(id);
+  draw_real_frame(&context);
+  assert_eq!(MOCK_STOPS.load(Ordering::Acquire), 1);
+}
+
+#[test]
 fn ui_action_cannot_fallback_after_an_action_queues_target_disable() {
   let _lock = TEST_LOCK.lock().unwrap();
   reset_test_state();

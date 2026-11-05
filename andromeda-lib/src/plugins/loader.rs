@@ -10,6 +10,7 @@ mod model;
 mod native_loader;
 mod policy;
 mod presentation;
+mod render_lane;
 mod session;
 mod ui_actions;
 
@@ -20,6 +21,7 @@ pub use dispatch::draw_plugins;
 #[cfg(test)]
 pub(crate) use dispatch::initialize_test_host;
 pub(crate) use dispatch::{lifecycle_event_active, publish_host_init_complete, publish_render_available};
+pub(crate) use session::{CallbackKind, ui_callback_authorized, with_callback_scope};
 pub(crate) use session::{checked_session_id, session_access, session_runtime_access};
 pub(crate) use session::{
   close_plugin_messages, install_plugin_message_policy, install_plugin_messages, plugin_messages_interface_publication,

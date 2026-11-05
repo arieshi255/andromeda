@@ -181,4 +181,14 @@ impl AdapterEventDrain for InterceptionService {
   fn session_failure(&self, id: u64) -> Option<AnStatus> {
     InterceptionService::session_failure(self, id)
   }
+  /// Interception registrations retain no render-thread owner; the native
+  /// interception boundary supplies the serialized callback invocation.
+  fn rebind_session(
+    &self,
+    _id: u64,
+    _previous: std::thread::ThreadId,
+    _replacement: std::thread::ThreadId
+  ) -> AnStatus {
+    AN_OK
+  }
 }

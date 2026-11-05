@@ -4,7 +4,7 @@ pub(super) use andromeda_abi::{
 use andromeda_common::lifecycle::LifecycleSession;
 use semver::{Version, VersionReq};
 pub(super) use std::{
-  collections::{BTreeMap, HashMap, VecDeque},
+  collections::{BTreeMap, HashMap, HashSet, VecDeque},
   ffi::c_void,
   path::PathBuf,
   sync::{
@@ -108,6 +108,13 @@ pub(super) enum UiAction {
   Config
 }
 
+pub(super) struct HandoffProgress {
+  pub(super) previous: ThreadId,
+  pub(super) replacement: ThreadId,
+  pub(super) lifecycle_rebound: bool,
+  pub(super) rebound_sessions: HashSet<u64>
+}
+
 pub(super) struct Manager {
   pub(super) pending: VecDeque<LoadedCandidate>,
   pub(super) plugins: HashMap<String, PluginRecord>,
@@ -118,8 +125,11 @@ pub(super) struct Manager {
   pub(super) disable_requests: VecDeque<String>,
   pub(super) ui_requests: VecDeque<(String, UiAction)>,
   pub(super) render_owner: Option<ThreadId>,
-  pub(super) restart_notice_pending: bool,
-  pub(super) render_owner_restart_latched: bool
+  /// A partially applied owner transition fences all render callbacks until
+  /// the queued transition is retried and committed consistently.
+  pub(super) handoff_fence: Option<(ThreadId, ThreadId)>,
+  pub(super) handoff_progress: Option<HandoffProgress>,
+  pub(super) restart_notice_pending: bool
 }
 
 impl Manager {
@@ -132,8 +142,9 @@ impl Manager {
       disable_requests: VecDeque::new(),
       ui_requests: VecDeque::new(),
       render_owner: None,
-      restart_notice_pending: false,
-      render_owner_restart_latched: false
+      handoff_fence: None,
+      handoff_progress: None,
+      restart_notice_pending: false
     }
   }
 }
@@ -191,6 +202,28 @@ impl Session {
     if let Some(drain) = &self.event_drain {
       drain.close_session(self.id);
     }
+  }
+
+  pub(super) fn rebind_services(&self, previous: ThreadId, replacement: ThreadId) -> AnStatus {
+    if let Some(drain) = &self.event_drain {
+      let status = drain.rebind_session(self.id, previous, replacement);
+      if status != andromeda_abi::AN_OK {
+        return status;
+      }
+    }
+    if self.message_bound.load(Ordering::Acquire) && !self.message_closed.load(Ordering::Acquire) {
+      let Some(service) = crate::plugins::loader::session::plugin_messages_service() else {
+        return andromeda_abi::AN_STATUS_REVOKED;
+      };
+      let status = service.rebind_session(self.id, previous, replacement);
+      if status != andromeda_abi::AN_OK {
+        if let Some(drain) = &self.event_drain {
+          let _ = drain.rebind_session(self.id, replacement, previous);
+        }
+        return status;
+      }
+    }
+    andromeda_abi::AN_OK
   }
 
   pub(super) fn is_revoked(&self) -> bool {

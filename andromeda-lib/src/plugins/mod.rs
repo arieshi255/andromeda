@@ -7,6 +7,7 @@ pub mod repositories;
 pub use inventory::{PluginLogo, PluginState, PluginView};
 pub(crate) use loader::notify_render_owner_change;
 pub(crate) use loader::ui_actions_interface_publication;
+pub(crate) use loader::{CallbackKind, ui_callback_authorized, with_callback_scope};
 pub use loader::{
   draw_plugins, installed_plugins, request_disable, request_open_config_ui, request_open_main_ui, stage_directory
 };

@@ -437,6 +437,16 @@ impl AdapterEventDrain for Service {
       .lock()
       .is_ok_and(|s| s.get(&id).is_none_or(|session| session.gate.is_quiescent()))
   }
+  /// Presence is copied under its own admission/snapshot locks and retains no
+  /// render-owner thread; migration only changes host routing.
+  fn rebind_session(
+    &self,
+    _id: u64,
+    _previous: std::thread::ThreadId,
+    _replacement: std::thread::ThreadId
+  ) -> AnStatus {
+    AN_OK
+  }
   fn begin_pass(&self) -> Result<Box<dyn AdapterEventPass + '_>, AnStatus> {
     Ok(Box::new(Pass))
   }

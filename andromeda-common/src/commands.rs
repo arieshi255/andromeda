@@ -213,8 +213,11 @@ impl CommandService {
         len: arguments.len() as u64
       }
     };
-    let result = catch_unwind(AssertUnwindSafe(|| unsafe {
-      (candidate.registration.data.callback)(candidate.registration.data.userdata as *mut c_void, &invocation)
+    let result = catch_unwind(AssertUnwindSafe(|| {
+      let _callback_scope = crate::adapters::command_callback_scope_guard(candidate.session_id);
+      unsafe {
+        (candidate.registration.data.callback)(candidate.registration.data.userdata as *mut c_void, &invocation)
+      }
     }))
     .unwrap_or(AN_STATUS_FAULT);
     if result != AN_OK {
@@ -254,6 +257,16 @@ impl AdapterEventDrain for CommandService {
   }
   fn session_failure(&self, id: u64) -> Option<AnStatus> {
     CommandService::session_failure(self, id)
+  }
+  /// Command callbacks are synchronous on their native caller thread and do
+  /// not retain render-thread state; migration does not queue or restart them.
+  fn rebind_session(
+    &self,
+    _id: u64,
+    _previous: std::thread::ThreadId,
+    _replacement: std::thread::ThreadId
+  ) -> AnStatus {
+    AN_OK
   }
 }
 

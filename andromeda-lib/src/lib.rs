@@ -186,6 +186,7 @@ fn inject_andromeda_entrypoint_impl(startup_config: StartupConfig) -> bool {
       // Probe only after export arming and plugin staging.  A hardware probe
       // preflight failure leaves early interception usable; a partial native
       // candidate installation is retained failed-resident and fails startup.
+      graphics::dx11::diagnostics::start();
       match unsafe { probe_and_arm() } {
         Ok(true) => {
           publish_eligible();

@@ -182,6 +182,27 @@ impl ChatService {
     AN_OK
   }
 
+  /// Rebind one existing cached-pull cursor to the replacement serialized
+  /// owner. Cursor and subscription state are intentionally untouched.
+  pub fn rebind_session(&self, id: u64, previous: ThreadId, replacement: ThreadId) -> AnStatus {
+    let session = match self.sessions.try_lock() {
+      Ok(sessions) => sessions.get(&id).cloned(),
+      Err(_) => return AN_STATUS_NOT_READY
+    };
+    let Some(session) = session else { return AN_OK };
+    if session.gate.is_closed() {
+      return AN_OK;
+    }
+    let Ok(mut owner) = session.owner_thread.try_lock() else {
+      return AN_STATUS_NOT_READY;
+    };
+    if owner.is_some_and(|selected| selected != previous && selected != replacement) {
+      return AN_STATUS_NOT_READY;
+    }
+    *owner = Some(replacement);
+    AN_OK
+  }
+
   pub fn close_session(&self, id: u64) {
     let session = self
       .sessions
@@ -306,7 +327,7 @@ impl ChatService {
     let Ok(owner_thread) = session.owner_thread.lock() else {
       return AN_STATUS_FAULT;
     };
-    if *owner_thread != Some(std::thread::current().id()) {
+    if owner_thread.is_some_and(|owner| owner != std::thread::current().id()) {
       return AN_STATUS_REVOKED;
     }
     let Ok(_admitted) = session.gate.admit() else {
@@ -408,6 +429,9 @@ impl AdapterEventDrain for ChatService {
   }
   fn session_failure(&self, id: u64) -> Option<AnStatus> {
     ChatService::session_failure(self, id)
+  }
+  fn rebind_session(&self, id: u64, previous: ThreadId, replacement: ThreadId) -> AnStatus {
+    ChatService::rebind_session(self, id, previous, replacement)
   }
 }
 

@@ -44,9 +44,16 @@ impl<'a> UiActions<'a> {
   /// # Safety
   ///
   /// `user` and both callback functions must remain valid until the plugin has
-  /// stopped and the host has revoked the session. The host never frees user
-  /// data. Callbacks run synchronously on the render owner and receive valid
-  /// frame/scope tokens only for that invocation.
+  /// stopped and the host has revoked the session, including serialized calls
+  /// delivered on different OS threads. The host never frees user data.
+  /// Callbacks run synchronously on the render owner and receive valid
+  /// frame/scope tokens only for that invocation. Userdata and callback-
+  /// reachable state must support exclusive, non-reentrant access with the
+  /// necessary synchronization and happens-before relationship across owner
+  /// thread handoffs; this is not permission to share an `Rc` with owner TLS
+  /// or other thread-affine state. The host does not detect or repair invalid
+  /// userdata/thread-affinity use; violating these requirements may be
+  /// undefined behavior.
   pub unsafe fn register_raw(
     &self,
     main: Option<AnUiActionFn>,

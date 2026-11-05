@@ -129,6 +129,7 @@ pub(crate) static TABLE: AnUiV1 = AnUiV1 {
 pub(crate) mod test_support {
   use super::{AnStr, AnUiScopeFn, TABLE, with_scope};
   use crate::platform::win32;
+  use crate::plugins::{CallbackKind, with_callback_scope};
   use crate::ui::input;
   use egui::{Context, RawInput};
   use std::ffi::c_void;
@@ -143,15 +144,17 @@ pub(crate) mod test_support {
     raw_input.time = Some(1.0);
     input::begin_frame();
     context.run(raw_input, |context| {
-      with_scope(context, 44, |frame, root| {
-        let title = AnStr {
-          ptr: b"Panel".as_ptr(),
-          len: 5
-        };
-        assert_eq!(
-          unsafe { (TABLE.panel.unwrap())(frame, root, 1, title, Some(callback), state) },
-          super::AN_OK
-        );
+      with_callback_scope(44, CallbackKind::Frame, || {
+        with_scope(context, 44, |frame, root| {
+          let title = AnStr {
+            ptr: b"Panel".as_ptr(),
+            len: 5
+          };
+          assert_eq!(
+            unsafe { (TABLE.panel.unwrap())(frame, root, 1, title, Some(callback), state) },
+            super::AN_OK
+          );
+        })
       });
     });
     let frame_input = input::finish_frame(context);
@@ -225,6 +228,9 @@ fn lookup(frame: u64, scope: u64) -> Result<Entry, AnStatus> {
   REGISTRY.with(|registry| {
     let registry = registry.borrow();
     let session = current_session(&registry).ok_or(AN_STATUS_STALE)?;
+    if !crate::plugins::ui_callback_authorized(session) {
+      return Err(AN_STATUS_STALE);
+    }
     let (_, entry) = registry
       .entries
       .iter()
@@ -774,6 +780,7 @@ unsafe extern "C" fn input_text(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::plugins::{CallbackKind, with_callback_scope};
   #[derive(Default)]
   struct StaleState {
     child: u64
@@ -887,15 +894,17 @@ mod tests {
     input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
     input.time = Some(1.0);
     let _ = context.run(input, |ctx| {
-      with_scope(ctx, 44, |frame, root| {
-        let title = AnStr {
-          ptr: b"Panel".as_ptr(),
-          len: 5
-        };
-        assert_eq!(
-          unsafe { (TABLE.panel.unwrap())(frame, root, 1, title, Some(callback), state as *mut _ as *mut c_void) },
-          AN_OK
-        );
+      with_callback_scope(44, CallbackKind::Frame, || {
+        with_scope(ctx, 44, |frame, root| {
+          let title = AnStr {
+            ptr: b"Panel".as_ptr(),
+            len: 5
+          };
+          assert_eq!(
+            unsafe { (TABLE.panel.unwrap())(frame, root, 1, title, Some(callback), state as *mut _ as *mut c_void) },
+            AN_OK
+          );
+        })
       });
     });
   }
@@ -905,13 +914,15 @@ mod tests {
     input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
     input.time = Some(1.0);
     let _ = context.run(input, |ctx| {
-      with_scope(ctx, 45, |frame, root| {
-        let title = AnStr {
-          ptr: b"Panel".as_ptr(),
-          len: 5
-        };
-        let _ =
-          unsafe { (TABLE.panel.unwrap())(frame, root, 1, title, Some(input_body), state as *mut _ as *mut c_void) };
+      with_callback_scope(45, CallbackKind::Frame, || {
+        with_scope(ctx, 45, |frame, root| {
+          let title = AnStr {
+            ptr: b"Panel".as_ptr(),
+            len: 5
+          };
+          let _ =
+            unsafe { (TABLE.panel.unwrap())(frame, root, 1, title, Some(input_body), state as *mut _ as *mut c_void) };
+        })
       });
     });
   }
@@ -920,16 +931,18 @@ mod tests {
   fn root_rejects_widgets_but_nested_scope_is_stale_after_frame() {
     let context = egui::Context::default();
     let mut saved = (0, 0);
-    with_scope(&context, 7, |frame, root| {
-      saved = (frame, root);
-      let value = AnStr {
-        ptr: b"x".as_ptr(),
-        len: 1
-      };
-      assert_eq!(
-        unsafe { (TABLE.label.unwrap())(frame, root, value) },
-        AN_STATUS_INVALID_ARGUMENT
-      );
+    with_callback_scope(7, CallbackKind::Frame, || {
+      with_scope(&context, 7, |frame, root| {
+        saved = (frame, root);
+        let value = AnStr {
+          ptr: b"x".as_ptr(),
+          len: 1
+        };
+        assert_eq!(
+          unsafe { (TABLE.label.unwrap())(frame, root, value) },
+          AN_STATUS_INVALID_ARGUMENT
+        );
+      })
     });
     let value = AnStr {
       ptr: b"x".as_ptr(),
@@ -944,22 +957,24 @@ mod tests {
   #[test]
   fn frame_tokens_are_distinct_and_nested_depth_is_bounded() {
     let context = egui::Context::default();
-    with_scope(&context, 9, |frame, root| {
-      assert_ne!(frame, root);
-      assert!(
-        create_scope(
-          frame,
-          9,
-          ScopeKind::Ui,
-          MAX_DEPTH + 1,
-          &context,
-          std::ptr::null_mut(),
-          vec![1],
-          Rc::new(RefCell::new(HashSet::new())),
-          Some(root)
-        )
-        .is_err()
-      );
+    with_callback_scope(9, CallbackKind::Frame, || {
+      with_scope(&context, 9, |frame, root| {
+        assert_ne!(frame, root);
+        assert!(
+          create_scope(
+            frame,
+            9,
+            ScopeKind::Ui,
+            MAX_DEPTH + 1,
+            &context,
+            std::ptr::null_mut(),
+            vec![1],
+            Rc::new(RefCell::new(HashSet::new())),
+            Some(root)
+          )
+          .is_err()
+        );
+      })
     });
   }
 
@@ -1060,22 +1075,24 @@ mod tests {
     let mut panel_status = AN_STATUS_FAULT;
     let mut frame_token = 0;
     let mut stale_state = StaleState::default();
-    with_scope(&context, 11, |frame, root| {
-      frame_token = frame;
-      let title = AnStr {
-        ptr: b"Panel".as_ptr(),
-        len: 5
-      };
-      panel_status = unsafe {
-        (TABLE.panel.unwrap())(
-          frame,
-          root,
-          1,
-          title,
-          Some(body),
-          &mut stale_state as *mut _ as *mut c_void
-        )
-      };
+    with_callback_scope(11, CallbackKind::Frame, || {
+      with_scope(&context, 11, |frame, root| {
+        frame_token = frame;
+        let title = AnStr {
+          ptr: b"Panel".as_ptr(),
+          len: 5
+        };
+        panel_status = unsafe {
+          (TABLE.panel.unwrap())(
+            frame,
+            root,
+            1,
+            title,
+            Some(body),
+            &mut stale_state as *mut _ as *mut c_void
+          )
+        };
+      })
     });
     let output = context.end_pass();
     assert_eq!(panel_status, AN_OK);
@@ -1095,20 +1112,22 @@ mod tests {
   #[test]
   fn token_is_stale_on_another_thread() {
     let context = egui::Context::default();
-    with_scope(&context, 12, |frame, root| {
-      let (sender, receiver) = std::sync::mpsc::channel();
-      std::thread::spawn(move || {
-        let text = AnStr {
-          ptr: b"x".as_ptr(),
-          len: 1
-        };
-        sender
-          .send(unsafe { (TABLE.label.unwrap())(frame, root, text) })
-          .unwrap();
+    with_callback_scope(12, CallbackKind::Frame, || {
+      with_scope(&context, 12, |frame, root| {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+          let text = AnStr {
+            ptr: b"x".as_ptr(),
+            len: 1
+          };
+          sender
+            .send(unsafe { (TABLE.label.unwrap())(frame, root, text) })
+            .unwrap();
+        })
+        .join()
+        .unwrap();
+        assert_eq!(receiver.recv().unwrap(), AN_STATUS_STALE);
       })
-      .join()
-      .unwrap();
-      assert_eq!(receiver.recv().unwrap(), AN_STATUS_STALE);
     });
   }
 
@@ -1344,25 +1363,27 @@ mod tests {
     input.time = Some(1.0);
     let mut status = AN_STATUS_FAULT;
     context.run(input, |ctx| {
-      with_scope(ctx, session, |frame, root| {
-        let title = AnStr {
-          ptr: b"Closable".as_ptr(),
-          len: 8
-        };
-        status = unsafe {
-          (TABLE.panel_ex.unwrap())(
-            frame,
-            root,
-            77,
-            title,
-            options,
-            is_open,
-            Some(close_body),
-            state as *mut _ as *mut c_void,
-            Some(close_callback),
-            state as *mut _ as *mut c_void
-          )
-        };
+      with_callback_scope(session, CallbackKind::Frame, || {
+        with_scope(ctx, session, |frame, root| {
+          let title = AnStr {
+            ptr: b"Closable".as_ptr(),
+            len: 8
+          };
+          status = unsafe {
+            (TABLE.panel_ex.unwrap())(
+              frame,
+              root,
+              77,
+              title,
+              options,
+              is_open,
+              Some(close_body),
+              state as *mut _ as *mut c_void,
+              Some(close_callback),
+              state as *mut _ as *mut c_void
+            )
+          };
+        })
       });
     });
     status
@@ -1374,13 +1395,15 @@ mod tests {
     input.time = Some(1.0);
     let mut status = AN_STATUS_FAULT;
     context.run(input, |ctx| {
-      with_scope(ctx, session, |frame, root| {
-        let title = AnStr {
-          ptr: b"Legacy".as_ptr(),
-          len: 6
-        };
-        status =
-          unsafe { (TABLE.panel.unwrap())(frame, root, 78, title, Some(close_body), state as *mut _ as *mut c_void) };
+      with_callback_scope(session, CallbackKind::Frame, || {
+        with_scope(ctx, session, |frame, root| {
+          let title = AnStr {
+            ptr: b"Legacy".as_ptr(),
+            len: 6
+          };
+          status =
+            unsafe { (TABLE.panel.unwrap())(frame, root, 78, title, Some(close_body), state as *mut _ as *mut c_void) };
+        })
       });
     });
     status

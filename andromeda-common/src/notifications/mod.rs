@@ -193,6 +193,32 @@ impl NotificationService {
     AN_OK
   }
 
+  /// Moves an existing cached-pull cursor to the replacement serialized
+  /// owner. The cursor, admission gate, and active state are untouched; this
+  /// is routing only and never performs activation or starts a worker.
+  pub fn rebind_session(&self, id: u64, previous: ThreadId, replacement: ThreadId) -> AnStatus {
+    let session = match self.sessions.try_lock() {
+      Ok(sessions) => sessions.get(&id).cloned(),
+      Err(_) => return AN_STATUS_NOT_READY
+    };
+    let Some(session) = session else { return AN_OK };
+    if session.gate.is_closed() {
+      return AN_OK;
+    }
+    let Ok(mut owner) = session.owner_thread.try_lock() else {
+      return AN_STATUS_NOT_READY;
+    };
+    if owner.is_some_and(|selected| selected != previous && selected != replacement) {
+      return AN_STATUS_NOT_READY;
+    }
+    // A pending, never-activated session has no owner to migrate. Do not
+    // assign one here: doing so would resurrect it without activation.
+    if owner.is_some() {
+      *owner = Some(replacement);
+    }
+    AN_OK
+  }
+
   pub fn close_session(&self, id: u64) {
     let session = self
       .sessions
@@ -397,6 +423,9 @@ impl AdapterEventDrain for NotificationService {
   fn session_failure(&self, id: u64) -> Option<AnStatus> {
     self.session_failure(id)
   }
+  fn rebind_session(&self, id: u64, previous: ThreadId, replacement: ThreadId) -> AnStatus {
+    self.rebind_session(id, previous, replacement)
+  }
 }
 
 #[cfg(test)]
@@ -510,6 +539,48 @@ mod tests {
     assert_eq!(
       service.pull(context, &mut AnNotificationV1::default()),
       AN_STATUS_REVOKED
+    );
+  }
+
+  #[test]
+  fn cached_pull_cursor_moves_across_render_owners_without_reactivation() {
+    let (service, access) = fixture();
+    let raw = context();
+    let pointer = bind(&service, &access, 1, raw);
+    let owner_a = thread::current().id();
+    service.publish(kind(1), 1, None).unwrap();
+    let mut record = AnNotificationV1::default();
+    assert_eq!(service.pull(pointer, &mut record), AN_OK);
+    assert_eq!(record.sequence, 1);
+    service.publish(kind(2), 2, None).unwrap();
+
+    let service_b = service.clone();
+    let b = thread::spawn(move || {
+      let owner_b = thread::current().id();
+      assert_eq!(service_b.rebind_session(1, owner_a, owner_b), AN_OK);
+      let mut record = AnNotificationV1::default();
+      assert_eq!(service_b.pull(raw as *mut c_void, &mut record), AN_OK);
+      assert_eq!(record.sequence, 2);
+      service_b.publish(kind(3), 3, None).unwrap();
+      assert_eq!(service_b.rebind_session(1, owner_b, owner_a), AN_OK);
+    });
+    b.join().unwrap();
+    assert_eq!(service.pull(pointer, &mut record), AN_OK);
+    assert_eq!(record.sequence, 3);
+  }
+
+  #[test]
+  fn rebinding_pending_session_does_not_activate_it() {
+    let (service, access) = fixture();
+    let raw = context();
+    access.0.lock().unwrap().insert(raw, 1);
+    service.bind_session(1, raw).unwrap();
+    let previous = thread::current().id();
+    let replacement = thread::spawn(thread::current).join().unwrap().id();
+    assert_eq!(service.rebind_session(1, previous, replacement), AN_OK);
+    assert_eq!(
+      service.pull(raw as *mut c_void, &mut AnNotificationV1::default()),
+      AN_STATUS_NOT_READY
     );
   }
 

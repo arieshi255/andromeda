@@ -163,6 +163,37 @@ fn wrong_thread_short_retry_and_exact_overwrite_are_enforced() {
 }
 
 #[test]
+fn explicit_rebind_moves_cached_message_pull_to_b_without_resetting_cursor() {
+  let (service, _access, publisher, consumer) = setup();
+  service.send(publisher, b"a", b"first");
+  let mut first = AnPluginMessageV1::default();
+  let mut bytes = [0; 32];
+  assert_eq!(service.pull(consumer, &mut first, &mut bytes), AN_OK);
+  service.send(publisher, b"a", b"second");
+
+  let previous = thread::current().id();
+  let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+  let (go_tx, go_rx) = std::sync::mpsc::channel();
+  let service_on_b = service.clone();
+  let consumer_address = consumer as usize;
+  let worker = thread::spawn(move || {
+    ready_tx.send(thread::current().id()).unwrap();
+    go_rx.recv().unwrap();
+    let mut record = AnPluginMessageV1::default();
+    let mut bytes = [0; 32];
+    let status = service_on_b.pull(consumer_address as *mut c_void, &mut record, &mut bytes);
+    (status, record.inbox_sequence)
+  });
+  let replacement = ready_rx.recv().unwrap();
+  assert_eq!(service.rebind_session(2, previous, replacement), AN_OK);
+  go_tx.send(()).unwrap();
+  assert_eq!(worker.join().unwrap(), (AN_OK, 2));
+
+  let mut record = AnPluginMessageV1::default();
+  assert_eq!(service.pull(consumer, &mut record, &mut bytes), AN_STATUS_REVOKED);
+}
+
+#[test]
 fn ffi_rejects_overlap_and_short_output_without_advancing() {
   let (service, _access, publisher, consumer) = setup();
   let publication = service.interface_publication();

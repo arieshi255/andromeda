@@ -95,7 +95,7 @@ fn install_chat_fixture() -> Arc<ChatService> {
 
 fn query_chat(session: &Arc<Session>, major: u32) -> (*const c_void, AnStatus) {
   let mut output = ptr::null();
-  let status = unsafe {
+  let status = with_callback_scope(session.id, CallbackKind::Start, || unsafe {
     host_query(
       session.context(),
       an_str(CHAT_NAMESPACE),
@@ -104,7 +104,7 @@ fn query_chat(session: &Arc<Session>, major: u32) -> (*const c_void, AnStatus) {
       size_of::<AnChatV1>() as u32,
       &mut output
     )
-  };
+  });
   (output, status)
 }
 

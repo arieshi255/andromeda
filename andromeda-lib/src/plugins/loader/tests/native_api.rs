@@ -287,19 +287,21 @@ fn install_native_fixture(barrier: Option<Arc<DispatchBarrier>>) -> Arc<NativeFi
 
 fn query_native(session: &Arc<Session>, namespace: &str) -> &'static AnNativeApiV1 {
   let mut output = ptr::null();
-  assert_eq!(
-    unsafe {
-      host_query(
-        session.context(),
-        an_str(namespace),
-        1,
-        0,
-        size_of::<AnNativeApiV1>() as u32,
-        &mut output
-      )
-    },
-    AN_OK
-  );
+  with_callback_scope(session.id, CallbackKind::Start, || {
+    assert_eq!(
+      unsafe {
+        host_query(
+          session.context(),
+          an_str(namespace),
+          1,
+          0,
+          size_of::<AnNativeApiV1>() as u32,
+          &mut output
+        )
+      },
+      AN_OK
+    );
+  });
   assert!(!output.is_null());
   unsafe { &*(output as *const AnNativeApiV1) }
 }
@@ -416,49 +418,51 @@ fn actual_host_query_negotiates_two_namespaces_and_enforces_session_wire_admissi
   assert_eq!(beta_endpoint_weak.upgrade().unwrap().calls.load(Ordering::Acquire), 1);
 
   let alpha_calls = alpha_endpoint_weak.upgrade().unwrap().calls.load(Ordering::Acquire);
-  let mut output = 1usize as *const c_void;
-  assert_eq!(
-    unsafe {
-      host_query(
-        session_a.context(),
-        an_str(ALPHA_NAMESPACE),
-        2,
-        0,
-        size_of::<AnNativeApiV1>() as u32,
-        &mut output
-      )
-    },
-    AN_STATUS_VERSION
-  );
-  assert!(output.is_null());
-  assert_eq!(
-    unsafe {
-      host_query(
-        session_a.context(),
-        an_str(ALPHA_NAMESPACE),
-        1,
-        1,
-        size_of::<AnNativeApiV1>() as u32,
-        &mut output
-      )
-    },
-    AN_STATUS_VERSION
-  );
-  assert!(output.is_null());
-  assert_eq!(
-    unsafe {
-      host_query(
-        session_a.context(),
-        an_str(ALPHA_NAMESPACE),
-        1,
-        0,
-        size_of::<AnNativeApiV1>() as u32 + 1,
-        &mut output
-      )
-    },
-    AN_STATUS_VERSION
-  );
-  assert!(output.is_null());
+  with_callback_scope(session_a.id, CallbackKind::Start, || {
+    let mut output = 1usize as *const c_void;
+    assert_eq!(
+      unsafe {
+        host_query(
+          session_a.context(),
+          an_str(ALPHA_NAMESPACE),
+          2,
+          0,
+          size_of::<AnNativeApiV1>() as u32,
+          &mut output
+        )
+      },
+      AN_STATUS_VERSION
+    );
+    assert!(output.is_null());
+    assert_eq!(
+      unsafe {
+        host_query(
+          session_a.context(),
+          an_str(ALPHA_NAMESPACE),
+          1,
+          1,
+          size_of::<AnNativeApiV1>() as u32,
+          &mut output
+        )
+      },
+      AN_STATUS_VERSION
+    );
+    assert!(output.is_null());
+    assert_eq!(
+      unsafe {
+        host_query(
+          session_a.context(),
+          an_str(ALPHA_NAMESPACE),
+          1,
+          0,
+          size_of::<AnNativeApiV1>() as u32 + 1,
+          &mut output
+        )
+      },
+      AN_STATUS_VERSION
+    );
+    assert!(output.is_null());
+  });
 
   let mut bad_context = 0;
   let mut wrong_schema = SCHEMA;

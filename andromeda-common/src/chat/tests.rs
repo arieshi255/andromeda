@@ -149,6 +149,37 @@ fn activation_assigns_render_thread_after_worker_bind() {
 }
 
 #[test]
+fn explicit_rebind_moves_cached_pull_to_b_without_resetting_cursor() {
+  let (service, access) = fixture();
+  let context = bind(&service, &access, 7, context());
+  service.publish(b"s", b"c", b"a", b"one").unwrap();
+  let mut buffer = [0; 32];
+  assert_eq!(pull(&service, context, &mut buffer).1.sequence, 1);
+  service.publish(b"s", b"c", b"a", b"two").unwrap();
+
+  let previous = thread::current().id();
+  let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+  let (go_tx, go_rx) = std::sync::mpsc::channel();
+  let service_on_b = service.clone();
+  let context_address = context as usize;
+  let worker = thread::spawn(move || {
+    ready_tx.send(thread::current().id()).unwrap();
+    go_rx.recv().unwrap();
+    let mut event = AnChatEventV1::default();
+    let mut buffer = [0; 32];
+    let status = service_on_b.pull(context_address as *mut c_void, &mut event, &mut buffer);
+    (status, event.sequence)
+  });
+  let replacement = ready_rx.recv().unwrap();
+  assert_eq!(service.rebind_session(7, previous, replacement), AN_OK);
+  go_tx.send(()).unwrap();
+  assert_eq!(worker.join().unwrap(), (AN_OK, 2));
+
+  let (status, _) = pull(&service, context, &mut buffer);
+  assert_eq!(status, AN_STATUS_REVOKED, "old owner remains denied after handoff");
+}
+
+#[test]
 fn bind_is_host_reservation_until_authoritative_mapping_exists() {
   let (service, access) = fixture();
   let context = context();

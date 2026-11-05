@@ -1,11 +1,17 @@
-use std::{cell::RefCell, sync::Arc, thread::ThreadId};
+use std::{
+  cell::{Cell, RefCell},
+  sync::Arc,
+  thread::ThreadId
+};
 
+use crate::graphics::dx11::diagnostics;
 use windows::Win32::Foundation::HWND;
 use windows_core::Interface;
 
 use crate::{
   graphics::dx11::{
-    DX11Swapchain, acknowledge_thread_host_retirement, candidate_dx11_target, find_dx11, thread_host_needs_retirement
+    DX11Swapchain, PresentLease, acknowledge_thread_host_retirement, candidate_dx11_target, find_dx11,
+    thread_host_needs_retirement
   },
   ui::{FrameCompletion, UiHost}
 };
@@ -17,6 +23,7 @@ use crate::{
 };
 
 thread_local! { static UI_HOST: RefCell<Option<UiHost>> = const { RefCell::new(None) }; }
+thread_local! { static UI_HOST_EPOCH: Cell<u64> = const { Cell::new(0) }; }
 
 #[cfg(feature = "dx12")]
 thread_local! { static DX12_UI_HOST: RefCell<Option<Dx12UiHost>> = const { RefCell::new(None) }; }
@@ -37,6 +44,7 @@ pub(crate) struct Interfaces {
   selected_target: Option<usize>,
   selected_thread: Option<ThreadId>,
   selected_generation: Option<u64>,
+  render_owner_epoch: u64,
   retired_previous_owner: Option<ThreadId>,
   pending_owner_change: Option<(ThreadId, ThreadId)>
 }
@@ -48,6 +56,7 @@ impl Interfaces {
       selected_target: None,
       selected_thread: None,
       selected_generation: None,
+      render_owner_epoch: 0,
       retired_previous_owner: None,
       pending_owner_change: None
     }
@@ -60,13 +69,22 @@ impl Interfaces {
     }
     let selected = target.hwnd.0 as usize;
     let Some((candidate_hwnd, key)) = candidate_dx11_target() else {
+      diagnostics::detail(0, target.key(), "no-candidate", || format!("hwnd={selected:#x}"));
       return false;
     };
     if candidate_hwnd != selected || key != target.key() {
+      diagnostics::detail(0, target.key(), "different-candidate", || {
+        format!("candidate={key:#x} hwnd={candidate_hwnd:#x}")
+      });
       return false;
     }
-    let accepted =
-      self.accept_validated_selection(selected as isize, key, target.generation, std::thread::current().id());
+    let accepted = self.accept_dx11_leased_selection(selected as isize, key, target.generation, &target.lease);
+    diagnostics::detail(0, key, if accepted { "accepted" } else { "owner-mismatch" }, || {
+      format!(
+        "hwnd={selected:#x} generation={} selected_chain={:?} selected_generation={:?} selected_thread={:?}",
+        target.generation, self.selected_target, self.selected_generation, self.selected_thread
+      )
+    });
     if accepted {
       crate::platform::win32::bind_target(target.hwnd);
       unsafe {
@@ -134,6 +152,10 @@ impl Interfaces {
 
   fn accept_validated_selection(&mut self, hwnd: isize, key: usize, generation: u64, thread: ThreadId) -> bool {
     if self.selected_hwnd.is_none() {
+      self.render_owner_epoch = self
+        .render_owner_epoch
+        .checked_add(1)
+        .expect("render owner epoch exhausted");
       self.selected_hwnd = Some(hwnd);
       self.selected_target = Some(key);
       self.selected_thread = Some(thread);
@@ -151,6 +173,35 @@ impl Interfaces {
     accepted
   }
 
+  /// The target's exclusive Present lease spans selection, plugin notification,
+  /// host rebuilding and rendering. A competing callback cannot hand off while
+  /// the previous owner's overlay is still in flight. DX12 retains its policy.
+  fn accept_dx11_leased_selection(&mut self, hwnd: isize, key: usize, generation: u64, _lease: &PresentLease) -> bool {
+    let thread = std::thread::current().id();
+    if self.selected_hwnd == Some(hwnd) &&
+      self.selected_target == Some(key) &&
+      self.selected_generation == Some(generation) &&
+      let Some(previous) = self.selected_thread &&
+      previous != thread
+    {
+      self.render_owner_epoch = self
+        .render_owner_epoch
+        .checked_add(1)
+        .expect("render owner epoch exhausted");
+      self.selected_thread = Some(thread);
+      self.pending_owner_change = Some((previous, thread));
+      log::debug!(
+        "DX11 render owner handoff: chain={key:#x} generation={generation} previous={previous:?} replacement={thread:?} epoch={}",
+        self.render_owner_epoch
+      );
+    }
+    self.accept_validated_selection(hwnd, key, generation, thread)
+  }
+
+  pub(crate) fn render_owner_epoch(&self) -> u64 {
+    self.render_owner_epoch
+  }
+
   pub fn take_owner_change(&mut self) -> Option<(ThreadId, ThreadId)> {
     self.pending_owner_change.take()
   }
@@ -164,7 +215,16 @@ impl Interfaces {
   }
 }
 
-pub(crate) unsafe fn render_on_present_thread(target: Arc<DX11Swapchain>, flags: u32) {
+/// Drop stale state only on its owning thread. Dormant owners retain their TLS
+/// until they return (or exit); a returning owner must never reuse an old host.
+fn refresh_host_owner<T>(host: &mut Option<T>, local_epoch: &Cell<u64>, epoch: u64) {
+  if local_epoch.get() != epoch {
+    *host = None;
+    local_epoch.set(epoch);
+  }
+}
+
+pub(crate) unsafe fn render_on_present_thread(target: Arc<DX11Swapchain>, flags: u32, owner_epoch: u64) {
   retire_thread_host();
   if flags & 0x1 != 0 {
     return;
@@ -172,10 +232,12 @@ pub(crate) unsafe fn render_on_present_thread(target: Arc<DX11Swapchain>, flags:
   if let Ok(desc) = target.swapchain.GetDesc() &&
     (desc.BufferDesc.Width == 0 || desc.BufferDesc.Height == 0)
   {
+    diagnostics::detail(1, target.key(), "zero-size", String::new);
     return;
   }
   UI_HOST.with(|slot| {
     let mut host = slot.borrow_mut();
+    UI_HOST_EPOCH.with(|epoch| refresh_host_owner(&mut *host, epoch, owner_epoch));
     if host
       .as_ref()
       .map(|host| {
@@ -196,8 +258,13 @@ pub(crate) unsafe fn render_on_present_thread(target: Arc<DX11Swapchain>, flags:
     let host = host.as_mut().expect("host initialized");
     let rtv = match host.ensure_target(&target.swapchain) {
       Ok(Some(rtv)) => rtv,
-      Ok(None) => return,
-      Err(_) => {
+      Ok(None) => {
+        diagnostics::detail(1, target.key(), "no-render-target", String::new);
+        return;
+      }
+      Err(error) => {
+        diagnostics::count(&diagnostics::ERRORS);
+        diagnostics::detail(1, target.key(), "render-target-error", || format!("{error:?}"));
         host.reset_device();
         return;
       }
@@ -207,8 +274,24 @@ pub(crate) unsafe fn render_on_present_thread(target: Arc<DX11Swapchain>, flags:
       crate::ui::draw(ctx);
       crate::plugins::draw_plugins(ctx);
     }) {
-      Ok(completion) => crate::ui::report_frame_completion(completion),
-      Err(_) => {
+      Ok(completion) => {
+        let state = match completion {
+          FrameCompletion::Completed => {
+            diagnostics::count(&diagnostics::FRAMES);
+            "frame-completed"
+          }
+          FrameCompletion::Skipped => "frame-skipped",
+          FrameCompletion::Error => {
+            diagnostics::count(&diagnostics::ERRORS);
+            "frame-completion-error"
+          }
+        };
+        diagnostics::detail(1, target.key(), state, String::new);
+        crate::ui::report_frame_completion(completion);
+      }
+      Err(error) => {
+        diagnostics::count(&diagnostics::ERRORS);
+        diagnostics::detail(1, target.key(), "frame-error", || format!("{error:?}"));
         crate::ui::report_frame_completion(FrameCompletion::Error);
         host.reset_device();
       }
@@ -418,6 +501,99 @@ mod tests {
 
   unsafe extern "system" fn test_present(_this: *mut IDXGISwapChain, _sync: u32, _flags: u32) -> HRESULT {
     HRESULT(0)
+  }
+
+  #[test]
+  fn dx11_handoff_waits_for_lease_and_rebuilds_returning_owner_on_its_thread() {
+    use std::{
+      cell::Cell,
+      sync::{Mutex, mpsc},
+      thread
+    };
+
+    // A non-Send stand-in checks the same epoch invalidation used by UI_HOST,
+    // without needing a graphics device to exercise ownership and destruction.
+    struct LocalHost {
+      owner: thread::ThreadId,
+      drops: std::rc::Rc<Cell<usize>>
+    }
+    impl Drop for LocalHost {
+      fn drop(&mut self) {
+        assert_eq!(self.owner, thread::current().id());
+        self.drops.set(self.drops.get() + 1);
+      }
+    }
+
+    let owner_a = thread::current().id();
+    let gate = Arc::new(ResizeGate::new());
+    let interfaces = Arc::new(Mutex::new(Interfaces::new()));
+    let lease = gate.acquire_present().expect("A owns the in-flight frame");
+    let epoch_a = {
+      let mut selection = interfaces.lock().unwrap();
+      assert!(selection.accept_dx11_leased_selection(1, 11, 1, &lease));
+      assert_eq!(selection.take_owner_change(), None);
+      selection.render_owner_epoch()
+    };
+    let drops = std::rc::Rc::new(Cell::new(0));
+    let mut host = Some(LocalHost {
+      owner: owner_a,
+      drops: drops.clone()
+    });
+    let local_epoch = Cell::new(epoch_a);
+    let (blocked_tx, blocked_rx) = mpsc::channel();
+    let (released_tx, released_rx) = mpsc::channel();
+    let replacement = thread::spawn({
+      let gate = gate.clone();
+      let interfaces = interfaces.clone();
+      move || {
+        assert!(gate.acquire_present().is_none(), "B cannot overlap A's overlay work");
+        blocked_tx.send(()).unwrap();
+        released_rx.recv().unwrap();
+        let lease = gate.acquire_present().expect("B acquires after A drains");
+        let owner_b = thread::current().id();
+        let mut selection = interfaces.lock().unwrap();
+        for (hwnd, key, generation) in [(2, 11, 1), (1, 22, 1), (1, 11, 2)] {
+          assert!(!selection.accept_dx11_leased_selection(hwnd, key, generation, &lease));
+          assert_eq!(selection.selected_thread, Some(owner_a));
+          assert_eq!(selection.render_owner_epoch(), epoch_a);
+          assert_eq!(selection.take_owner_change(), None);
+        }
+        assert!(selection.accept_dx11_leased_selection(1, 11, 1, &lease));
+        let epoch_b = selection.render_owner_epoch();
+        assert!(epoch_b > epoch_a);
+        assert_eq!(selection.take_owner_change(), Some((owner_a, owner_b)));
+        assert_eq!(selection.take_owner_change(), None);
+        assert!(selection.accept_dx11_leased_selection(1, 11, 1, &lease));
+        assert_eq!(selection.render_owner_epoch(), epoch_b, "stable owner preserves host");
+        assert_eq!(selection.take_owner_change(), None);
+        (owner_b, epoch_b)
+      }
+    });
+    blocked_rx.recv().unwrap();
+    assert_eq!(interfaces.lock().unwrap().selected_thread, Some(owner_a));
+    drop(lease);
+    released_tx.send(()).unwrap();
+    let (owner_b, epoch_b) = replacement.join().unwrap();
+    assert_eq!(drops.get(), 0, "B never destroys A's thread-local resources");
+
+    let lease = gate.acquire_present().expect("returning A owns a new frame");
+    let epoch_return = {
+      let mut selection = interfaces.lock().unwrap();
+      assert!(selection.accept_dx11_leased_selection(1, 11, 1, &lease));
+      assert_eq!(selection.take_owner_change(), Some((owner_b, owner_a)));
+      selection.render_owner_epoch()
+    };
+    assert!(epoch_return > epoch_b);
+    super::refresh_host_owner(&mut host, &local_epoch, epoch_return);
+    assert!(host.is_none(), "returning owner must construct a fresh host");
+    assert_eq!(drops.get(), 1);
+    host = Some(LocalHost {
+      owner: owner_a,
+      drops: drops.clone()
+    });
+    super::refresh_host_owner(&mut host, &local_epoch, epoch_return);
+    assert!(host.is_some(), "same epoch reuses its own host");
+    assert_eq!(drops.get(), 1);
   }
 
   #[test]

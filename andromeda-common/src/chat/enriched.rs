@@ -120,6 +120,22 @@ impl EnrichedChatReader {
     self.active.store(false, Ordering::Release);
   }
 
+  /// Moves this existing serialized reader to a replacement render owner.
+  /// Cursor and active state are deliberately untouched: migration must not
+  /// replay activation or resurrect an inactive reader.
+  pub fn rebind_session(&self, previous: ThreadId, replacement: ThreadId) -> AnStatus {
+    let Ok(mut owner) = self.owner_thread.try_lock() else {
+      return AN_STATUS_NOT_READY;
+    };
+    if owner.is_some_and(|selected| selected != previous && selected != replacement) {
+      return AN_STATUS_NOT_READY;
+    }
+    if owner.is_some() {
+      *owner = Some(replacement);
+    }
+    AN_OK
+  }
+
   /// Returns owned encoded records and advances only records returned.
   ///
   /// If the first pending record does not fit, `AN_STATUS_BUFFER_TOO_SMALL`
@@ -356,6 +372,29 @@ impl EnrichedChatService {
     );
     *owner_thread = Some(current_thread);
     session.active.store(true, Ordering::Release);
+    AN_OK
+  }
+
+  pub fn rebind_session(&self, id: u64, previous: ThreadId, replacement: ThreadId) -> AnStatus {
+    let session = match self.sessions.try_lock() {
+      Ok(sessions) => sessions.get(&id).cloned(),
+      Err(_) => return AN_STATUS_NOT_READY
+    };
+    let Some(session) = session else { return AN_OK };
+    if session.gate.is_closed() {
+      return AN_OK;
+    }
+    let Ok(mut owner) = session.owner_thread.try_lock() else {
+      return AN_STATUS_NOT_READY;
+    };
+    if owner.is_some_and(|selected| selected != previous && selected != replacement) {
+      return AN_STATUS_NOT_READY;
+    }
+    // A never-activated session has no owner to migrate. Do not turn a
+    // routing operation into an activation.
+    if owner.is_some() {
+      *owner = Some(replacement);
+    }
     AN_OK
   }
 
@@ -611,6 +650,9 @@ impl AdapterEventDrain for EnrichedChatService {
   }
   fn session_failure(&self, id: u64) -> Option<AnStatus> {
     self.session_failure(id)
+  }
+  fn rebind_session(&self, id: u64, previous: ThreadId, replacement: ThreadId) -> AnStatus {
+    self.rebind_session(id, previous, replacement)
   }
 }
 
@@ -1144,5 +1186,67 @@ mod tests {
       )
       .unwrap();
     assert_eq!(reader.drain(1, 16).unwrap()[0].sequence, 1);
+  }
+
+  #[test]
+  fn reader_rebind_preserves_cursor_and_active_state_across_a_b_a() {
+    let (service, _access) = fixture();
+    let reader = Arc::new(EnrichedChatReader::new(service.clone()));
+    let owner_a = thread::current().id();
+    assert_eq!(reader.activate_on_render(), AN_OK);
+    service
+      .publish(
+        kind(20),
+        AN_ENRICHED_CHAT_PRESENCE_MESSAGE,
+        0,
+        &[],
+        AN_CHAT_ENCODING_OPAQUE_SESTRING,
+        b"a"
+      )
+      .unwrap();
+    assert_eq!(reader.drain(1, 8).unwrap()[0].sequence, 1);
+    service
+      .publish(
+        kind(21),
+        AN_ENRICHED_CHAT_PRESENCE_MESSAGE,
+        0,
+        &[],
+        AN_CHAT_ENCODING_OPAQUE_SESTRING,
+        b"b"
+      )
+      .unwrap();
+    let reader_b = reader.clone();
+    let service_b = service.clone();
+    let b = thread::spawn(move || {
+      let owner_b = thread::current().id();
+      assert_eq!(reader_b.rebind_session(owner_a, owner_b), AN_OK);
+      assert_eq!(reader_b.drain(1, 8).unwrap()[0].sequence, 2);
+      service_b
+        .publish(
+          kind(22),
+          AN_ENRICHED_CHAT_PRESENCE_MESSAGE,
+          0,
+          &[],
+          AN_CHAT_ENCODING_OPAQUE_SESTRING,
+          b"c"
+        )
+        .unwrap();
+      assert_eq!(reader_b.rebind_session(owner_b, owner_a), AN_OK);
+    });
+    b.join().unwrap();
+    assert_eq!(reader.drain(1, 8).unwrap()[0].sequence, 3);
+    reader.deactivate();
+    assert_eq!(reader.rebind_session(owner_a, owner_a), AN_OK);
+    assert_eq!(reader.drain(1, 8), Err(AN_STATUS_NOT_READY));
+  }
+
+  #[test]
+  fn reader_rebind_does_not_activate_an_unstarted_reader() {
+    let (service, _access) = fixture();
+    let reader = EnrichedChatReader::new(service);
+    let previous = thread::current().id();
+    let replacement = thread::spawn(thread::current).join().unwrap().id();
+    assert_eq!(reader.rebind_session(previous, replacement), AN_OK);
+    assert_eq!(reader.drain(1, 1), Err(AN_STATUS_NOT_READY));
   }
 }

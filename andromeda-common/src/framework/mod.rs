@@ -153,4 +153,10 @@ impl AdapterEventDrain for FrameworkService {
   fn session_failure(&self, id: u64) -> Option<AnStatus> {
     FrameworkService::session_failure(self, id)
   }
+  /// Framework ticks retain the actual native engine update thread. Plugin
+  /// render-owner migration is independent of that native affinity, so this
+  /// service has no render owner to rebind and preserves its clock unchanged.
+  fn rebind_session(&self, _id: u64, _previous: ThreadId, _replacement: ThreadId) -> AnStatus {
+    AN_OK
+  }
 }

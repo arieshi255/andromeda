@@ -64,6 +64,16 @@ impl RetainerSale {
     self.reader.deactivate();
   }
 
+  /// Moves the serialized reader to the replacement render owner without
+  /// changing its cursor or active state.
+  pub(crate) fn rebind_session(
+    &self,
+    previous: std::thread::ThreadId,
+    replacement: std::thread::ThreadId
+  ) -> andromeda_abi::AnStatus {
+    self.reader.rebind_session(previous, replacement)
+  }
+
   /// Drains at most four records and 64 KiB, decoding only on this caller
   /// thread.  The returned pass contains local observations only; it is not a
   /// fabricated plugin delivery result.
