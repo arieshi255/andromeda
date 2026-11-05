@@ -1,5 +1,20 @@
 # Third-Party Notices
 
+## Bundled Noto fonts
+
+The host UI embeds Noto Sans 2.015 (Regular, Medium, Semibold) and Noto Sans CJK
+2.004 (Regular collection), under the SIL Open Font License 1.1.
+
+- Noto Sans: Copyright 2022 The Noto Project Authors
+  (https://github.com/notofonts/latin-greek-cyrillic).
+- Noto Sans CJK: © 2014-2021 Adobe (http://www.adobe.com/).
+- Full licenses and asset provenance are included in
+  [`andromeda-lib/src/ui/assets/fonts/`](andromeda-lib/src/ui/assets/fonts/README.md).
+  Distributions of the payload must include these font copyright notices and
+  both OFL license files.
+
+## FFXIV reference data
+
 This project uses the following third-party works as **sources of reference data** for the
 FFXIV API. A read-only clone of FFXIVClientStructs is retained at
 `.slim/clonedeps/repos/aers__FFXIVClientStructs` and recorded in `.slim/clonedeps.json`.

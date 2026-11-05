@@ -220,10 +220,15 @@ fn draw_with_snapshots(
   };
   let mut open = true;
   let original_style = context.style();
-  let window_frame = Frame::window(&original_style)
+  let mut host_style = (*original_style).clone();
+  theme::apply(&mut host_style);
+  let window_frame = Frame::window(&host_style)
     .fill(theme::TITLE_BAR)
     .stroke(Stroke::new(1.0, theme::BORDER))
-    .corner_radius(10.0);
+    .corner_radius(theme::WINDOW_RADIUS);
+  // Include native title bars and popups in the host theme, then restore the
+  // shared context after this window so plugin presentation stays independent.
+  context.set_style(host_style.clone());
   // egui paints resize feedback using the window area's style, not its
   // content UI's visuals. Suppress only that decoration, keeping hit testing.
   context.style_mut(|style| {
@@ -242,7 +247,7 @@ fn draw_with_snapshots(
     .frame(window_frame)
     .show(context, |ui| {
       // egui uses the window fill for its native title bar. Cover the body,
-      // including its padding, so only the title bar receives the purple fill.
+      // including its padding, so the title bar keeps its own elevated surface.
       let body_rect = ui.max_rect() + window_frame.inner_margin;
       let mut painter = ui.painter().clone();
       painter.set_clip_rect(body_rect);
@@ -251,15 +256,14 @@ fn draw_with_snapshots(
         egui::CornerRadius {
           nw: 0,
           ne: 0,
-          sw: 9,
-          se: 9
+          sw: theme::WINDOW_RADIUS - 1,
+          se: theme::WINDOW_RADIUS - 1
         },
         theme::BACKGROUND
       );
       // Controls retain their regular interaction outlines; the override above
       // belongs to the outer window only.
-      ui.set_style(original_style.clone());
-      theme::style(ui);
+      ui.set_style(host_style.clone());
       Frame::new()
         .inner_margin(egui::Margin {
           left: 16,
@@ -273,8 +277,11 @@ fn draw_with_snapshots(
           navigation::draw(ui, plugins, &mut workspace);
           ui.ctx().data_mut(|data| data.insert_temp(workspace_id, workspace));
           let body_size = ui.available_size();
-          ui.painter()
-            .rect_filled(Rect::from_min_size(ui.cursor().min, body_size), 12.0, theme::PANEL);
+          ui.painter().rect_filled(
+            Rect::from_min_size(ui.cursor().min, body_size),
+            theme::PANEL_RADIUS,
+            theme::PANEL
+          );
           Frame::new()
             .inner_margin(egui::Margin {
               left: 12,
@@ -495,7 +502,7 @@ fn draw_plugin_toggle(ui: &mut egui::Ui, enabled: bool, plugin_id: &str) -> egui
   ui.painter().circle_filled(
     egui::pos2(knob, rect.center().y),
     14.0,
-    if enabled { Color32::from_rgb(250, 246, 252) } else { theme::MUTED }
+    if enabled { theme::TEXT } else { theme::MUTED }
   );
   if enabled {
     response.on_hover_text(format!("Disable {plugin_id}"))
@@ -509,7 +516,7 @@ fn draw_settings_button(ui: &mut egui::Ui, enabled: bool, text: Color32) -> egui
   response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, "Plugin settings"));
   ui.painter().rect_filled(
     rect,
-    4.0,
+    theme::CONTROL_RADIUS,
     if response.hovered() && enabled {
       theme::HOVER
     } else {
@@ -517,10 +524,14 @@ fn draw_settings_button(ui: &mut egui::Ui, enabled: bool, text: Color32) -> egui
     }
   );
   if response.has_focus() {
-    ui.painter()
-      .rect_stroke(rect, 4.0, Stroke::new(1.0, theme::ACCENT), egui::StrokeKind::Inside);
+    ui.painter().rect_stroke(
+      rect,
+      theme::CONTROL_RADIUS,
+      Stroke::new(1.0, theme::ACCENT),
+      egui::StrokeKind::Inside
+    );
   }
-  let color = if enabled { text } else { Color32::from_rgb(105, 100, 107) };
+  let color = if enabled { text } else { theme::DISABLED };
   let scale = 1.1;
   let point = |x: f32, y: f32| rect.center() + Vec2::new((x - 12.0) * scale, (y - 12.0) * scale);
   let outer = [
@@ -912,7 +923,9 @@ mod tests {
     plugins[0].has_config_ui = true;
     let observation = settle(&context, &plugins);
     let card = observation.plugin_card_rects[0];
-    assert_eq!(card.height(), 144.0);
+    // Font metrics may require extra height; actions must retain their bottom
+    // padding rather than overlap the text to meet an exact pixel height.
+    assert!(card.height() >= 144.0);
     for (_, _, rect) in &observation.plugin_controls {
       assert!((card.bottom() - rect.bottom() - 12.0).abs() < 1.0);
     }

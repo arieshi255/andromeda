@@ -158,7 +158,7 @@ pub(crate) fn catalog(ui: &mut Ui, snapshot: &RepositorySnapshot, actions: Actio
           Frame::new()
             .fill(theme::CARD)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(10.0)
+            .corner_radius(theme::PANEL_RADIUS)
             .inner_margin(14)
             .show(ui, |ui| {
               let width = ui.available_width();
@@ -194,7 +194,7 @@ pub(crate) fn catalog(ui: &mut Ui, snapshot: &RepositorySnapshot, actions: Actio
                       egui::Label::new(
                         RichText::new(truncate(&release.game_support, 160))
                           .small()
-                          .color(theme::ACCENT)
+                          .color(theme::BLUE)
                       )
                       .wrap()
                     );
@@ -432,7 +432,7 @@ pub(crate) fn repositories(ui: &mut Ui, snapshot: &RepositorySnapshot, actions: 
     Frame::new()
       .fill(theme::BUTTON)
       .inner_margin(10)
-      .corner_radius(6.0)
+      .corner_radius(theme::PANEL_RADIUS)
       .show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.add(egui::Label::new(truncate(&source.url, 180)).wrap())

@@ -29,7 +29,7 @@ pub(super) fn display_name(plugin: &PluginView) -> String {
 }
 
 fn icon(ui: &egui::Ui, rect: Rect, plugin: &PluginView) {
-  ui.painter().rect_filled(rect, 12.0, theme::PURPLE);
+  ui.painter().rect_filled(rect, theme::PANEL_RADIUS, theme::PURPLE);
   if let Some(logo) = &plugin.logo {
     let key = egui::Id::new(("andromeda.plugin-logo", std::sync::Arc::as_ptr(logo) as usize));
     // Retain the source alongside its texture so pointer identity cannot be
@@ -94,7 +94,7 @@ pub(super) fn draw(ui: &mut egui::Ui, plugin: &PluginView, selected: Option<&cra
   let games = ui.painter().layout(
     plugin.game_support.clone(),
     theme::font(12.0, false),
-    theme::ACCENT,
+    theme::BLUE,
     text_width
   );
   let metadata = plugin.version.as_ref().map(|version| {
@@ -113,9 +113,13 @@ pub(super) fn draw(ui: &mut egui::Ui, plugin: &PluginView, selected: Option<&cra
     14.0 + name.size().y + 4.0 + description.size().y + 8.0 + games.size().y + metadata_height + 12.0 + 32.0 + 12.0
   );
   let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
-  ui.painter().rect_filled(rect, 10.0, theme::CARD);
-  ui.painter()
-    .rect_stroke(rect, 10.0, Stroke::new(1.0, theme::BORDER), egui::StrokeKind::Inside);
+  ui.painter().rect_filled(rect, theme::PANEL_RADIUS, theme::CARD);
+  ui.painter().rect_stroke(
+    rect,
+    theme::PANEL_RADIUS,
+    Stroke::new(1.0, theme::BORDER),
+    egui::StrokeKind::Inside
+  );
   icon(
     ui,
     Rect::from_min_size(rect.min + Vec2::new(16.0, 16.0), Vec2::splat(64.0)),
@@ -127,7 +131,7 @@ pub(super) fn draw(ui: &mut egui::Ui, plugin: &PluginView, selected: Option<&cra
   ui.painter().galley(text_pos, name, text);
   ui.painter().galley(description_pos, description, theme::MUTED);
   let games_height = games.size().y;
-  ui.painter().galley(games_pos, games, theme::ACCENT);
+  ui.painter().galley(games_pos, games, theme::BLUE);
   let version_y = games_pos.y + games_height + 4.0;
   if let Some(metadata) = metadata {
     ui.painter()
@@ -165,7 +169,7 @@ pub(super) fn draw(ui: &mut egui::Ui, plugin: &PluginView, selected: Option<&cra
                 .font(theme::font(14.0, false))
                 .color(if open_enabled { theme::TEXT } else { theme::MUTED })
             )
-            .corner_radius(4.0)
+            .corner_radius(theme::CONTROL_RADIUS)
           )
         })
         .inner;

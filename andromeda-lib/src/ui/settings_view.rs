@@ -123,7 +123,7 @@ pub(super) fn draw(
           Frame::new()
             .fill(theme::CARD)
             .stroke(egui::Stroke::new(1.0, theme::BORDER))
-            .corner_radius(10.0)
+            .corner_radius(theme::PANEL_RADIUS)
             .inner_margin(18)
             .show(ui, |ui| {
               ui.set_width(ui.available_width());

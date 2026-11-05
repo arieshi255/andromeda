@@ -14,13 +14,13 @@ pub(super) fn draw(ui: &mut Ui, plugins: &[PluginView], workspace: &mut usize) {
       tab(ui, workspace, 2, "Settings", None);
     });
   });
-  ui.add_space(10.0);
+  ui.add_space(6.0);
   ui.painter().hline(
     row.response.rect.x_range(),
     ui.cursor().top(),
     Stroke::new(1.0, theme::BORDER)
   );
-  ui.add_space(14.0);
+  ui.add_space(10.0);
 }
 
 fn tab(ui: &mut Ui, workspace: &mut usize, index: usize, label: &str, count: Option<usize>) {
@@ -55,7 +55,7 @@ fn button(ui: &mut Ui, selected: bool, label: &str, count: Option<usize>) -> Res
   });
   let badge_width = badge.as_ref().map_or(0.0, |galley| galley.size().x.max(12.0) + 14.0);
   let width = text.size().x + 28.0 + if badge.is_some() { badge_width + 10.0 } else { 0.0 };
-  let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 38.0), Sense::click());
+  let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 32.0), Sense::click());
   response
     .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, ui.is_enabled(), selected, label));
   let fill = if selected {
@@ -65,15 +65,19 @@ fn button(ui: &mut Ui, selected: bool, label: &str, count: Option<usize>) -> Res
   } else {
     theme::BACKGROUND
   };
-  ui.painter().rect_filled(rect, 7.0, fill);
-  if selected || response.has_focus() {
+  ui.painter().rect_filled(rect, theme::CONTROL_RADIUS, fill);
+  if selected {
+    ui.painter().hline(
+      rect.shrink(8.0).x_range(),
+      rect.bottom() - 1.0,
+      Stroke::new(2.0, theme::ACCENT)
+    );
+  }
+  if response.has_focus() {
     ui.painter().rect_stroke(
       rect,
-      7.0,
-      Stroke::new(
-        1.0,
-        if response.has_focus() { theme::ACCENT } else { theme::ACCENT_FILL }
-      ),
+      theme::CONTROL_RADIUS,
+      Stroke::new(1.0, theme::ACCENT),
       egui::StrokeKind::Inside
     );
   }
@@ -85,11 +89,11 @@ fn button(ui: &mut Ui, selected: bool, label: &str, count: Option<usize>) -> Res
   if let Some(badge) = badge {
     let badge_rect = Rect::from_center_size(
       egui::pos2(rect.right() - 14.0 - badge_width / 2.0, rect.center().y),
-      Vec2::new(badge_width, 22.0)
+      Vec2::new(badge_width, 20.0)
     );
     ui.painter().rect_filled(
       badge_rect,
-      5.0,
+      theme::CONTROL_RADIUS,
       if selected { theme::ACCENT_FILL } else { theme::BUTTON }
     );
     ui.painter()
