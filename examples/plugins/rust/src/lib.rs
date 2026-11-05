@@ -209,13 +209,18 @@ struct RustPlugin {
   amount: f32,
   window_open: bool,
   launcher_open: bool,
+  config_open: bool,
   closed_notice: bool
 }
 
 impl Plugin for RustPlugin {
+  const HAS_MAIN_UI: bool = true;
+  const HAS_CONFIG_UI: bool = true;
+
   fn start(&mut self, host: &Host<'_>) -> Result<()> {
     self.window_open = true;
     self.launcher_open = true;
+    self.config_open = false;
     RUST_OPEN_REQUESTED.store(false, Ordering::Release);
     RUST_OPEN_CALLBACKS.store(0, Ordering::Relaxed);
     host.log(1, "Rust SDK plugin starting")?;
@@ -241,10 +246,12 @@ impl Plugin for RustPlugin {
     let click_id = Id::new(1).expect("constant widget ID is non-zero");
     let panel_id = Id::new(100).expect("constant widget ID is non-zero");
     let launcher_id = Id::new(101).expect("constant widget ID is non-zero");
+    let config_id = Id::new(102).expect("constant widget ID is non-zero");
     let enabled = &mut self.enabled;
     let amount = &mut self.amount;
     let main_open = &mut self.window_open;
     let launcher_open = &mut self.launcher_open;
+    let config_open = &mut self.config_open;
     let closed_notice = &mut self.closed_notice;
     let was_open = *main_open;
 
@@ -269,8 +276,22 @@ impl Plugin for RustPlugin {
           *main_open = true;
           *closed_notice = false;
         }
+        if scope.button(
+          Id::new(6).expect("constant widget ID is non-zero"),
+          "Open config window"
+        )? {
+          *config_open = true;
+        }
         Ok(())
       }
+    )?;
+
+    ui.panel_with_options(
+      config_id,
+      "Andromeda Rust Configuration",
+      WindowOptions::default(),
+      config_open,
+      |scope| scope.label("Configuration opened through ui.actions")
     )?;
 
     ui.panel_with_options(
@@ -290,6 +311,17 @@ impl Plugin for RustPlugin {
     if was_open && !*main_open {
       *closed_notice = true;
     }
+    Ok(())
+  }
+
+  fn open_main_ui(&mut self, _ui: &mut UiFrame<'_>) -> Result<()> {
+    self.window_open = true;
+    self.closed_notice = false;
+    Ok(())
+  }
+
+  fn open_config_ui(&mut self, _ui: &mut UiFrame<'_>) -> Result<()> {
+    self.config_open = true;
     Ok(())
   }
 }

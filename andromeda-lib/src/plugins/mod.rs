@@ -1,10 +1,15 @@
 pub(crate) mod common_api;
 mod inventory;
 mod loader;
+pub(crate) mod packages;
+pub mod repositories;
 
-pub use inventory::{PluginState, PluginView};
+pub use inventory::{PluginLogo, PluginState, PluginView};
 pub(crate) use loader::notify_render_owner_change;
-pub use loader::{draw_plugins, installed_plugins, request_disable, stage_directory};
+pub(crate) use loader::ui_actions_interface_publication;
+pub use loader::{
+  draw_plugins, installed_plugins, request_disable, request_open_config_ui, request_open_main_ui, stage_directory
+};
 pub(crate) use loader::{
   install_plugin_message_policy, install_plugin_messages, plugin_messages_interface_publication
 };

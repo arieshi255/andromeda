@@ -3,7 +3,9 @@ use std::{fs, path::Path};
 use windows::{
   Win32::{
     Foundation::HMODULE,
-    System::LibraryLoader::{GetProcAddress, LoadLibraryW}
+    System::LibraryLoader::{
+      GetProcAddress, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LoadLibraryExW
+    }
   },
   core::{PCSTR, PCWSTR}
 };
@@ -13,7 +15,18 @@ use super::model::*;
 pub(super) unsafe fn load_module(path: &Path) -> Result<LoadedModule, ModuleLoadError> {
   use std::os::windows::ffi::OsStrExt;
   let wide = path.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();
-  let module: HMODULE = unsafe { LoadLibraryW(PCWSTR(wide.as_ptr())) }.map_err(|error| ModuleLoadError {
+  // The canonical absolute path plus DLL-directory search flag keeps private
+  // packaged dependencies beside this version without changing process-global
+  // DLL search state.  Dependency declarations govern lifecycle order; they do
+  // not rely on arbitrary plugin DllMain/linker side effects.
+  let module: HMODULE = unsafe {
+    LoadLibraryExW(
+      PCWSTR(wide.as_ptr()),
+      None,
+      LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS
+    )
+  }
+  .map_err(|error| ModuleLoadError {
     detail: error.to_string(),
     resident: false,
     incompatible: false

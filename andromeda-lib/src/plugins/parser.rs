@@ -63,6 +63,7 @@ pub(crate) unsafe fn parse_plugin_descriptor(
   }
   let major = unsafe { read_u32(raw, offset_of!(AnHeader, major)) };
   let minor = unsafe { read_u32(raw, offset_of!(AnHeader, minor)) };
+  #[allow(clippy::absurd_extreme_comparisons)]
   if major != ABI_MAJOR || minor < andromeda_abi::ABI_MINOR {
     return Err(AN_STATUS_VERSION);
   }

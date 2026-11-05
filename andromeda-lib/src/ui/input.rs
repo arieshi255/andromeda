@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use egui::{Context, Rect};
 
@@ -10,10 +10,18 @@ pub(crate) struct FrameInputRegions {
 
 thread_local! {
   static FRAME_REGIONS: RefCell<Vec<Rect>> = const { RefCell::new(Vec::new()) };
+  static KEYBOARD_CLAIM: Cell<bool> = const { Cell::new(false) };
 }
 
 pub(crate) fn begin_frame() {
   FRAME_REGIONS.with(|regions| regions.borrow_mut().clear());
+  KEYBOARD_CLAIM.with(|claim| claim.set(false));
+}
+
+/// Modal controls need keyboard delivery even before any widget gains focus.
+/// This claim is frame-local, so it cannot outlive the UI that requested it.
+pub(crate) fn claim_keyboard() {
+  KEYBOARD_CLAIM.with(|claim| claim.set(true));
 }
 
 pub(crate) fn record_interactive_rect(rect: Rect) {
@@ -31,6 +39,6 @@ pub(crate) fn record_interactive_rect(rect: Rect) {
 pub(crate) fn finish_frame(context: &Context) -> FrameInputRegions {
   FrameInputRegions {
     regions: FRAME_REGIONS.with(|regions| std::mem::take(&mut *regions.borrow_mut())),
-    wants_keyboard: context.wants_keyboard_input()
+    wants_keyboard: KEYBOARD_CLAIM.with(|claim| claim.replace(false)) || context.wants_keyboard_input()
   }
 }

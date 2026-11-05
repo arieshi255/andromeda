@@ -1,4 +1,7 @@
 use super::*;
+use crate::abi::ui_actions::{
+  AnUiActionFn, AnUiActionsV1, UI_ACTIONS_ABI_MAJOR, UI_ACTIONS_ABI_MINOR, UI_ACTIONS_NAMESPACE
+};
 use crate::abi::*;
 use crate::interface::{UiTableRaw, bytes_from_an_str};
 use core::ffi::c_void;
@@ -21,6 +24,9 @@ static MOCK_SCAN_ERROR_STATUS: AtomicI32 = AtomicI32::new(AN_OK);
 static MOCK_SCAN_ERROR_COUNT: AtomicU32 = AtomicU32::new(0);
 static MOCK_SCAN_FORCE_SUCCESS_COUNT: AtomicBool = AtomicBool::new(false);
 static MOCK_SERVICES_LOCK: Mutex<()> = Mutex::new(());
+static UI_ACTION_REGISTRATION: Mutex<(Option<AnUiActionFn>, Option<AnUiActionFn>, usize)> = Mutex::new((None, None, 0));
+static UI_ACTION_MAIN_CALLS: AtomicU32 = AtomicU32::new(0);
+static UI_ACTION_CONFIG_CALLS: AtomicU32 = AtomicU32::new(0);
 static MOCK_MEMORY: Mutex<[u8; 64]> = Mutex::new([1; 64]);
 
 unsafe extern "C" fn mock_panel(
@@ -448,10 +454,35 @@ unsafe extern "C" fn mock_query(
   } else if name == b"common.scan" {
     unsafe { *output = (&MOCK_SCAN_TABLE as *const AnScanV1).cast() };
     AN_OK
+  } else if name == UI_ACTIONS_NAMESPACE.as_bytes() {
+    unsafe { *output = (&MOCK_UI_ACTIONS as *const AnUiActionsV1).cast() };
+    AN_OK
   } else {
     AN_STATUS_NOT_FOUND
   }
 }
+
+unsafe extern "C" fn mock_register_ui_actions(
+  session: *mut c_void,
+  main: Option<AnUiActionFn>,
+  config: Option<AnUiActionFn>,
+  user: *mut c_void
+) -> AnStatus {
+  if user.is_null() || main.is_none() || config.is_none() {
+    return AN_STATUS_INVALID_ARGUMENT;
+  }
+  *UI_ACTION_REGISTRATION.lock().unwrap() = (main, config, user as usize);
+  AN_OK
+}
+
+static MOCK_UI_ACTIONS: AnUiActionsV1 = AnUiActionsV1 {
+  header: AnHeader {
+    struct_size: size_of::<AnUiActionsV1>() as u32,
+    major: UI_ACTIONS_ABI_MAJOR,
+    minor: UI_ACTIONS_ABI_MINOR
+  },
+  register_actions: Some(mock_register_ui_actions)
+};
 
 fn mock_host() -> AnHostV1 {
   AnHostV1 {
@@ -889,6 +920,55 @@ impl Plugin for PanicPlugin {
   fn frame(&mut self, _ui: &mut UiFrame<'_>) -> Result<()> {
     panic!("test plugin panic")
   }
+}
+
+#[derive(Default)]
+struct UiActionPlugin;
+
+impl Plugin for UiActionPlugin {
+  const HAS_MAIN_UI: bool = true;
+  const HAS_CONFIG_UI: bool = true;
+
+  fn frame(&mut self, _ui: &mut UiFrame<'_>) -> Result<()> {
+    Ok(())
+  }
+
+  fn open_main_ui(&mut self, _ui: &mut UiFrame<'_>) -> Result<()> {
+    UI_ACTION_MAIN_CALLS.fetch_add(1, Ordering::Relaxed);
+    Ok(())
+  }
+
+  fn open_config_ui(&mut self, _ui: &mut UiFrame<'_>) -> Result<()> {
+    UI_ACTION_CONFIG_CALLS.fetch_add(1, Ordering::Relaxed);
+    Ok(())
+  }
+}
+
+#[test]
+fn sdk_entry_registers_and_invokes_both_ui_action_trampolines() {
+  let _lock = MOCK_SERVICES_LOCK.lock().unwrap();
+  UI_ACTION_MAIN_CALLS.store(0, Ordering::Relaxed);
+  UI_ACTION_CONFIG_CALLS.store(0, Ordering::Relaxed);
+  *UI_ACTION_REGISTRATION.lock().unwrap() = (None, None, 0);
+  let host = mock_host();
+  let mut output = [0u8; size_of::<AnPluginV1>()];
+  assert_eq!(
+    unsafe { entry::<UiActionPlugin>(ABI_MAJOR, &host.header, output.as_mut_ptr().cast(), output.len() as u32) },
+    AN_OK
+  );
+  let descriptor = unsafe { ptr::read_unaligned(output.as_ptr().cast::<AnPluginV1>()) };
+  assert_eq!(
+    unsafe { descriptor.start.expect("start")(descriptor.plugin_context, &host) },
+    AN_OK
+  );
+  let (main, config, user) = *UI_ACTION_REGISTRATION.lock().unwrap();
+  let main = main.expect("main UI action registration");
+  let config = config.expect("config UI action registration");
+  assert_eq!(user, descriptor.plugin_context as usize);
+  assert_eq!(unsafe { main(10, 11, user as *mut c_void) }, AN_OK);
+  assert_eq!(unsafe { config(12, 13, user as *mut c_void) }, AN_OK);
+  assert_eq!(UI_ACTION_MAIN_CALLS.load(Ordering::Relaxed), 1);
+  assert_eq!(UI_ACTION_CONFIG_CALLS.load(Ordering::Relaxed), 1);
 }
 
 #[test]

@@ -442,6 +442,16 @@ fn common_publications(sessions: Arc<dyn SessionRuntimeAccess>) -> HashMap<Inter
       }
     );
   }
+  let publication = crate::plugins::ui_actions_interface_publication();
+  common.insert(
+    InterfaceKey {
+      namespace: publication.namespace,
+      major: publication.major
+    },
+    Published {
+      provider: publication.provider
+    }
+  );
   common.insert(
     InterfaceKey {
       namespace: "common.runtime".to_string(),

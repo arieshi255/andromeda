@@ -183,9 +183,13 @@ mod tests {
       binary: PathBuf::from("plugin.dll"),
       abi_major: andromeda_abi::ABI_MAJOR,
       name: None,
+      description: None,
+      logo: None,
       required_interfaces: Vec::new(),
       games: None,
-      fingerprint: None
+      fingerprint: None,
+      version: None,
+      dependencies: std::collections::BTreeMap::new()
     }
   }
 

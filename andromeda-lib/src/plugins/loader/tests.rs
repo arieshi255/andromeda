@@ -27,16 +27,22 @@ mod chat_plugin_tests;
 mod commands_plugin_tests;
 #[path = "commands_tests.rs"]
 mod commands_tests;
+#[path = "dependency_tests.rs"]
+mod dependency_tests;
 #[path = "event_tests.rs"]
 mod event_tests;
 #[path = "framework_tests.rs"]
 mod framework_tests;
 #[path = "interception_tests.rs"]
 mod interception_tests;
+#[path = "native_package_tests.rs"]
+mod native_package_tests;
 #[path = "object_lifecycle_tests.rs"]
 mod object_lifecycle_tests;
 #[path = "plugin_message_tests.rs"]
 mod plugin_message_tests;
+#[path = "ui_action_tests.rs"]
+mod ui_action_tests;
 static MOCK_ENTRIES: AtomicU64 = AtomicU64::new(0);
 static MOCK_FRAMES: AtomicU64 = AtomicU64::new(0);
 static MOCK_STOPS: AtomicU64 = AtomicU64::new(0);
@@ -72,8 +78,10 @@ fn reset_test_state() {
   drop(manager);
   let mut manager = lock_manager();
   manager.plugins.clear();
+  manager.blocked_plugins.clear();
   manager.inventory.clear();
   manager.disable_requests.clear();
+  manager.ui_requests.clear();
   manager.render_owner = None;
   manager.restart_notice_pending = false;
   manager.render_owner_restart_latched = false;
@@ -542,9 +550,10 @@ fn inventory_retains_manifest_discovery_failures_and_game_gating() {
   let _ = fs::remove_dir_all(&root);
   fs::create_dir_all(&root).unwrap();
   fs::write(root.join("00-invalid.json"), b"not json").unwrap();
+  fs::write(root.join("logo.png"), super::presentation::TEST_PNG).unwrap();
   fs::write(
     root.join("10-missing.json"),
-    br#"{"id":"missing.plugin","name":"Missing","binary":"missing.dll","abi_major":1}"#
+    br#"{"id":"missing.plugin","name":"Missing","description":"Plugin description survives a load failure.","logo":"logo.png","games":[{"id":"game.alpha","name":"Alpha"}],"binary":"missing.dll","abi_major":1}"#
   )
   .unwrap();
   fs::write(
@@ -572,6 +581,19 @@ fn inventory_retains_manifest_discovery_failures_and_game_gating() {
   assert!(!invalid.resident);
   let missing = views.iter().find(|view| view.id == "missing.plugin").unwrap();
   assert_eq!(missing.name, "Missing");
+  assert_eq!(missing.game_support, "Alpha");
+  assert_eq!(
+    missing
+      .logo
+      .as_ref()
+      .expect("discovered logo survives DLL failure")
+      .size,
+    [2, 1]
+  );
+  assert_eq!(
+    missing.description.as_deref(),
+    Some("Plugin description survives a load failure.")
+  );
   assert_eq!(missing.state, PluginState::Failed);
   assert!(missing.detail.is_some());
   let duplicates = views
@@ -592,10 +614,14 @@ fn inventory_retains_manifest_discovery_failures_and_game_gating() {
   assert!(lock_manager().pending.is_empty());
   let bad_abi = views.iter().find(|view| view.id == "old.plugin").unwrap();
   assert_eq!(bad_abi.state, PluginState::Incompatible);
+  assert_eq!(bad_abi.description, None, "older manifests need no presentation fields");
+  assert!(bad_abi.logo.is_none());
+  assert_eq!(bad_abi.game_support, "Game independent");
 
   let gated_id = format!("gated.plugin.{}", NEXT_SESSION_ID.load(Ordering::Relaxed));
   let mut gated = mock_candidate(&gated_id, 0x70);
   gated.manifest.games = Some(vec![GameConstraint {
+    name: None,
     id: None,
     version: None,
     fingerprint: None
@@ -629,6 +655,8 @@ fn active_frame_and_cooperative_disable_keep_module_and_stop_once() {
       binary: PathBuf::from("mock.dll"),
       abi_major: ABI_MAJOR,
       name: None,
+      description: None,
+      logo: None,
       required_interfaces: vec![RequiredInterface {
         name: "ui.immediate".to_string(),
         major: ABI_MAJOR,
@@ -636,14 +664,18 @@ fn active_frame_and_cooperative_disable_keep_module_and_stop_once() {
         min_size: size_of::<AnHeader>() as u32
       }],
       games: None,
-      fingerprint: None
+      fingerprint: None,
+      version: None,
+      dependencies: std::collections::BTreeMap::new()
     },
     module: LoadedModule {
       _handle: 0x55,
       entry: EntryAddress(mock_entry as usize)
     },
     session: session.clone(),
-    inventory_key: format!("test:{id}")
+    inventory_key: format!("test:{id}"),
+    version: None,
+    dependencies: std::collections::BTreeMap::new()
   });
   assert_eq!(MOCK_STARTS.load(Ordering::Relaxed), 1);
   let context = egui::Context::default();
@@ -709,16 +741,22 @@ fn frame_failure_quarantines_without_stop() {
       binary: PathBuf::from("mock.dll"),
       abi_major: ABI_MAJOR,
       name: None,
+      description: None,
+      logo: None,
       required_interfaces: Vec::new(),
       games: None,
-      fingerprint: None
+      fingerprint: None,
+      version: None,
+      dependencies: std::collections::BTreeMap::new()
     },
     module: LoadedModule {
       _handle: 0x56,
       entry: EntryAddress(mock_entry as usize)
     },
     session: session.clone(),
-    inventory_key: format!("test:{id}")
+    inventory_key: format!("test:{id}"),
+    version: None,
+    dependencies: std::collections::BTreeMap::new()
   });
   draw_real_frame(&egui::Context::default());
   assert_eq!(MOCK_FRAMES.load(Ordering::Relaxed), 1);
@@ -827,16 +865,22 @@ fn mock_candidate(id: &str, handle: usize) -> LoadedCandidate {
       binary: PathBuf::from("mock.dll"),
       abi_major: ABI_MAJOR,
       name: None,
+      description: None,
+      logo: None,
       required_interfaces: Vec::new(),
       games: None,
-      fingerprint: None
+      fingerprint: None,
+      version: None,
+      dependencies: std::collections::BTreeMap::new()
     },
     module: LoadedModule {
       _handle: handle,
       entry: EntryAddress(mock_entry as *const () as usize)
     },
     session: create_session().expect("session creation"),
-    inventory_key: format!("test:{id}")
+    inventory_key: format!("test:{id}"),
+    version: None,
+    dependencies: std::collections::BTreeMap::new()
   }
 }
 

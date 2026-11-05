@@ -1,4 +1,5 @@
 use andromeda_abi::commands::{AnCommandsV1, COMMANDS_ABI_MAJOR, COMMANDS_ABI_MINOR, COMMANDS_NAMESPACE};
+use andromeda_abi::ui_actions::{AnUiActionsV1, UI_ACTIONS_ABI_MAJOR, UI_ACTIONS_ABI_MINOR, UI_ACTIONS_NAMESPACE};
 use andromeda_abi::{self as abi, ABI_MAJOR, AnHeader, AnHostV1, AnMemoryV1, AnRuntimeV1, AnScanV1, AnUiV1};
 use core::ffi::c_void;
 use core::marker::PhantomData;
@@ -13,6 +14,7 @@ use crate::runtime::Runtime;
 use crate::scan::Scan;
 use crate::status::{Result, result_from_status, unsupported};
 use crate::ui::UiTable;
+use crate::ui_actions::UiActions;
 
 /// A validated borrowed host table for one plugin session.
 ///
@@ -94,6 +96,22 @@ impl<'a> Host<'a> {
     )?;
     Commands::from_raw(
       table.as_ptr().cast::<AnCommandsV1>(),
+      table.size(),
+      self.session_context()?
+    )
+  }
+
+  /// Returns the optional render-owner action service. Older hosts may report
+  /// unsupported/not-found; plugins should then simply omit the capability.
+  pub fn ui_actions(&self) -> Result<UiActions<'a>> {
+    let table = self.query_interface(
+      UI_ACTIONS_NAMESPACE,
+      UI_ACTIONS_ABI_MAJOR,
+      UI_ACTIONS_ABI_MINOR,
+      size_of::<AnHeader>() as u32
+    )?;
+    UiActions::from_raw(
+      table.as_ptr().cast::<AnUiActionsV1>(),
       table.size(),
       self.session_context()?
     )

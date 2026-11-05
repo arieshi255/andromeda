@@ -204,7 +204,7 @@ pub(crate) unsafe fn render_on_present_thread(target: Arc<DX11Swapchain>, flags:
     };
     let input = crate::platform::win32::take_input(target.hwnd);
     match host.frame(input, Some(rtv), |ctx| {
-      crate::ui::main_window::draw(ctx);
+      crate::ui::draw(ctx);
       crate::plugins::draw_plugins(ctx);
     }) {
       Ok(completion) => crate::ui::report_frame_completion(completion),
@@ -282,7 +282,7 @@ pub(crate) unsafe fn render_on_dx12_present_thread(target: &Dx12Swapchain) -> Re
       input,
       Some(target.frame_sequence),
       |ctx| {
-        crate::ui::main_window::draw(ctx);
+        crate::ui::draw(ctx);
         crate::plugins::draw_plugins(ctx);
       },
       |egui, output, pixels_per_point| {

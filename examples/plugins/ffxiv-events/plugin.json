@@ -1,9 +1,11 @@
 {
   "id": "example.ffxiv-events",
+  "version": "0.1.0",
   "name": "FFXIV events and framework updates",
+  "description": "Displays login, logout, and framework update events from Final Fantasy XIV.",
   "binary": "andromeda_ffxiv_events.dll",
   "abi_major": 1,
-  "games": [{ "id": "game.ffxiv" }],
+  "games": [{ "id": "game.ffxiv", "name": "Final Fantasy XIV" }],
   "required_interfaces": [
     { "name": "ffxiv.client_state", "major": 1, "min_minor": 0, "min_size": 56 },
     { "name": "game.framework", "major": 1, "min_minor": 0, "min_size": 64 },

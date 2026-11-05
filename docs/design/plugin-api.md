@@ -78,18 +78,20 @@ configuration is available. The game-SDK interface/version seam is implemented
 separately from this generic manifest path; manifest fields remain untrusted
 requirements rather than permission grants.
 The current implementation exposes `common.runtime`, `common.memory`,
-`common.scan`, and `ui.immediate`. The former FFXIV player interface is retired;
+`common.scan`, `ui.immediate`, and the optional `ui.actions` service. The former FFXIV player interface is retired;
 generated Rust native access and the accepted bounded `game.ffxiv.native` table
 are profile-gated until the adapter admits an exact reviewed profile matching
 the authoritative source metadata. No fake game fingerprint or API is supplied.
 The accepted lifecycle-event boundary and Phase 1/2 status are documented in
 the [plugin lifecycle events design](plugin-lifecycle-events.md).
-The directory is a flat
-deployment root: rename the example manifests to `c.json` and `rust.json`
-when copying them alongside their uniquely
-named DLLs directly into the same `Andromeda/plugins` directory; the checked-in
-`examples/plugins/c` and `examples/plugins/rust` paths are source templates,
-not recursive subdirectories scanned by the MVP worker.
+Repository-managed deployment uses `Andromeda/plugins/<id>/<version>/plugin.json`
+plus that version's DLLs/assets. The atomic `plugins/active.json` selection and
+host-owned artifact receipts govern discovery; inactive/staging directories are
+not recursively scanned. A single shared manifest schema adds semantic `version`
+and a `dependencies` requirement map. See [repositories and versioned packages](../plugin-repositories.md).
+Legacy flat manifests (`c.json`, `rust.json` and uniquely named DLLs directly in
+`Andromeda/plugins`) remain a development/fixture compatibility path. They do not
+override managed identities or satisfy version requirements without a version.
 
 ### Installed-plugin inventory
 
@@ -98,10 +100,17 @@ The host exposes a callback-free snapshot for the UI boundary:
 ```rust
 pub struct PluginView {
     pub id: String,
+    pub version: Option<String>,
+    pub repository_url: Option<String>,
     pub name: String,
+    pub description: Option<String>,
+    pub logo: Option<std::sync::Arc<PluginLogo>>,
+    pub game_support: String,
     pub state: PluginState,
     pub detail: Option<String>,
     pub resident: bool,
+    pub has_main_ui: bool,
+    pub has_config_ui: bool,
 }
 
 pub enum PluginState {
@@ -123,7 +132,7 @@ contain no sessions, host contexts, module handles, or callback pointers, and
 the snapshot does not hold the manager lock while the worker performs file
 I/O, PE validation, `LoadLibrary`, or export resolution.
 
-Every manifest discovered in the flat directory contributes a row, including
+Selected managed manifests and legacy flat manifests contribute rows, including
 invalid JSON, missing or policy-invalid binaries, wrong-architecture PE files,
 missing entry exports, duplicate ids, failed starts, game-gated manifests, and
 successfully loaded plugins. An optional manifest `name` is used for display;
@@ -374,6 +383,7 @@ common.runtime
 common.memory
 common.scan
 ui.immediate
+ui.actions
 ```
 
 The returned table is immutable and host-resident. Interface major versions are
@@ -405,6 +415,14 @@ generation, thread, and kind; stale, cross-thread, cross-session, or reused
 tokens return an error. Nested layout is performed only through synchronous
 callbacks controlled by the host. The host does not retain callbacks, values,
 strings, or UI tokens, and there is no callback replay.
+
+`ui.actions` is declared in `andromeda_ui_actions.h`. It registers nullable
+main/config callbacks with plugin-owned userdata. Requests target one active
+plugin, are coalesced, and dispatch on the render owner immediately before that
+plugin's frame and outside manager locks. Admission closes before stop,
+revocation, or quarantine, so no action callback is delivered afterward.
+Action callbacks receive valid frame/scope tokens and may synchronously issue
+ordinary immediate-UI calls; window state and identity remain plugin-owned.
 
 There is at most one egui pass (`max_passes = 1`) and exactly one draw per
 eligible presentation, not per game frame. UI calls outside the frame callback

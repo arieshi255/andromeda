@@ -3,6 +3,7 @@ mod clipboard;
 mod ime;
 mod input;
 mod output;
+mod repository_modal;
 mod shortcut;
 mod support;
 mod window;

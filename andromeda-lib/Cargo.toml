@@ -33,6 +33,11 @@ humantime = "2.2.0"
 log = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+semver = { version = "1.0.28", features = ["serde"] }
+sha2 = "0.10.9"
+ureq = { version = "3.5.1", default-features = false, features = ["rustls", "gzip"] }
+url = "2.5"
+zip = { version = "9.3.0", default-features = false, features = ["deflate"] }
 fern = { workspace = true }
 chrono = { workspace = true }
 min_hook_rs = "2.2.1"
@@ -59,6 +64,7 @@ features = [
   "Win32_System_Ole",
   "Win32_UI_Input_Ime",
   "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Imaging",
   "Win32_Graphics_Dxgi_Common",
   "Win32_Graphics_Direct3D",
   "Win32_Graphics_Direct3D11"

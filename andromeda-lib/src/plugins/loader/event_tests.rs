@@ -1,5 +1,6 @@
 use super::*;
 use andromeda_common::adapters::{AdapterEventDrain, AdapterEventOutcome, AdapterEventPass, SharedEventDrain};
+use semver::{Version, VersionReq};
 use std::collections::BTreeMap;
 
 static COMMON: AtomicU64 = AtomicU64::new(0);
@@ -321,6 +322,70 @@ fn adapter_events_share_budget_and_close_before_stop_and_quarantine() {
   );
   assert_eq!(UNEXPECTED_DRAW.load(Ordering::Acquire), 0);
 }
+
+#[test]
+fn dependency_event_failure_suppresses_dependent_adapter_callback_same_pass() {
+  let _guard = TEST_LOCK.lock().unwrap();
+  reset_test_state();
+  let drain = Arc::new(Drain::new());
+  *DRAIN.get_or_init(|| Mutex::new(None)).lock().unwrap() = Some(drain.clone());
+  let adapter = Arc::new(Adapter {
+    identity: BuildIdentity {
+      game_id: GameId::new("fixture.dependency.events").unwrap(),
+      version: "1".into(),
+      fingerprint: "fixture".into()
+    },
+    drain: drain.clone()
+  });
+  crate::adapters::install_test_factory(
+    Arc::new(Factory(adapter)),
+    ProcessObservation {
+      executable_name: "fixture.exe".into(),
+      architecture: "amd64".into(),
+      fingerprint: None,
+      version_hint: None
+    },
+    AdapterServices::new(
+      crate::plugins::common_api::services().clone(),
+      crate::plugins::session_access(),
+      Arc::new(Ui)
+    ),
+    crate::plugins::session_runtime_access()
+  );
+
+  let mut dependency = mock_candidate("a.events.dependency", 0x1101);
+  dependency.manifest.version = Some(Version::new(1, 0, 0));
+  dependency.version = Some(Version::new(1, 0, 0));
+  require_lifecycle(&mut dependency);
+  dependency.module.entry = EntryAddress(entry as usize);
+  let dependency_id = dependency.session.id;
+  let mut dependent = mock_candidate("z.events.dependent", 0x1102);
+  dependent.manifest.version = Some(Version::new(1, 0, 0));
+  dependent.version = Some(Version::new(1, 0, 0));
+  dependent
+    .manifest
+    .dependencies
+    .insert("a.events.dependency".into(), VersionReq::parse("^1.0").unwrap());
+  dependent
+    .dependencies
+    .insert("a.events.dependency".into(), VersionReq::parse("^1.0").unwrap());
+  require_lifecycle(&mut dependent);
+  dependent.module.entry = EntryAddress(entry as usize);
+  let dependent_id = dependent.session.id;
+  lock_manager().pending.extend([dependent, dependency]);
+  drain.fail.store(dependency_id, Ordering::Release);
+  drain.head.store(1, Ordering::Release);
+
+  draw_lifecycle_frame(&egui::Context::default());
+
+  assert!(drain.calls(dependency_id) > 0);
+  assert_eq!(drain.calls(dependent_id), 0);
+  assert_eq!(
+    lock_manager().plugins["z.events.dependent"].lifecycle,
+    Lifecycle::Disabled
+  );
+}
+
 struct Ui;
 impl andromeda_common::adapters::UiRequestSink for Ui {
   fn request(&self, _: andromeda_common::adapters::UiRequest) {}

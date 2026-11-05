@@ -65,6 +65,7 @@ mod runtime;
 mod scan;
 mod status;
 mod ui;
+mod ui_actions;
 
 pub use commands::{CommandHandle, CommandInvocation, CommandState, Commands};
 pub use host::Host;
@@ -75,8 +76,10 @@ pub use runtime::Runtime;
 pub use scan::{Module, Scan, ScanError};
 pub use status::{Result, Status};
 pub use ui::{Id, UiFrame, UiScope, UiTable, WindowOptions};
+pub use ui_actions::UiActions;
 
 pub use abi::commands::{AnCommandCallback, AnCommandInvocationV1, AnCommandSubscription};
+pub use abi::ui_actions::{AnUiActionFn, AnUiActionsRegisterFn, AnUiActionsV1};
 pub use abi::{AnHeader, AnPluginFrameFn, AnPluginStartFn, AnPluginStopFn, AnStatus};
 
 #[cfg(test)]

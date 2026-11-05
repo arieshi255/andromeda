@@ -1,5 +1,8 @@
 {
   "id": "andromeda.example.rust",
+  "version": "0.1.0",
+  "name": "Rust Example",
+  "description": "Example plugin demonstrating Rust UI, memory access, and signature scanning.",
   "binary": "andromeda_rust_plugin_example.dll",
   "abi_major": 1,
   "required_interfaces": [

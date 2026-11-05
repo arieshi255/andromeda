@@ -8,11 +8,17 @@ mod graphics;
 mod hooks;
 mod host_publication;
 mod internal;
+mod log_history;
 mod platform;
 mod plugins;
 pub(crate) mod settings;
 mod ui;
 mod util;
+
+pub use plugins::repositories::{
+  CatalogReleaseSnapshot, InstallPlanPreview, PlannedRelease, RepositorySnapshot, RepositoryStatus, SelectedVersion,
+  add, cancel_plan, confirm_install, initialize, remove, review_install, snapshot, sync
+};
 
 #[cfg(andromeda_cursor_fixture)]
 mod cursor_fixture;
@@ -72,17 +78,23 @@ pub fn init_logger() -> Result<(), AndromedaError> {
     .truncate(true)
     .open(log_dir.join("Andromeda.log"))?;
 
-  let logger = fern::Dispatch::new().level(log::LevelFilter::Debug);
+  let logger = fern::Dispatch::new().level(log::LevelFilter::Trace);
 
   // Output to stdout and files
   let file_config = fern::Dispatch::new()
+    .level(log::LevelFilter::Debug)
     .format(andromeda_file_logging_format)
     .chain(log_file);
   let stdout_config = fern::Dispatch::new()
+    .level(log::LevelFilter::Debug)
     .format(andromeda_stdout_logging_format)
     .chain(std::io::stdout());
 
-  logger.chain(file_config).chain(stdout_config).apply()?;
+  logger
+    .chain(file_config)
+    .chain(stdout_config)
+    .chain(log_history::output())
+    .apply()?;
 
   Ok(())
 }
@@ -163,6 +175,9 @@ fn inject_andromeda_entrypoint_impl(startup_config: StartupConfig) -> bool {
         let plugin_path = config_path.join("plugins");
         if let Err(error) = std::fs::create_dir_all(&plugin_path) {
           log::error!("Failed to create plugin directory {}: {error}", plugin_path.display());
+        }
+        if let Err(error) = plugins::repositories::initialize(plugin_path.clone()) {
+          log::error!("Failed to initialize plugin repositories: {error}");
         }
         plugins::stage_directory(plugin_path);
       } else {

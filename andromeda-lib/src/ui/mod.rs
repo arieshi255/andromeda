@@ -16,8 +16,17 @@ use crate::graphics::dx11::Dx11RenderResources;
 
 pub(crate) mod control;
 pub(crate) mod input;
+mod log_view;
 pub(crate) mod main_window;
 pub(crate) mod plugin_api;
+pub(crate) mod repository_view;
+mod splash;
+mod theme;
+
+pub(crate) fn draw(context: &Context) {
+  splash::draw(context);
+  main_window::draw(context);
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum FrameCompletion {
@@ -50,6 +59,7 @@ pub(crate) struct UiFrameState {
 impl UiFrameState {
   pub(crate) fn new() -> Self {
     let egui = Context::default();
+    theme::install_fonts(&egui);
     egui.options_mut(|options| options.max_passes = NonZeroUsize::new(1).unwrap());
     Self {
       egui,

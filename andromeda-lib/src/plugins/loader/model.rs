@@ -2,9 +2,9 @@ pub(super) use andromeda_abi::{
   AnHeader, AnHostV1, AnPluginFrameFn, AnPluginStartFn, AnPluginStopFn, AnRuntimeV1, AnStatus
 };
 use andromeda_common::lifecycle::LifecycleSession;
-use serde::Deserialize;
+use semver::{Version, VersionReq};
 pub(super) use std::{
-  collections::{HashMap, VecDeque},
+  collections::{BTreeMap, HashMap, VecDeque},
   ffi::c_void,
   path::PathBuf,
   sync::{
@@ -22,38 +22,7 @@ pub(super) const PE_AMD64_MACHINE: u16 = 0x8664;
 pub(super) const PE32_PLUS_MAGIC: u16 = 0x20b;
 pub(super) const MAX_HOST_STRING: u64 = 64 * 1024;
 
-#[derive(Clone, Debug, Deserialize)]
-pub(super) struct RequiredInterface {
-  pub(super) name: String,
-  pub(super) major: u32,
-  pub(super) min_minor: u32,
-  pub(super) min_size: u32
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub(super) struct GameConstraint {
-  #[serde(default)]
-  pub(super) id: Option<String>,
-  #[serde(default)]
-  pub(super) version: Option<String>,
-  #[serde(default)]
-  pub(super) fingerprint: Option<String>
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub(super) struct PluginManifest {
-  pub(super) id: String,
-  pub(super) binary: PathBuf,
-  pub(super) abi_major: u32,
-  #[serde(default)]
-  pub(super) name: Option<String>,
-  #[serde(default)]
-  pub(super) required_interfaces: Vec<RequiredInterface>,
-  #[serde(default)]
-  pub(super) games: Option<Vec<GameConstraint>>,
-  #[serde(default)]
-  pub(super) fingerprint: Option<String>
-}
+pub(super) use crate::plugins::packages::{GameConstraint, PluginManifest, RequiredInterface};
 
 pub(super) struct LoadedModule {
   // HMODULE is retained as an integer because the manager is moved between the
@@ -92,7 +61,9 @@ pub(super) struct LoadedCandidate {
   pub(super) manifest: PluginManifest,
   pub(super) module: LoadedModule,
   pub(super) session: Arc<Session>,
-  pub(super) inventory_key: String
+  pub(super) inventory_key: String,
+  pub(super) version: Option<Version>,
+  pub(super) dependencies: BTreeMap<String, VersionReq>
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -115,6 +86,8 @@ pub(super) struct PluginDescriptor {
 
 pub(super) struct PluginRecord {
   pub(super) id: String,
+  pub(super) version: Option<Version>,
+  pub(super) dependencies: BTreeMap<String, VersionReq>,
   pub(super) inventory_key: String,
   pub(super) module: LoadedModule,
   pub(super) session: Arc<Session>,
@@ -124,14 +97,26 @@ pub(super) struct PluginRecord {
   pub(super) stop_calls: u32,
   pub(super) restart_required: bool,
   pub(super) detail: Option<String>,
-  pub(super) inventory_state: Option<PluginState>
+  pub(super) inventory_state: Option<PluginState>,
+  pub(super) has_main_ui: bool,
+  pub(super) has_config_ui: bool
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum UiAction {
+  Main,
+  Config
 }
 
 pub(super) struct Manager {
   pub(super) pending: VecDeque<LoadedCandidate>,
   pub(super) plugins: HashMap<String, PluginRecord>,
+  /// Metadata failures are retained separately from resident records so a
+  /// plugin whose DLL could not be loaded still blocks its dependents.
+  pub(super) blocked_plugins: HashMap<String, String>,
   pub(super) inventory: HashMap<String, PluginView>,
   pub(super) disable_requests: VecDeque<String>,
+  pub(super) ui_requests: VecDeque<(String, UiAction)>,
   pub(super) render_owner: Option<ThreadId>,
   pub(super) restart_notice_pending: bool,
   pub(super) render_owner_restart_latched: bool
@@ -142,8 +127,10 @@ impl Manager {
     Self {
       pending: VecDeque::new(),
       plugins: HashMap::new(),
+      blocked_plugins: HashMap::new(),
       inventory: HashMap::new(),
       disable_requests: VecDeque::new(),
+      ui_requests: VecDeque::new(),
       render_owner: None,
       restart_notice_pending: false,
       render_owner_restart_latched: false
@@ -195,6 +182,7 @@ impl Session {
       );
     }
     self.close_adapter_events();
+    crate::plugins::loader::ui_actions::service(crate::plugins::session_access()).close_session(self.id);
     self.lifecycle.revoke();
     crate::plugins::common_api::revoke_session(self.id);
   }
@@ -249,7 +237,9 @@ impl Session {
   }
 
   pub(super) fn session_quiescent(&self) -> bool {
-    self.adapter_quiescent() && self.message_quiescent()
+    self.adapter_quiescent() &&
+      self.message_quiescent() &&
+      crate::plugins::loader::ui_actions::service(crate::plugins::session_access()).session_quiescent(self.id)
   }
 
   pub(super) fn bind_owner(&self, owner: ThreadId) {

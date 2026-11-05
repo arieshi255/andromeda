@@ -9,11 +9,13 @@ mod interfaces;
 mod model;
 mod native_loader;
 mod policy;
+mod presentation;
 mod session;
+mod ui_actions;
 
 pub use catalog::installed_plugins;
 pub(crate) use catalog::notify_render_owner_change;
-pub use discovery::{request_disable, stage_directory};
+pub use discovery::{request_disable, request_open_config_ui, request_open_main_ui, stage_directory};
 pub use dispatch::draw_plugins;
 #[cfg(test)]
 pub(crate) use dispatch::initialize_test_host;
@@ -23,6 +25,7 @@ pub(crate) use session::{
   close_plugin_messages, install_plugin_message_policy, install_plugin_messages, plugin_messages_interface_publication,
   plugin_messages_service
 };
+pub(crate) use ui_actions::interface_publication as ui_actions_interface_publication;
 
 #[cfg(test)]
 mod tests;

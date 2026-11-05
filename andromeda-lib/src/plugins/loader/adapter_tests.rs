@@ -355,6 +355,8 @@ fn selected_fixture_adapter_publishes_and_revokes_a_real_plugin_interface() {
       binary: PathBuf::from("fixture.dll"),
       abi_major: ABI_MAJOR,
       name: None,
+      description: None,
+      logo: None,
       required_interfaces: vec![RequiredInterface {
         name: String::from("fixture.sandbox.table"),
         major: 7,
@@ -362,18 +364,23 @@ fn selected_fixture_adapter_publishes_and_revokes_a_real_plugin_interface() {
         min_size: size_of::<AnHeader>() as u32
       }],
       games: Some(vec![GameConstraint {
+        name: None,
         id: Some(String::from("fixture.sandbox")),
         version: Some(String::from("season-blue")),
         fingerprint: Some(String::from("fixture-digest"))
       }]),
-      fingerprint: None
+      fingerprint: None,
+      version: None,
+      dependencies: std::collections::BTreeMap::new()
     },
     module: LoadedModule {
       _handle: 0x77,
       entry: EntryAddress(mock_entry as usize)
     },
     session: create_session().expect("session creation"),
-    inventory_key: format!("test:{id}")
+    inventory_key: format!("test:{id}"),
+    version: None,
+    dependencies: std::collections::BTreeMap::new()
   };
   activate_candidate(candidate);
   assert_eq!(lock_manager().plugins.get(&id).unwrap().lifecycle, Lifecycle::Active);
@@ -399,6 +406,7 @@ fn selected_fixture_adapter_publishes_and_revokes_a_real_plugin_interface() {
     let wrong_id = format!("fixture.plugin.{suffix}.{}", NEXT_SESSION_ID.load(Ordering::Relaxed));
     let mut wrong = mock_candidate(&wrong_id, 0x79);
     wrong.manifest.games = Some(vec![GameConstraint {
+      name: None,
       id: requirement.0.map(str::to_owned),
       version: requirement.1.map(str::to_owned),
       fingerprint: requirement.2.map(str::to_owned)

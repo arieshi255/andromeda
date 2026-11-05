@@ -1,3 +1,4 @@
+use andromeda_abi::ui_actions::AnUiActionFn;
 use andromeda_abi::{
   ABI_MAJOR, ABI_MINOR, AN_OK, AN_STATUS_BUFFER_TOO_SMALL, AN_STATUS_FAULT, AN_STATUS_NOT_READY, AN_STATUS_VERSION,
   AnHeader, AnHostV1, AnPluginV1, AnStatus
@@ -9,16 +10,31 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::host::Host;
 use crate::interface::checked_table_header;
-use crate::status::{Result, Status, invalid};
+use crate::status::{Result, Status, invalid, unsupported};
 use crate::ui::UiFrame;
 
 /// A plugin implemented entirely in Rust but exported only through the C ABI.
 pub trait Plugin: Default + 'static {
+  /// Opt-in capability flags. Hosts that predate `ui.actions` simply leave
+  /// these capabilities unavailable.
+  const HAS_MAIN_UI: bool = false;
+  const HAS_CONFIG_UI: bool = false;
+
   fn start(&mut self, _host: &Host<'_>) -> Result<()> {
     Ok(())
   }
 
   fn frame(&mut self, ui: &mut UiFrame<'_>) -> Result<()>;
+
+  /// Opens the plugin-owned main window. The default is an absent capability.
+  fn open_main_ui(&mut self, _ui: &mut UiFrame<'_>) -> Result<()> {
+    Err(unsupported())
+  }
+
+  /// Opens the plugin-owned configuration window. The default is an absent capability.
+  fn open_config_ui(&mut self, _ui: &mut UiFrame<'_>) -> Result<()> {
+    Err(unsupported())
+  }
 
   fn stop(&mut self, _reason: u32) -> Result<()> {
     Ok(())
@@ -99,7 +115,69 @@ unsafe extern "C" fn start_callback<P: Plugin>(context: *mut c_void, host: *cons
     let slot = unsafe { &mut *(context.cast::<PluginSlot<P>>()) };
     let host = unsafe { Host::from_raw(host) }?;
     slot.host = host.ptr;
-    slot.plugin.start(&host)
+    slot.plugin.start(&host)?;
+    if P::HAS_MAIN_UI || P::HAS_CONFIG_UI {
+      match host.ui_actions() {
+        Ok(actions) => unsafe {
+          actions.register_raw(
+            P::HAS_MAIN_UI.then_some(main_action_callback::<P> as AnUiActionFn),
+            P::HAS_CONFIG_UI.then_some(config_action_callback::<P> as AnUiActionFn),
+            context
+          )
+        },
+        Err(status)
+          if status.raw() == andromeda_abi::AN_STATUS_NOT_FOUND ||
+            status.raw() == andromeda_abi::AN_STATUS_UNSUPPORTED =>
+        {
+          Ok(())
+        }
+        Err(status) => Err(status)
+      }
+    } else {
+      Ok(())
+    }
+  }));
+  match result {
+    Ok(Ok(())) => AN_OK,
+    Ok(Err(status)) => status.raw(),
+    Err(_) => AN_STATUS_FAULT
+  }
+}
+
+unsafe extern "C" fn main_action_callback<P: Plugin>(
+  frame_token: u64,
+  scope_token: u64,
+  user: *mut c_void
+) -> AnStatus {
+  action_callback::<P>(user, frame_token, scope_token, |plugin, ui| plugin.open_main_ui(ui))
+}
+
+unsafe extern "C" fn config_action_callback<P: Plugin>(
+  frame_token: u64,
+  scope_token: u64,
+  user: *mut c_void
+) -> AnStatus {
+  action_callback::<P>(user, frame_token, scope_token, |plugin, ui| plugin.open_config_ui(ui))
+}
+
+fn action_callback<P: Plugin>(
+  user: *mut c_void,
+  frame_token: u64,
+  scope_token: u64,
+  callback: impl FnOnce(&mut P, &mut UiFrame<'_>) -> Result<()>
+) -> AnStatus {
+  let result = catch_unwind(AssertUnwindSafe(|| {
+    if user.is_null() {
+      return Err(invalid());
+    }
+    let slot = unsafe { &mut *(user.cast::<PluginSlot<P>>()) };
+    if slot.host.is_null() {
+      return Err(Status(AN_STATUS_NOT_READY));
+    }
+    let host = unsafe { Host::from_raw(slot.host) }?;
+    let ui = host.ui()?;
+    let mut frame = ui.frame(frame_token, scope_token);
+    callback(&mut slot.plugin, &mut frame)
   }));
   match result {
     Ok(Ok(())) => AN_OK,

@@ -1,5 +1,8 @@
 {
   "id": "andromeda.example.ffxiv-clock",
+  "version": "0.1.0",
+  "name": "FFXIV Clock",
+  "description": "An in-game clock overlay for Final Fantasy XIV.",
   "binary": "andromeda_ffxiv_clock.dll",
   "abi_major": 1,
   "required_interfaces": [

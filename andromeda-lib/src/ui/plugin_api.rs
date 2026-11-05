@@ -275,14 +275,13 @@ impl Drop for ScopeGuard {
     REGISTRY.with(|registry| {
       let mut registry = registry.borrow_mut();
       registry.entries.retain(|(token, _)| *token != self.token);
-      if let Some(parent) = self.parent {
-        if let Some((_, entry)) = registry
+      if let Some(parent) = self.parent &&
+        let Some((_, entry)) = registry
           .entries
           .iter_mut()
           .find(|(token, entry)| *token == parent && entry.frame == self.frame)
-        {
-          entry.active = true;
-        }
+      {
+        entry.active = true;
       }
     });
   }
@@ -413,18 +412,20 @@ unsafe fn panel_impl(
   body: Option<AnUiScopeFn>,
   user: *mut c_void
 ) -> AnStatus {
-  panel_impl_ex(
-    frame,
-    scope,
-    raw_id,
-    raw_title,
-    0,
-    std::ptr::null_mut(),
-    body,
-    user,
-    None,
-    std::ptr::null_mut()
-  )
+  unsafe {
+    panel_impl_ex(
+      frame,
+      scope,
+      raw_id,
+      raw_title,
+      0,
+      std::ptr::null_mut(),
+      body,
+      user,
+      None,
+      std::ptr::null_mut()
+    )
+  }
 }
 
 unsafe fn panel_impl_ex(
@@ -531,10 +532,10 @@ unsafe fn panel_impl_ex(
   let mut status = result.unwrap_or(AN_STATUS_FAULT);
 
   if is_open.is_null() {
-    if let Err(sync_status) = legacy_window_state(context, parent.session, &window_path, Some(open)) {
-      if status == AN_OK {
-        status = sync_status;
-      }
+    if let Err(sync_status) = legacy_window_state(context, parent.session, &window_path, Some(open)) &&
+      status == AN_OK
+    {
+      status = sync_status;
     }
   } else {
     // Synchronize the caller-owned state before any close notification, including
@@ -885,7 +886,7 @@ mod tests {
     let mut input = input;
     input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
     input.time = Some(1.0);
-    context.run(input, |ctx| {
+    let _ = context.run(input, |ctx| {
       with_scope(ctx, 44, |frame, root| {
         let title = AnStr {
           ptr: b"Panel".as_ptr(),
@@ -903,7 +904,7 @@ mod tests {
     let mut input = input;
     input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
     input.time = Some(1.0);
-    context.run(input, |ctx| {
+    let _ = context.run(input, |ctx| {
       with_scope(ctx, 45, |frame, root| {
         let title = AnStr {
           ptr: b"Panel".as_ptr(),

@@ -45,6 +45,10 @@ pub(super) fn update_inventory_from_record(record: &PluginRecord) {
     record.detail.clone(),
     Some(record.module._handle != 0)
   );
+  if let Some(view) = lock_manager().inventory.get_mut(&record.inventory_key) {
+    view.has_main_ui = record.has_main_ui;
+    view.has_config_ui = record.has_config_ui;
+  }
 }
 
 pub(crate) fn notify_render_owner_change(previous: ThreadId, replacement: ThreadId) {

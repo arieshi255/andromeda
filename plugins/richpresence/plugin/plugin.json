@@ -1,5 +1,6 @@
 {
   "id": "andromeda.richpresence",
+  "version": "0.1.0",
   "binary": "andromeda_richpresence.dll",
   "abi_major": 1,
   "required_interfaces": [

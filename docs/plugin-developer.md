@@ -29,6 +29,8 @@ The source of truth for the C surface is
 [`andromeda.h`](../andromeda-abi/include/andromeda.h),
 [`andromeda_commands.h`](../andromeda-abi/include/andromeda_commands.h), and
 [`andromeda_lifecycle.h`](../andromeda-abi/include/andromeda_lifecycle.h).
+The optional render-owner action service is declared in
+[`andromeda_ui_actions.h`](../andromeda-abi/include/andromeda_ui_actions.h).
 The canonical Rust wrappers are in
 [`andromeda-sdk`](../andromeda-sdk/src/lib.rs) and the dependency-free ABI is
 in [`andromeda-abi`](../andromeda-abi/src/lib.rs). The checked-in C consumer
@@ -38,19 +40,63 @@ and the Rust plugin's command registration is in
 
 ## Quickstart manifest
 
-The loader expects a flat plugin directory. Copy the built DLL and a manifest
-next to it; `binary` is relative to that directory. This generic manifest does
+Repository packages contain a root `plugin.json` and their DLLs/assets. The
+runtime installs each package into `Andromeda/plugins/<id>/<version>/`; `binary`
+and `logo` are relative to that version directory. This generic manifest does
 not request a game adapter:
 
 ```json
 {
   "id": "com.example.hello",
+  "version": "1.0.0",
   "name": "Hello plugin",
+  "description": "A short description shown in the installed plugin list.",
   "binary": "hello.dll",
   "abi_major": 1,
-  "required_interfaces": []
+  "required_interfaces": [],
+  "dependencies": {}
 }
 ```
+
+`name` and `description` are optional presentation metadata. The host displays
+the description independently of load errors; error details are available on
+the plugin card's tooltip. Older manifests still load and use a readable name
+derived from the ID, with the full ID in the description slot. Open and settings
+buttons are enabled only when the loaded plugin registers those UI actions.
+
+`version` is a semantic version (`major.minor.patch`), separate from `abi_major`.
+Declare hard plugin dependencies with a map such as
+`"dependencies": {"com.example.core": "^1.0.0"}`. Dependencies are resolved and
+installed together, and must be Active before the dependent's entry/start runs.
+See [repositories and versioned packages](plugin-repositories.md) for the JSON
+index format, ZIP layout, hosting, update policy, and controlled verification.
+
+Legacy flat manifests remain readable for local development and existing
+fixtures. A missing version cannot satisfy a versioned dependency, and an
+existing flat plugin ID blocks a managed install rather than being overwritten.
+
+### Plugin logos and supported games
+
+Set `"logo": "assets/hello.png"` to ship a logo with your plugin. Paths are relative
+to the version directory, just like `binary`; package the image at that path.
+Use PNG (recommended for transparency) or JPEG, at most 512 × 512 pixels and
+4 MiB. The Windows image decoder reads the first frame once during discovery;
+the UI preserves its aspect ratio. Absent, missing, invalid, or out-of-directory
+logos fall back to the first letter of the plugin's display name without blocking
+plugin loading. Restart to pick up artwork changes.
+
+Cards show the manifest's existing `games` constraints. Each entry can include
+an optional display `name`, falling back to its `id`:
+
+```json
+"games": [{ "id": "game.ffxiv", "name": "Final Fantasy XIV" }]
+```
+
+Multiple games and declared versions are displayed together. The optional name
+is presentation-only; IDs, versions, and fingerprints still govern compatibility.
+Omitted or empty `games` lists display **Game independent** (or **Game-specific
+build** when a top-level fingerprint is present). These labels describe declared
+support, not a successful compatibility check; load status is shown separately.
 
 The exported entry is `andromeda_plugin_entry`; it negotiates the versioned
 `AnPluginV1` descriptor. A plugin is trusted native code inside the host process:
@@ -166,6 +212,23 @@ provide a `Host`, so it is incorrect to invent a stop-time `Host::commands()`
 call or to assume that dropping `CommandHandle` unregisters anything. The
 checked-in example registers `rust-open` during `start`; its complete behavior
 is linked above and should be kept synchronized with the SDK.
+
+## Opening plugin-owned windows
+
+`ui.actions` is an optional capability independent of `ui.immediate`. A Rust
+plugin opts in explicitly with `Plugin::HAS_MAIN_UI` and/or
+`Plugin::HAS_CONFIG_UI`, then implements `open_main_ui` and/or
+`open_config_ui`. The SDK registers its trampolines during `start`; old hosts
+that do not publish `ui.actions` continue without action capabilities. The
+callbacks run on the render owner immediately before that plugin's normal frame
+callback and receive a frame-scoped `UiFrame`. Window open state remains
+plugin-owned.
+
+Native consumers query `ui.actions` and call `register_actions` with either
+callback or both and plugin-owned userdata. The host never frees userdata and
+closes callback admission before stop, revocation, or quarantine. Host-side
+`request_open_main_ui(id)` and `request_open_config_ui(id)` target one active
+plugin, coalesce duplicate requests, and dispatch on the next render pass.
 
 ## Lifecycle, threads, and residency
 

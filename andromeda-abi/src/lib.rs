@@ -37,6 +37,7 @@ pub mod native;
 pub mod notifications;
 pub mod object_lifecycle;
 pub mod plugin_messages;
+pub mod ui_actions;
 
 pub const ABI_MAJOR: u32 = 1;
 pub const ABI_MINOR: u32 = 0;

@@ -201,6 +201,14 @@ fn create_session_inner(
     owner: Mutex::new(None)
   });
   lock_sessions().insert(session.context_addr, session.clone());
+  if let Err(status) =
+    crate::plugins::loader::ui_actions::service(crate::plugins::session_access()).bind_session(&session)
+  {
+    lock_sessions().remove(&session.context_addr);
+    session.close_adapter_events();
+    session.lifecycle.revoke();
+    return Err(status);
+  }
   if let Some((plugin_id, manifest_path, binary_path, route_capabilities)) = binding {
     if let Some(service) = plugin_messages_service() {
       let identity = SessionIdentity {
