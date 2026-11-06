@@ -9,6 +9,7 @@ internal static class RegressionTests
     public static void Run(bool includeCachedIntegration = false)
     {
         RustCheckConfiguration();
+        SourceDefaultConstructorRegressionTests.Run();
         var globalCompilation = CSharpCompilation.Create("global-layout-name",
             syntaxTrees: [CSharpSyntaxTree.ParseText("struct GlobalLayoutFixture { public int Value; }")]);
         var globalType = globalCompilation.Assembly.GlobalNamespace.GetTypeMembers("GlobalLayoutFixture").Single();
@@ -86,6 +87,9 @@ internal static class RegressionTests
         DelegateMappingIndexFixture();
         InheritedBaseStorageFixture();
         PinnedCallbackCompatibilityFixture();
+        SourceAliasRegressionTests.Run();
+        SourceConstantRegressionTests.Run();
+        SourceValueMathRegressionTests.Run();
         CandidateBindingMetadataEmitter.RunRegressionTests();
         CApiEmitter.RunRegressionTests();
         HookBindingEmitter.RunRegressionTests();

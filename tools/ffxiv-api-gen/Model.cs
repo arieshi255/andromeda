@@ -17,6 +17,8 @@ public sealed class IrDocument
     public List<SourceInventory> Sources { get; init; } = [];
     public List<TypeRecord> Types { get; init; } = [];
     public List<MemberRecord> Members { get; init; } = [];
+    [JsonIgnore] public HashSet<string> VerifiedDefaultConstructors { get; } = new(StringComparer.Ordinal);
+    [JsonIgnore] internal Dictionary<string, ValueMathPlan> VerifiedValueMath { get; } = new(StringComparer.Ordinal);
     public List<UnsupportedRecord> Unsupported { get; init; } = [];
     public List<ClosedGenericLayoutRecord> ClosedGenericLayouts { get; init; } = [];
     public List<NativeHelperBody> NativeHelperBodies { get; init; } = [];

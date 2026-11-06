@@ -257,7 +257,7 @@ public static class RustEmitter
         var emittedFields = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         int emittedTypes = 0;
         diagnostics?.Start("readiness");
-        Dictionary<string, string?> readiness = ComputeReadiness(infos, typeIndex, membersByOwner, plannedOwnerIds, diagnostics);
+        Dictionary<string, string?> readiness = ComputeReadiness(infos, typeIndex, membersByOwner, allTypesById, narrowSourceViews, plannedOwnerIds, diagnostics);
         diagnostics?.End("readiness", new { entries = readiness.Count });
         diagnostics?.Start("type-emission");
         int emissionIndex = 0;
@@ -436,7 +436,7 @@ public static class RustEmitter
         };
     }
 
-    private static Dictionary<string, string?> ComputeReadiness(IReadOnlyDictionary<string, RustTypeInfo> infos, IReadOnlyDictionary<string, RustTypeInfo> bySignature, IReadOnlyDictionary<string, List<MemberRecord>> membersByOwner, IReadOnlySet<string>? plannedOwnerIds, GeneratorDiagnostics? diagnostics)
+    private static Dictionary<string, string?> ComputeReadiness(IReadOnlyDictionary<string, RustTypeInfo> infos, IReadOnlyDictionary<string, RustTypeInfo> bySignature, IReadOnlyDictionary<string, List<MemberRecord>> membersByOwner, IReadOnlyDictionary<string, TypeRecord> allTypesById, bool narrowSourceViews, IReadOnlySet<string>? plannedOwnerIds, GeneratorDiagnostics? diagnostics)
     {
         var result = new Dictionary<string, string?>(StringComparer.Ordinal);
         var active = new HashSet<string>(StringComparer.Ordinal);
@@ -451,6 +451,9 @@ public static class RustEmitter
             if (info.Record.Kind is "struct" && info.Record.Alignment is not > 0 && !info.SourceLayoutView) reason ??= "alignment-not-observed";
             if (info.Record.Kind == "enum" && RustLowering.Primitive(info.Record.EnumUnderlyingType) is not ("u8" or "i8" or "u16" or "i16" or "u32" or "i32" or "u64" or "i64")) reason ??= "unsupported-enum-underlying";
             IEnumerable<DependencyEdgeRecord> storageEdges = info.Record.DependencyEdges.Where(static edge => edge.Kind == "by-value").Concat(info.Record.Inheritance.Select(edge => new DependencyEdgeRecord { Kind = "by-value", TargetId = edge.BaseTypeId, TypeDisplay = edge.BaseTypeId, Shape = "base" }));
+            SourceLayoutViews.Plan? viewPlan = null;
+            if (info.SourceLayoutView && SourceLayoutViews.TryCreate(info.Record, bySignature, membersByOwner, allTypesById, narrowSourceViews, out SourceLayoutViews.Plan plan, out _))
+                viewPlan = plan;
             foreach (DependencyEdgeRecord edge in storageEdges)
             {
                 // A direct by-value self edge cannot be a valid CLR/native field
@@ -459,6 +462,11 @@ public static class RustEmitter
                 // object storage evidence.
                 if (edge.TargetId == info.Record.Id) continue;
                 if (!infos.TryGetValue(edge.TargetId, out RustTypeInfo? target)) continue;
+                // A bounded source view has no by-value Rust storage. A raw
+                // slice accessor does not require the unknown nested type to
+                // compile. Retain dependencies for every typed projection that
+                // actually names the nested Rust type or its byte transport.
+                if (viewPlan is not null && !viewPlan.Fields.Any(field => field.Typed && field.RustType is string rust && rust.Contains(target.RustPath, StringComparison.Ordinal))) continue;
                 if (target.Record.Kind is not ("struct" or "enum")) { reason ??= "by-value-target-not-native-storage"; continue; }
                 if (target.Record.Kind == "struct" && !target.SourceLayoutView && (target.Record.EffectiveSize is null || target.Record.Alignment is not > 0)) { reason ??= "by-value-target-layout-evidence-missing"; continue; }
                 string? targetReason = Visit(target);
@@ -848,6 +856,8 @@ public static class RustEmitter
     private static int EmitBindingsAndCoverage(IrDocument ir, IReadOnlyDictionary<string, RustTypeInfo> infos, IReadOnlyDictionary<string, RustTypeInfo> types, IReadOnlyDictionary<string, TypeRecord> typeRecords, IReadOnlyDictionary<string, List<MemberRecord>> membersByOwner, IReadOnlyDictionary<string, HashSet<string>> emittedFields, IReadOnlyDictionary<string, string?> readiness, IReadOnlyDictionary<string, NamespaceNode> roots, List<CoverageRecord> coverage, string? helperMapPath, IReadOnlySet<string>? plannedOwnerIds, IReadOnlySet<string>? selectedCallableIds, string? bindingModule, GeneratorDiagnostics? diagnostics)
     {
         var helperMap = LoadHelperMap(helperMapPath);
+        var semanticBodies = ir.NativeHelperBodies.ToDictionary(static body => body.MemberId, StringComparer.Ordinal);
+        var memberIndex = ir.Members.ToDictionary(static item => item.Id, StringComparer.Ordinal);
         IReadOnlyDictionary<string, string> rustPaths = infos.ToDictionary(pair => pair.Key, pair => pair.Value.RustPath, StringComparer.Ordinal);
         AbiProjectionContext abiProjection = AbiProjection.For(typeRecords, rustPaths, membersByOwner);
         int emitted = 0;
@@ -867,6 +877,13 @@ public static class RustEmitter
             if (member.Kind == "Field")
             {
                 if (member.ConstantValue is not null && owner.Record.Kind == "enum") { status = "emitted-constant"; reason = "emitted-in-enum-impl"; emitted++; }
+                else if (member.ConstantValue is not null && owner.Emitted && SourceConstantEmitter.TryEmit(member, owner.Record, owner, memberIndex, out string constantCode, out _))
+                {
+                    if (roots.TryGetValue(owner.Domain, out NamespaceNode? root)) AddDefinition(root, owner.ModulePath, SourceFileName(owner.Record), constantCode);
+                    status = "emitted-constant";
+                    reason = "source-associated-constant";
+                    emitted++;
+                }
                 else if (member.IsStatic || member.ConstantValue is not null) { status = member.ConstantValue is not null ? "native-constant" : "native-static"; reason = "excluded-from-object-storage"; }
                 else if (owner.Emitted && owner.SourceLayoutView && emittedFields.TryGetValue(owner.Record.Id, out HashSet<string>? knownFields) && !knownFields.Contains(member.Name)) { status = "rejected"; reason = "source-field-raw-byte-pending"; }
                 else if (owner.Emitted) { status = "emitted"; emitted++; }
@@ -887,10 +904,58 @@ public static class RustEmitter
                     status = "callable-emitted"; emitted++;
                 }
             }
+            else if (SourceBitfieldAccessorEmitter.TryEmit(member, owner, memberIndex, out string bitfieldCode))
+            {
+                if (roots.TryGetValue(owner.Domain, out NamespaceNode? root)) AddDefinition(root, owner.ModulePath, SourceFileName(owner.Record), bitfieldCode);
+                status = "emitted"; reason = "source-bitfield-accessor"; emitted++;
+            }
+            else if (SourcePropertyEmitter.TryEmit(member, owner, memberIndex, semanticBodies, out string propertyCode))
+            {
+                if (roots.TryGetValue(owner.Domain, out NamespaceNode? root)) AddDefinition(root, owner.ModulePath, SourceFileName(owner.Record), propertyCode);
+                status = "emitted"; reason = "source-property-projection"; emitted++;
+            }
             else if (member.BodySha256.Length != 0)
             {
-                status = helperMap.TryGetValue(member.Id, out string? hash) && hash == member.BodySha256 ? "rejected" : "rejected";
-                reason = hash is null ? "helper-body-map-missing" : hash != member.BodySha256 ? "helper-body-hash-mismatch" : "helper-body-implementation-not-emitted";
+                bool aliasEmitted = false;
+                if (owner.Emitted && semanticBodies.TryGetValue(member.Id, out NativeHelperBody? body))
+                {
+                    bool isAlias = SourceAliasEmitter.TryEmit(member, body, owner.Record, owner, memberIndex, out string aliasCode, out _);
+                    bool isBitmask = !isAlias && SourceBitmaskEmitter.TryEmit(member, body, owner, memberIndex, out aliasCode);
+                    bool isInteger = !isAlias && !isBitmask && SourceIntegerGetterEmitter.TryEmit(member, body, owner, memberIndex, out aliasCode);
+                    bool isSetter = !isAlias && !isBitmask && !isInteger && SourceIntegerSetterEmitter.TryEmit(member, body, owner, memberIndex, out aliasCode);
+                    if (isAlias || isBitmask || isInteger || isSetter || SourceFloatGetterEmitter.TryEmit(member, body, owner, memberIndex, out aliasCode))
+                    {
+                        if (roots.TryGetValue(owner.Domain, out NamespaceNode? root)) AddDefinition(root, owner.ModulePath, SourceFileName(owner.Record), aliasCode);
+                        status = "emitted";
+                        reason = isAlias ? "exact-source-field-alias" : isBitmask ? "exact-source-bitmask-predicate" :
+                            isInteger ? member.Kind == "Method" ? "exact-source-integer-method" : "exact-source-integer-getter" : isSetter ? "exact-source-integer-setter" : "exact-source-float-getter";
+                        emitted++;
+                        aliasEmitted = true;
+                    }
+                }
+                if (!aliasEmitted)
+                {
+                    if (SourceValueMath.TryEmit(member, owner, ir, out string valueCode))
+                    {
+                        if (roots.TryGetValue(owner.Domain, out NamespaceNode? root)) AddDefinition(root, owner.ModulePath, SourceFileName(owner.Record), valueCode);
+                        status = "emitted"; reason = "source-value-math-helper"; emitted++;
+                    }
+                    else
+                    {
+                        status = "rejected";
+                        reason = helperMap.TryGetValue(member.Id, out string? hash) && hash == member.BodySha256 ? "helper-body-implementation-not-emitted" : hash is null ? "helper-body-map-missing" : "helper-body-hash-mismatch";
+                    }
+                }
+            }
+            else if (ir.VerifiedDefaultConstructors.Contains(member.Id) && SourceDefaultConstructorEmitter.TryEmit(member, owner, out string constructorCode))
+            {
+                if (roots.TryGetValue(owner.Domain, out NamespaceNode? root)) AddDefinition(root, owner.ModulePath, SourceFileName(owner.Record), constructorCode);
+                status = "emitted"; reason = "source-implicit-default-constructor"; emitted++;
+            }
+            else if (SourceValueMath.TryEmit(member, owner, ir, out string valueCode))
+            {
+                if (roots.TryGetValue(owner.Domain, out NamespaceNode? root)) AddDefinition(root, owner.ModulePath, SourceFileName(owner.Record), valueCode);
+                status = "emitted"; reason = "source-value-math-helper"; emitted++;
             }
             else reason = "declaration-has-no-native-binding";
             coverage.Add(MemberCoverage(member, status, reason ?? "", status is "callable-emitted" or "emitted" or "emitted-constant" ? owner.RustPath : null));

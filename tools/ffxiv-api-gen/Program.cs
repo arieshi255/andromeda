@@ -66,6 +66,13 @@ public static class Program
                 diagnostics?.End("ir-deserialization", ir is null ? null : new { types = ir.Types.Count, members = ir.Members.Count, unsupported = ir.Unsupported.Count });
                 if (ir is null || ir.SchemaVersion != IrDocument.CurrentSchema) throw new InvalidOperationException("--ir must contain the current schema");
                 if (!emit) throw new ArgumentException("--ir requires --emit");
+                if (Value(args, "--verify-default-constructors") is string constructorSource)
+                    SourceDefaultConstructorEmitter.Verify(ir, constructorSource);
+                if (Value(args, "--verify-value-math") is string valueSource)
+                {
+                    object report = SourceValueMath.Verify(ir, valueSource, Value(args, "--value-math-reference") ?? throw new ArgumentException("--value-math-reference is required"));
+                    File.WriteAllText(Path.Combine(output, "value-math.json"), JsonSerializer.Serialize(report, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true }));
+                }
                 if (emitLegacyLayoutCandidate)
                 {
                     LegacyLayoutCandidateEmitter.Emit(ir, irInput, output,
