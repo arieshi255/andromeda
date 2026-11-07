@@ -33,6 +33,9 @@ pub(super) struct Session {
 pub(super) struct ModuleLease {
   pub(super) module: HMODULE,
   pub(super) info: AnModuleV1,
+  /// Captured from the loaded PE section table, retained with this generation.
+  /// Missing or malformed .text rejects text scans, without a module fallback.
+  pub(super) text: Option<super::pe::SectionRange>,
   /// The exact OS-native path returned by GetModuleFileNameW while this
   /// lease's image metadata and file hash were captured.  This is deliberately
   /// Rust-only state; it is not part of the plugin ABI.

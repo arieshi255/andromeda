@@ -8,6 +8,46 @@ const REVOKE: u8 = 1;
 const STOP: u8 = 2;
 const DISABLE_CONSENT: u8 = 3;
 
+unsafe extern "C" fn resolved_territory_snapshot(
+  context: *mut c_void,
+  output: *mut AnFfxivPresenceStateV1,
+  capacity: u32
+) -> AnStatus {
+  let status = unsafe { fake_snapshot(context, output, capacity) };
+  if status == AN_OK {
+    // This regression models a publishable ready character, not a transition
+    // whose absent territory intentionally keeps the last presence unchanged.
+    unsafe { (*output).territory_id = 4 };
+  }
+  status
+}
+
+static OVERLAP_PRESENCE: AnFfxivPresenceStateV1Table = AnFfxivPresenceStateV1Table {
+  header: AnHeader {
+    struct_size: size_of::<AnFfxivPresenceStateV1Table>() as u32,
+    major: PRESENCE_STATE_ABI_MAJOR,
+    minor: PRESENCE_STATE_ABI_MINOR
+  },
+  snapshot: Some(resolved_territory_snapshot)
+};
+
+unsafe extern "C" fn overlap_query(
+  context: *mut c_void,
+  name: AnStr,
+  major: u32,
+  minor: u32,
+  minimum_size: u32,
+  output: *mut *const c_void
+) -> AnStatus {
+  let status = unsafe { fake_query(context, name, major, minor, minimum_size, output) };
+  if status == AN_OK &&
+    unsafe { std::slice::from_raw_parts(name.ptr, name.len as usize) } == PRESENCE_STATE_NAMESPACE.as_bytes()
+  {
+    unsafe { *output = (&OVERLAP_PRESENCE as *const AnFfxivPresenceStateV1Table).cast() };
+  }
+  status
+}
+
 #[derive(Clone, Copy)]
 struct Callbacks {
   frame: andromeda_abi::AnPluginFrameFn,
@@ -155,7 +195,7 @@ impl Fixture {
       },
       session_context: core::ptr::null_mut(),
       log: None,
-      query_interface: Some(fake_query)
+      query_interface: Some(overlap_query)
     });
     let mut descriptor = AnPluginV1::default();
     assert_eq!(

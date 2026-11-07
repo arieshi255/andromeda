@@ -19,7 +19,7 @@ pub enum RelativeFollow<'a> {
   }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Signature<'a> {
   bytes: &'a [u8],
   mask: &'a [u8],

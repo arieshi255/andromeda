@@ -751,6 +751,9 @@ unsafe extern "C" fn fake_snapshot(
   state.observation_kind = OBSERVATION_KIND_READY;
   state.observation_provenance = OBSERVATION_PROVENANCE_NATIVE_READY;
   state.known = KNOWN_CHARACTER_NAME |
+    // The positive fixture has an observed empty FC tag. An absent known bit
+    // now correctly remains unknown and cannot satisfy the strict {fc} tag.
+    KNOWN_FREE_COMPANY_TAG |
     KNOWN_TERRITORY |
     KNOWN_LEVEL |
     KNOWN_CURRENT_WORLD |
@@ -911,7 +914,7 @@ static FAKE_DATA: AnFfxivDataV1 = AnFfxivDataV1 {
   header: AnHeader {
     struct_size: size_of::<AnFfxivDataV1>() as u32,
     major: 1,
-    minor: 1
+    minor: andromeda_ffxiv_api::data_abi::FFXIV_DATA_MINOR
   },
   metadata: Some(fake_data_metadata),
   sheet_names: Some(fake_data_sheet_names),
@@ -1271,7 +1274,7 @@ static COPIED_DATA: AnFfxivDataV1 = AnFfxivDataV1 {
   header: AnHeader {
     struct_size: size_of::<AnFfxivDataV1>() as u32,
     major: 1,
-    minor: 1
+    minor: andromeda_ffxiv_api::data_abi::FFXIV_DATA_MINOR
   },
   metadata: Some(copied_metadata),
   sheet_names: Some(fake_data_sheet_names),

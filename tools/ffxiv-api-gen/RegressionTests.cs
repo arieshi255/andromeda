@@ -92,6 +92,7 @@ internal static class RegressionTests
         SourceValueMathRegressionTests.Run();
         CandidateBindingMetadataEmitter.RunRegressionTests();
         CApiEmitter.RunRegressionTests();
+        ReadableBindings.RunRegressionTests();
         HookBindingEmitter.RunRegressionTests();
     }
 

@@ -1,13 +1,13 @@
 use std::{fs, path::Path};
 
 use windows::{
+  core::{PCSTR, PCWSTR},
   Win32::{
     Foundation::HMODULE,
     System::LibraryLoader::{
-      GetProcAddress, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LoadLibraryExW
+      GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR
     }
-  },
-  core::{PCSTR, PCWSTR}
+  }
 };
 
 use super::model::*;

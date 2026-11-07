@@ -1225,6 +1225,17 @@ mod tests {
       reducer.reduce(&config, &snapshot, 103),
       Policy::Clear(ClearReason::HiddenCutscene)
     );
+    snapshot.status.watching_cutscene = Field::unknown(UnknownReason::Unavailable);
+    assert_eq!(
+      reducer.reduce_upstream(&config, &snapshot, 103),
+      Policy::Clear(ClearReason::UnknownSnapshot)
+    );
+    config.hide_in_cutscene = false;
+    assert_eq!(
+      reducer.reduce_upstream(&config, &snapshot, 103),
+      Policy::Clear(ClearReason::UnknownSnapshot)
+    );
+    assert!(matches!(snapshot.status.watching_cutscene, Field::Unknown(_)));
   }
 
   #[test]

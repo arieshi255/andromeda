@@ -14,6 +14,14 @@ use crate::native_runtime::FfxivNativeRuntime;
 pub(crate) const FFXIV_NOTIFICATION_NAMESPACE: u32 = 0x4658_4956;
 pub(crate) const FFXIV_NOTIFICATION_KIND_DUTY_READY: u32 = 2;
 
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum InstallOutcome {
+  Absent,
+  Installed,
+  Local(String),
+  Global(String)
+}
+
 const PACKET_SIZE: usize = 0x28;
 const QUEUE_STATE_OFFSET: usize = 0;
 const CONTENT_FINDER_CONDITION_ID_OFFSET: usize = 0x1c;
@@ -49,7 +57,9 @@ fn notification_kind() -> AnNotificationKindV1 {
 #[cfg(all(target_arch = "x86_64", target_os = "windows"))]
 mod native {
   use super::*;
-  use andromeda_common::services::{HookAccess, InstalledHook, MinHookBackend, PublishError, install_binding};
+  use andromeda_common::services::{
+    HookAccess, InstallError, InstalledHook, MinHookBackend, PublishError, install_binding
+  };
   use andromeda_ffxiv_api::native::{
     binding_metadata::Binding_f619f72999f5, client::game::network::ContentsFinderNotificationPacket,
     hook_bindings::client::network::packet_dispatcher::Binding_f619f72999f5Fn
@@ -66,29 +76,33 @@ mod native {
     runtime: Arc<FfxivNativeRuntime<'static>>,
     service: Arc<NotificationService>,
     group: HookGroup
-  ) -> Result<bool, String> {
+  ) -> InstallOutcome {
     let registrations = REGISTRATIONS.get_or_init(|| Mutex::new(Vec::new()));
     {
-      let current = registrations
-        .lock()
-        .map_err(|_| String::from("FFXIV duty-ready registry was poisoned"))?;
+      let current = match registrations.lock() {
+        Ok(current) => current,
+        Err(_) => return InstallOutcome::Global(String::from("FFXIV duty-ready registry was poisoned"))
+      };
       if current.iter().any(|registration| !registration.group.is_cancelled()) {
-        return Ok(false);
+        return InstallOutcome::Local(String::from("a live FFXIV duty-ready route is already installed"));
       }
       if !current.is_empty() {
-        return Err(String::from(
+        return InstallOutcome::Global(String::from(
           "a failed-resident FFXIV duty-ready registration blocks replacement"
         ));
       }
     }
 
-    let context = runtime
-      .context()
-      .map_err(|error| format!("FFXIV duty-ready runtime context is inactive: {error:?}"))?;
+    let context = match runtime.context() {
+      Ok(context) => context,
+      Err(error) => return InstallOutcome::Global(format!("FFXIV duty-ready runtime context is inactive: {error:?}"))
+    };
     let prepared = match context.prepare_hook::<Binding_f619f72999f5>(None) {
       Ok(prepared) => prepared,
-      Err(ContextError::Binding(BindingError::MissingProfileEntry | BindingError::MissingEntry)) => return Ok(false),
-      Err(error) => return Err(format!("FFXIV duty-ready hook preparation failed: {error:?}"))
+      Err(ContextError::Binding(BindingError::MissingProfileEntry | BindingError::MissingEntry)) => {
+        return InstallOutcome::Absent;
+      }
+      Err(error) => return InstallOutcome::Global(format!("FFXIV duty-ready hook preparation failed: {error:?}"))
     };
     let registration = Arc::new(DutyRegistration {
       group: group.clone(),
@@ -147,25 +161,41 @@ mod native {
     };
     match installed {
       Ok(installed) => {
-        registration
-          .installed
-          .set(installed)
-          .map_err(|_| String::from("FFXIV duty-ready hook owner was already published"))?;
+        if registration.installed.set(installed).is_err() {
+          return InstallOutcome::Global(String::from("FFXIV duty-ready hook owner was already published"));
+        }
         if registration.group.is_cancelled() {
           if let Some(installed) = registration.installed.get() {
-            let _ = installed.teardown();
+            installed.cancel();
           }
-          return Err(String::from("FFXIV duty-ready hook was cancelled during enable"));
+          return InstallOutcome::Local(String::from("FFXIV duty-ready hook was cancelled during enable"));
         }
-        Ok(true)
+        InstallOutcome::Installed
       }
       Err(error) => {
         registration.group.cancel();
         if let Some(handler) = registration.handler.get() {
           handler.active.store(false, Ordering::Release);
         }
-        Err(format!("failed to install FFXIV duty-ready hook: {error:?}"))
+        map_install_error(error)
       }
+    }
+  }
+
+  fn map_install_error<BE: std::fmt::Debug, PE: std::fmt::Debug>(error: InstallError<BE, PE>) -> InstallOutcome {
+    match error {
+      InstallError::Cancelled => InstallOutcome::Local(String::from("duty-ready hook installation was cancelled")),
+      InstallError::CreateNoChange(_) => InstallOutcome::Local(String::from("duty-ready backend made no change")),
+      InstallError::Enable(_) => InstallOutcome::Local(String::from("duty-ready backend enable failed")),
+      InstallError::Context(error) => InstallOutcome::Global(format!("duty-ready hook context failed: {error:?}")),
+      InstallError::ModuleMismatch |
+      InstallError::TargetConflict |
+      InstallError::GroupContextConflict |
+      InstallError::ReservationExhausted |
+      InstallError::CreateUncertain(_) |
+      InstallError::Publish(_) |
+      InstallError::PublishPanicked |
+      InstallError::Revalidation(_) => InstallOutcome::Global(format!("duty-ready hook installation failed: {error:?}"))
     }
   }
 
@@ -173,8 +203,12 @@ mod native {
     let Some(registrations) = REGISTRATIONS.get() else {
       return;
     };
-    let Ok(snapshot) = registrations.lock().map(|registrations| registrations.clone()) else {
-      return;
+    let snapshot = match registrations.lock().map(|registrations| registrations.clone()) {
+      Ok(snapshot) => snapshot,
+      Err(_) => {
+        log::error!("FFXIV duty-ready registry was poisoned during deactivation; retained owners remain resident");
+        return;
+      }
     };
     for registration in snapshot {
       registration.group.cancel();
@@ -182,7 +216,7 @@ mod native {
         handler.active.store(false, Ordering::Release);
       }
       if let Some(installed) = registration.installed.get() {
-        let _ = installed.teardown();
+        installed.cancel();
       }
     }
   }
@@ -329,8 +363,8 @@ pub(crate) fn try_install(
   _runtime: Arc<FfxivNativeRuntime<'static>>,
   _service: Arc<NotificationService>,
   _group: HookGroup
-) -> Result<bool, String> {
-  Ok(false)
+) -> InstallOutcome {
+  InstallOutcome::Absent
 }
 
 #[cfg(not(all(target_arch = "x86_64", target_os = "windows")))]

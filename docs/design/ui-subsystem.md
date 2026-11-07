@@ -82,6 +82,15 @@ returns its original HRESULT.
 
 ## Plugin interaction model
 
+Plugin windows and widgets inherit Andromeda's charcoal/purple/blue theme and
+Noto typography automatically through the shared host context. The theme and
+bundled multilingual font fallbacks are installed when `UiFrameState` is created,
+before the first plugin callback, and remain active when the main control window
+is hidden. The overlay uses its dark palette independently of the OS theme.
+The host control window restores the shared style after its temporary
+resize-decoration overrides. This applies to both `panel` and `panel_ex`, including
+nested windows; plugins require no theme configuration or ABI changes.
+
 The primary API is a small C immediate-mode facade. The ABI is negotiated once through
 the upcoming [plugin API](plugin-api.md), which is the authority for plugin loading
 and ABI negotiation. Each plugin receives one function table with `major`, `minor`,

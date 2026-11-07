@@ -3,8 +3,8 @@
 - Plugin logos come from each manifest's optional `logo` path. Missing or
   unreadable artwork uses the display name's initial; no fallback image is embedded.
 - `fonts/`: bundled Noto Sans Regular, Medium, and Semibold, with a Noto Sans
-  CJK fallback. Dedicated named egui families give the host its own typography;
-  plugin and monospace families also receive missing-glyph fallbacks.
+  CJK fallback. Host and plugin UI share the Noto typography and theme;
+  monospace text also receives missing-glyph fallbacks.
   See [font provenance, licenses, and coverage](fonts/README.md).
 - `logo.svg` is the Andromeda galaxy source. The splash embeds `logo.rgba`,
   a 288 × 288 straight-alpha RGBA8 raster, uploaded once per egui context.

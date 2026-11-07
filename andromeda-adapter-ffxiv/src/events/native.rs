@@ -77,6 +77,31 @@ fn read_value<P: NativeProvider, T: Copy>(
   Ok(unsafe { value.assume_init() })
 }
 
+pub(crate) enum PresenceConditions {
+  Complete([u8; andromeda_ffxiv_api::condition::CONDITION_FLAG_COUNT]),
+  /// Duty, occupied cutscene, watching cutscene and watching cutscene78 only.
+  Presence([bool; 4])
+}
+
+impl PresenceConditions {
+  pub(crate) fn copied(self) -> ([u8; 112], u64) {
+    use andromeda_ffxiv_api::presence_state::*;
+    match self {
+      Self::Complete(flags) => (
+        flags,
+        KNOWN_CONDITIONS | KNOWN_DUTY_CONDITION | KNOWN_CUTSCENE_CONDITIONS
+      ),
+      Self::Presence(values) => {
+        let mut flags = [0; 112];
+        for (index, value) in [DUTY_CONDITION_INDEX, 35, 58, 78].into_iter().zip(values) {
+          flags[index] = u8::from(value);
+        }
+        (flags, KNOWN_DUTY_CONDITION | KNOWN_CUTSCENE_CONDITIONS)
+      }
+    }
+  }
+}
+
 pub(crate) struct PresenceSample {
   pub character_name: [u8; 64],
   pub current_world_id: Option<u16>,
@@ -87,7 +112,7 @@ pub(crate) struct PresenceSample {
   pub level: Option<u8>,
   pub online_status_id: Option<u8>,
   pub online: bool,
-  pub condition_flags: [u8; andromeda_ffxiv_api::condition::CONDITION_FLAG_COUNT],
+  pub condition_flags: Option<PresenceConditions>,
   pub territory_id: u32,
   pub map_id: u32,
   pub loading_state: u32,
@@ -191,7 +216,7 @@ unsafe fn character_sample(
     // presence still makes that value known; zero is not a missing read.
     online_status_id: Some(character_data.online_status),
     online: logged_in,
-    condition_flags,
+    condition_flags: Some(PresenceConditions::Complete(condition_flags)),
     territory_id,
     map_id,
     loading_state,
@@ -367,7 +392,7 @@ mod tests {
     assert_eq!(sample.housing_original_territory_id, Some(9876));
     assert_eq!(sample.housing_ward, Some(12));
     assert_eq!(sample.public_instance_id, Some(3));
-    assert_eq!(sample.condition_flags[3], 1);
+    assert_eq!(sample.condition_flags.unwrap().copied().0[3], 1);
 
     let missing = unsafe {
       character_sample(

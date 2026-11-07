@@ -23,6 +23,8 @@ host="$work/entry_host.exe"
 success_payload="$work/payload_success.dll"
 reject_payload="$work/payload_reject.dll"
 missing_export_payload="$work/payload_missing_export.dll"
+legacy_payload="$work/payload_legacy.dll"
+bad_ack_payload="$work/payload_bad_ack.dll"
 
 x86_64-w64-mingw32-gcc -std=c11 -Wall -Wextra -Werror \
   -I"$root/andromeda-entry/include" \
@@ -42,6 +44,10 @@ x86_64-w64-mingw32-gcc -shared -O2 -Wall -Wextra -Werror \
   -o "$success_payload" "$fixture_dir/payload_fixture.c"
 x86_64-w64-mingw32-gcc -shared -O2 -Wall -Wextra -Werror -DFIXTURE_REJECT \
   -o "$reject_payload" "$fixture_dir/payload_fixture.c"
+x86_64-w64-mingw32-gcc -shared -O2 -Wall -Wextra -Werror -DFIXTURE_LEGACY_ONLY \
+  -o "$legacy_payload" "$fixture_dir/payload_fixture.c"
+x86_64-w64-mingw32-gcc -shared -O2 -Wall -Wextra -Werror -DFIXTURE_BAD_ACK \
+  -o "$bad_ack_payload" "$fixture_dir/payload_fixture.c"
 x86_64-w64-mingw32-gcc -shared -O2 -Wall -Wextra -Werror \
   -o "$missing_export_payload" "$fixture_dir/payload_missing_export.c"
 
@@ -141,6 +147,14 @@ JSON
   cp "$reject_payload" "$payload"
   run_wine "$prefix" "$appdata_win" "$host" "$entry_win" failure "$payload_win" 4 "$replacement_win"
   printf '%s rejected-payload: PASS (resident DLL/count and FailedResident/PayloadRejected)\n' "$label"
+
+  cp "$legacy_payload" "$payload"
+  run_wine "$prefix" "$appdata_win" "$host" "$entry_win" failure "$payload_win" 3 "$replacement_win"
+  printf '%s legacy-only-payload: PASS (no downgrade; missing versioned export)\n' "$label"
+
+  cp "$bad_ack_payload" "$payload"
+  run_wine "$prefix" "$appdata_win" "$host" "$entry_win" failure "$payload_win" 4 "$replacement_win"
+  printf '%s malformed-ack: PASS (success return cannot bypass acknowledgement)\n' "$label"
 }
 
 run_case default "$entry_default"

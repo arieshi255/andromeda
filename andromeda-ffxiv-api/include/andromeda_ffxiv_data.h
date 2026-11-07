@@ -40,8 +40,12 @@ extern "C" {
 #define FFXIV_DATA_NAMESPACE "game.ffxiv.data"
 #define FFXIV_DATA_NAMESPACE_BYTES "game.ffxiv.data"
 #define FFXIV_DATA_MAJOR UINT32_C(1)
-#define FFXIV_DATA_MINOR UINT32_C(1)
+#define FFXIV_DATA_MINOR UINT32_C(2)
 #define FFXIV_DATA_MAX_OUTPUT_BYTES UINT64_C(8388608)
+/* v1.2: physical ordinals remain intact. Derived semantic fields occupy the
+ * high-bit namespace and carry this flag on both descriptor and value. */
+#define AN_FFXIV_FIELD_DERIVED UINT32_C(1)
+#define AN_FFXIV_DERIVED_ORDINAL_BASE UINT32_C(0x80000000)
 
 #define AN_FFXIV_VALUE_BOOL UINT32_C(1)
 #define AN_FFXIV_VALUE_SIGNED8 UINT32_C(2)

@@ -46,7 +46,13 @@ use core::ffi::c_void;
 pub const FFXIV_DATA_NAMESPACE: &str = "game.ffxiv.data";
 pub const FFXIV_DATA_NAMESPACE_BYTES: &[u8] = b"game.ffxiv.data";
 pub const FFXIV_DATA_MAJOR: u32 = 1;
-pub const FFXIV_DATA_MINOR: u32 = 1;
+pub const FFXIV_DATA_MINOR: u32 = 2;
+
+/// v1.2: adapter-derived semantic field, separate from physical EXH columns.
+/// The flag is present on both its descriptor and every corresponding value.
+pub const AN_FFXIV_FIELD_DERIVED: u32 = 1;
+/// Derived ordinals occupy a separate namespace; physical ordinals stay intact.
+pub const AN_FFXIV_DERIVED_ORDINAL_BASE: u32 = 0x8000_0000;
 
 /// Maximum combined copied record and byte output permitted by one callback.
 pub const FFXIV_DATA_MAX_OUTPUT_BYTES: u64 = 8 * 1024 * 1024;
@@ -110,8 +116,10 @@ pub struct AnFfxivSheetPageV1 {
   pub page_count: u32
 }
 
-/// One generated field descriptor.  `ordinal` is the stable physical field
-/// ordinal within the generated schema bundle.
+/// One generated field descriptor. With flags == 0, `ordinal` is the physical
+/// EXH ordinal. v1.2 derived fields carry `AN_FFXIV_FIELD_DERIVED` and an ordinal
+/// at or above `AN_FFXIV_DERIVED_ORDINAL_BASE`. Both identities are scoped to the
+/// selected schema bundle. Derived fields do not change the physical EXH.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AnFfxivFieldDescriptorV1 {
@@ -316,7 +324,9 @@ mod tests {
   fn namespace_and_version_are_independent_and_table_is_c_prefix_safe() {
     assert_eq!(FFXIV_DATA_NAMESPACE, "game.ffxiv.data");
     assert_eq!(FFXIV_DATA_MAJOR, 1);
-    assert_eq!(FFXIV_DATA_MINOR, 1);
+    assert_eq!(FFXIV_DATA_MINOR, 2);
+    assert_eq!(AN_FFXIV_FIELD_DERIVED, 1);
+    assert_eq!(AN_FFXIV_DERIVED_ORDINAL_BASE, 0x80000000);
     assert_eq!(offset_of!(AnFfxivDataV1, header), 0);
     assert_eq!(offset_of!(AnFfxivDataV1, metadata), 16);
     assert_eq!(
@@ -375,3 +385,6 @@ mod tests {
     assert_eq!(FFXIV_DATA_MAX_OUTPUT_BYTES, 8 * 1024 * 1024);
   }
 }
+/// Reviewed physical sheet schema for the recovered 2016.07.05 client.
+/// This is independent of executable identity and native layout family.
+pub const RECOVERED_33_SHEET_SCHEMA: &str = "a7593590045cf21cac5f8e502002aaee416ae3ace9dde1c92d166e79d946a6ca";

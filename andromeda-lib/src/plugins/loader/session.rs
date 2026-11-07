@@ -1,6 +1,13 @@
-use std::{cell::RefCell, ffi::c_void, mem::size_of, path::PathBuf, sync::Arc};
+use std::{
+  cell::RefCell,
+  ffi::c_void,
+  mem::size_of,
+  panic::{catch_unwind, AssertUnwindSafe},
+  path::PathBuf,
+  sync::Arc
+};
 
-use andromeda_abi::{ABI_MAJOR, ABI_MINOR, AN_STATUS_REVOKED, AnHeader, AnHostV1, AnRuntimeV1, AnStatus, AnStr};
+use andromeda_abi::{AnHeader, AnHostV1, AnRuntimeV1, AnStatus, AnStr, ABI_MAJOR, ABI_MINOR, AN_STATUS_REVOKED};
 use andromeda_common::lifecycle::LifecycleRuntime;
 use andromeda_common::{
   config::AndromedaConfig,
@@ -83,6 +90,15 @@ pub(super) fn callback_authorized(session: u64) -> bool {
   })
 }
 
+pub(super) fn stop_callback_authorized(session: u64) -> bool {
+  CALLBACK_SCOPES.with(|scopes| {
+    scopes
+      .borrow()
+      .last()
+      .is_some_and(|(id, kind)| *id == session && *kind == CallbackKind::Stop)
+  })
+}
+
 /// UI tokens remain usable only while the same plugin is in a frame or
 /// UI-action callback.  In particular, a synchronous native command may run
 /// on the caller's thread while a cached UI table and tokens are still live;
@@ -99,9 +115,36 @@ pub(crate) fn ui_callback_authorized(session: u64) -> bool {
 static PLUGIN_MESSAGES: OnceLock<Arc<PluginMessagesService>> = OnceLock::new();
 static PLUGIN_MESSAGE_POLICY: OnceLock<MessagePolicy> = OnceLock::new();
 static RETAINED_MESSAGE_CLOSES: OnceLock<Mutex<Vec<Arc<Session>>>> = OnceLock::new();
+static RETAINED_OPTIONAL_ATTACHMENTS: OnceLock<
+  Mutex<Vec<andromeda_common::adapters::SharedOptionalSessionAttachment>>
+> = OnceLock::new();
 
 fn retained_message_closes() -> &'static Mutex<Vec<Arc<Session>>> {
   RETAINED_MESSAGE_CLOSES.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+pub(super) fn retain_failed_optional_attachment(
+  attachment: andromeda_common::adapters::SharedOptionalSessionAttachment,
+  session: u64,
+  reason: &str
+) {
+  let mut retained = RETAINED_OPTIONAL_ATTACHMENTS
+    .get_or_init(|| Mutex::new(Vec::new()))
+    .lock()
+    .unwrap_or_else(|poisoned| poisoned.into_inner());
+  if !retained.iter().any(|old| Arc::ptr_eq(old, &attachment)) {
+    retained.push(attachment);
+  }
+  log::warn!("[plugins] retaining failed optional adapter attachment for session {session}: {reason}");
+}
+
+#[cfg(test)]
+pub(super) fn retained_optional_attachment_count() -> usize {
+  RETAINED_OPTIONAL_ATTACHMENTS
+    .get_or_init(|| Mutex::new(Vec::new()))
+    .lock()
+    .unwrap_or_else(|poisoned| poisoned.into_inner())
+    .len()
 }
 
 pub(super) fn retain_failed_message_close(id: u64) {
@@ -268,6 +311,56 @@ fn create_session_inner(
       return Err(status);
     }
   }
+  // Mandatory event services are bound first.  The optional data attachment
+  // is deliberately independent and is completed before the session enters
+  // the host lookup map, so plugin entry/start can never observe half-bound
+  // capability state.
+  let optional_attachment = if let Some(attachment) = crate::adapters::optional_attachment() {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+      attachment.bind_session(id, context as *mut SessionContext as usize)
+    }));
+    match result {
+      Ok(Ok(())) => Some(attachment),
+      Ok(Err(status)) => match close_failed_optional_attachment(&attachment, id) {
+        Ok(()) => {
+          log::warn!(
+            "[plugins] optional adapter attachment bind failed for session {id}: status {status}; continuing without it"
+          );
+          None
+        }
+        Err(cleanup_status) => {
+          if let Some(drain) = &event_drain {
+            drain.close_session(id);
+          }
+          lifecycle.revoke();
+          log::warn!(
+            "[plugins] optional adapter attachment cleanup failed for session {id}: status {cleanup_status}; session not published"
+          );
+          return Err(cleanup_status);
+        }
+      },
+      Err(_) => match close_failed_optional_attachment(&attachment, id) {
+        Ok(()) => {
+          log::warn!(
+            "[plugins] optional adapter attachment panicked while binding session {id}; continuing without it"
+          );
+          None
+        }
+        Err(cleanup_status) => {
+          if let Some(drain) = &event_drain {
+            drain.close_session(id);
+          }
+          lifecycle.revoke();
+          log::warn!(
+            "[plugins] optional adapter attachment cleanup failed for session {id}: status {cleanup_status}; session not published"
+          );
+          return Err(cleanup_status);
+        }
+      }
+    }
+  } else {
+    None
+  };
   let session = Arc::new(Session {
     id,
     revoked: AtomicBool::new(false),
@@ -276,6 +369,7 @@ fn create_session_inner(
     runtime_addr: runtime as *mut AnRuntimeV1 as usize,
     lifecycle,
     event_drain,
+    optional_attachment,
     lifecycle_interest: AtomicBool::new(false),
     message_bound: AtomicBool::new(false),
     message_closed: AtomicBool::new(false),
@@ -286,7 +380,7 @@ fn create_session_inner(
     crate::plugins::loader::ui_actions::service(crate::plugins::session_access()).bind_session(&session)
   {
     lock_sessions().remove(&session.context_addr);
-    session.close_adapter_events();
+    let _ = session.close_startup_adapter_services();
     session.lifecycle.revoke();
     return Err(status);
   }
@@ -305,7 +399,7 @@ fn create_session_inner(
       };
       if let Err(status) = service.bind_session(session.context(), identity) {
         lock_sessions().remove(&session.context_addr);
-        session.close_adapter_events();
+        let _ = session.close_startup_adapter_services();
         session.lifecycle.revoke();
         return Err(status);
       }
@@ -313,6 +407,47 @@ fn create_session_inner(
     }
   }
   Ok(session)
+}
+
+impl Session {
+  fn close_startup_adapter_services(&self) -> Result<(), AnStatus> {
+    self.close_adapter_events();
+    let Some(attachment) = &self.optional_attachment else {
+      return Ok(());
+    };
+    close_failed_optional_attachment(attachment, self.id)
+  }
+}
+
+fn close_failed_optional_attachment(
+  attachment: &andromeda_common::adapters::SharedOptionalSessionAttachment,
+  id: u64
+) -> Result<(), AnStatus> {
+  let close_result = catch_unwind(AssertUnwindSafe(|| attachment.close_session(id)));
+  let close_status = match close_result {
+    Ok(Ok(())) => Ok(()),
+    Ok(Err(status)) => Err(status),
+    Err(_) => Err(andromeda_abi::AN_STATUS_FAULT)
+  };
+  if let Err(status) = close_status {
+    retain_failed_optional_attachment(attachment.clone(), id, "close was not confirmed");
+    return Err(status);
+  }
+  match catch_unwind(AssertUnwindSafe(|| attachment.session_quiescent(id))) {
+    Ok(true) => Ok(()),
+    Ok(false) => {
+      retain_failed_optional_attachment(
+        attachment.clone(),
+        id,
+        "close completed but attachment is not quiescent"
+      );
+      Err(andromeda_abi::AN_STATUS_NOT_READY)
+    }
+    Err(_) => {
+      retain_failed_optional_attachment(attachment.clone(), id, "quiescence poll panicked");
+      Err(andromeda_abi::AN_STATUS_FAULT)
+    }
+  }
 }
 
 #[cfg(test)]

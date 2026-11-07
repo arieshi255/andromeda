@@ -79,7 +79,7 @@ impl Presentation {
   pub fn deactivate(&self) {
     self.group.cancel();
     if let Some(hook) = self.installed.get() {
-      let _ = hook.teardown();
+      hook.cancel();
     }
   }
 }

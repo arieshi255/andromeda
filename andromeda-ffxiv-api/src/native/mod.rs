@@ -11,6 +11,13 @@
 pub type NativeAddress = u64;
 
 pub mod operations;
+/// Independently recovered 2016.07.05 layouts and typed wrappers.
+/// Executable authorization belongs to the adapter's exact-build selection.
+#[rustfmt::skip]
+pub mod recovered33;
+// Inherent readable methods on the existing family types. Legacy suffixed
+// wrappers remain available for source compatibility and stable metadata IDs.
+mod readable;
 
 /// Pinned upstream source repository.
 pub const SOURCE_REPOSITORY: &str = "aers/FFXIVClientStructs";

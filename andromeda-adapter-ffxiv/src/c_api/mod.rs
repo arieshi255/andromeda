@@ -16,6 +16,7 @@ use andromeda_common::services::CommonServices;
 use andromeda_ffxiv_api::c_api as generated;
 
 use crate::native_runtime::FfxivNativeRuntime;
+use crate::profiles::NativeImplementation;
 
 /// The exact generated build/session endpoint used by the common transport.
 ///
@@ -27,14 +28,23 @@ pub(crate) struct FfxivNativeEndpoint {
 }
 
 impl FfxivNativeEndpoint {
-  pub(crate) fn new(runtime: Arc<FfxivNativeRuntime<'static>>) -> Arc<Self> {
-    Arc::new(Self { runtime })
+  pub(crate) fn new(runtime: Arc<FfxivNativeRuntime<'static>>) -> Option<Arc<Self>> {
+    match runtime.selected_families().implementation() {
+      NativeImplementation::Pinned => Some(Arc::new(Self { runtime })),
+      // This family has generated Rust wrappers but no promoted C schema.
+      // Omit the capability instead of publishing the modern schema for it.
+      NativeImplementation::Recovered33 { .. } => None
+    }
+  }
+
+  fn describe_selected(&self, binding: AnNativeBindingId) -> Result<AnNativeBindingInfoV1, AnStatus> {
+    generated::describe(binding)
   }
 }
 
 /// Compose the endpoint without publishing it.  The later composition lane
 /// may pass the returned endpoint to `NativeInterfaceOwner::publication`.
-pub(crate) fn new_endpoint(runtime: Arc<FfxivNativeRuntime<'static>>) -> Arc<FfxivNativeEndpoint> {
+pub(crate) fn new_endpoint(runtime: Arc<FfxivNativeRuntime<'static>>) -> Option<Arc<FfxivNativeEndpoint>> {
   FfxivNativeEndpoint::new(runtime)
 }
 
@@ -47,8 +57,10 @@ pub(crate) fn native_interface_owner(
   runtime: Arc<FfxivNativeRuntime<'static>>,
   services: CommonServices,
   sessions: Arc<dyn SessionAccess>
-) -> Result<Arc<NativeInterfaceOwner>, NativeOwnerError> {
-  NativeInterfaceOwner::new(new_endpoint(runtime), services, sessions)
+) -> Result<Option<Arc<NativeInterfaceOwner>>, NativeOwnerError> {
+  new_endpoint(runtime)
+    .map(|endpoint| NativeInterfaceOwner::new(endpoint, services, sessions))
+    .transpose()
 }
 
 impl NativeEndpoint for FfxivNativeEndpoint {
@@ -67,7 +79,7 @@ impl NativeEndpoint for FfxivNativeEndpoint {
   }
 
   fn describe(&self, binding: &AnNativeBindingId) -> Option<AnNativeBindingInfoV1> {
-    describe(*binding).ok()
+    self.describe_selected(*binding).ok()
   }
 
   fn runtime_generation(&self) -> u64 {
@@ -75,7 +87,7 @@ impl NativeEndpoint for FfxivNativeEndpoint {
   }
 
   fn validate_arguments(&self, binding: &AnNativeBindingId, arguments: &[AnNativeValueV1], _receiver: u64) -> AnStatus {
-    let info = match describe(*binding) {
+    let info = match self.describe_selected(*binding) {
       Ok(info) => info,
       Err(status) => return status
     };
@@ -103,7 +115,8 @@ impl NativeEndpoint for FfxivNativeEndpoint {
       Ok(context) => context,
       Err(_) => return AN_STATUS_NOT_READY
     };
-    match unsafe { generated::invoke(&context, *binding, receiver, arguments) } {
+    let result = unsafe { generated::invoke(&context, *binding, receiver, arguments) };
+    match result {
       Ok(result) => {
         *out_result = result;
         AN_OK
@@ -115,6 +128,7 @@ impl NativeEndpoint for FfxivNativeEndpoint {
 
 /// Resolve the complete generated descriptor surface, including the seven
 /// callback-retention exclusions which intentionally have no dispatcher arm.
+#[cfg(test)]
 fn describe(binding: AnNativeBindingId) -> Result<AnNativeBindingInfoV1, AnStatus> {
   generated::describe(binding)
 }

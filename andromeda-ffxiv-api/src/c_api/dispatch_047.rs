@@ -1291,7 +1291,7 @@ pub(super) unsafe fn invoke<P: NativeProvider>(
   index: usize,
   receiver: u64,
   args: &[Value]
-) -> Result<Value, AnStatus> {
+) -> core::result::Result<Value, AnStatus> {
   match index {
     1504 => {
       if args.len() != 2 {

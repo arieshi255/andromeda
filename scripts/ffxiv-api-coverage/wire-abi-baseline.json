@@ -1,12 +1,23 @@
 {
   "schemaVersion": 1,
-  "wireAbiSha256": "4c3a1f1c178e7e40a3b2f49f074a211d36f6a359661a089270514ec0c66c3bd8",
+  "wireAbiSha256": "dccac24f4bba12ac3bcd484d5d579e35f8c0df08ea7684d1f9672d00e411d6e9",
   "artifacts": [
     {
       "path": "andromeda-abi/include/andromeda.h",
-      "sha256": "223dccadbdcc4c95b6393b1a9e26e8cef9d8d0fb9f80600cc034b3b08906b63c"
+      "sha256": "714b87c4e2365c66cbf861ec7c7f7be381145d90ce2ad37bd9cdd5e341ffc86d"
     }
   ],
+  "review": {
+    "previousHeaderCommit": "8f0ae77e55be626c342d4d6d93dc55972bd5465e",
+    "previousHeaderSha256": "223dccadbdcc4c95b6393b1a9e26e8cef9d8d0fb9f80600cc034b3b08906b63c",
+    "currentHeaderCommit": "14c231afababc45a0ba93c281ed82b481726318b",
+    "acceptedHistory": [
+      "9acd77994132ba78ff4d5b4c64b6e8c3d91c51d0: additive panel_ex and window options",
+      "4d2f19256db494066a313952f73e56247b133e22: additive input_text; AnUiV1 size 72, offset 64",
+      "14c231afababc45a0ba93c281ed82b481726318b: serialized callback-thread handoff documentation"
+    ],
+    "reason": "Refresh stale baseline to the existing committed header; Phase 4 changes no generic declarations."
+  },
   "retirement": {
     "removedArtifacts": [
       "andromeda-ffxiv-api/include/andromeda_ffxiv.h"

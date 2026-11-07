@@ -6,7 +6,7 @@ extern "C" {
 #endif
 #define AN_FFXIV_PRESENCE_STATE_NAMESPACE "ffxiv.presence_state"
 #define AN_FFXIV_PRESENCE_STATE_MAJOR 1u
-#define AN_FFXIV_PRESENCE_STATE_MINOR 3u
+#define AN_FFXIV_PRESENCE_STATE_MINOR 4u
 #define AN_FFXIV_PRESENCE_STATE_TAG UINT64_C(0x4646585053545331)
 #define AN_FFXIV_PRESENCE_FLAG_PRODUCER_READY UINT64_C(1)
 #define AN_FFXIV_PRESENCE_FLAG_STATE_KNOWN UINT64_C(2)
@@ -35,8 +35,12 @@ extern "C" {
 #define AN_FFXIV_PRESENCE_KNOWN_HOUSING_WARD UINT64_C(4096)
 #define AN_FFXIV_PRESENCE_KNOWN_PUBLIC_INSTANCE UINT64_C(8192)
 #define AN_FFXIV_PRESENCE_KNOWN_ONLINE_STATUS_ID UINT64_C(16384)
+/* v1.4 subsets, independent of complete KNOWN_CONDITIONS: only these canonical
+ * ordinals are known. Other zero bytes remain unknown. */
+#define AN_FFXIV_PRESENCE_KNOWN_DUTY_CONDITION UINT64_C(32768) /* ordinal 34 */
+#define AN_FFXIV_PRESENCE_KNOWN_CUTSCENE_CONDITIONS UINT64_C(65536) /* 35, 58, 78 */
 /* Legacy source alias only; this unpublished service makes no v1.0
- * consumer-compatibility promise. The v1.3 body remains 336 bytes. */
+ * consumer-compatibility promise. The v1.4 body remains 336 bytes. */
 #define AN_FFXIV_PRESENCE_KNOWN_FREE_COMPANY_NAME AN_FFXIV_PRESENCE_KNOWN_FREE_COMPANY_TAG
 #define AN_FFXIV_PRESENCE_ONLINE_UNKNOWN 0u
 #define AN_FFXIV_PRESENCE_ONLINE_OFFLINE 1u

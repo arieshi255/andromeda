@@ -8,7 +8,8 @@ use andromeda_abi::AN_STATUS_NOT_READY;
 use andromeda_abi::chat::{ENRICHED_CHAT_ABI_MAJOR, ENRICHED_CHAT_NAMESPACE};
 use andromeda_common::adapters::{
   ActiveAdapter, AdapterEventDrain, AdapterEventOutcome, AdapterEventPass, AdapterFactory, AdapterServices,
-  BuildIdentity, GameId, GameRequirement, InterfacePublication, ProbeResult, ProcessObservation, UiRequestSink
+  BuildIdentity, GameId, GameRequirement, InterfacePublication, ProbeResult, ProcessObservation,
+  SharedOptionalSessionAttachment, UiRequestSink
 };
 use andromeda_common::chat::{EnrichedChatService, enriched::EnrichedChatReader};
 use andromeda_common::commands::CommandService;
@@ -42,7 +43,7 @@ struct FfxivAdapter {
   identity: BuildIdentity,
   registry: Mutex<GameRegistry>,
   runtime: Arc<FfxivNativeRuntime<'static>>,
-  native_owner: Arc<NativeInterfaceOwner>,
+  native_owner: Option<Arc<NativeInterfaceOwner>>,
   events: Arc<crate::events::Producer>,
   client_state: Arc<crate::events::delivery::Service>,
   condition: Arc<crate::events::condition_delivery::Service>,
@@ -531,7 +532,7 @@ impl FfxivAdapter {
     )?;
     events.attach_lifecycle(lifecycle.clone())?;
     let commands = CommandService::new(Admission::new(), services.sessions.clone())?;
-    let mut drains: Vec<andromeda_common::adapters::SharedEventDrain> = vec![
+    let drains: Vec<andromeda_common::adapters::SharedEventDrain> = vec![
       commands.clone(),
       client_state.clone(),
       condition.clone(),
@@ -547,10 +548,6 @@ impl FfxivAdapter {
       }),
       notifications.clone(),
     ];
-    #[cfg(windows)]
-    if let Some(data_provider) = &data_provider {
-      drains.push(data_provider.clone());
-    }
     let event_services = Arc::new(andromeda_common::adapters::EventDrainGroup::new(drains));
     let adapter = Arc::new(Self {
       identity,
@@ -612,7 +609,6 @@ impl ActiveAdapter for FfxivAdapter {
     // is published now, but resolve returns NOT_READY until the candidate
     // hook has completed installation; no table is exposed before then.
     let mut interfaces = vec![
-      self.native_owner.publication("game.ffxiv.native", 1),
       InterfacePublication {
         namespace: andromeda_ffxiv_api::client_state::CLIENT_STATE_NAMESPACE.to_owned(),
         major: 1,
@@ -651,11 +647,44 @@ impl ActiveAdapter for FfxivAdapter {
       },
       self.notifications.interface_publication(),
     ];
+    if let Some(owner) = &self.native_owner {
+      interfaces.insert(0, owner.publication("game.ffxiv.native", 1));
+    }
+    if matches!(
+      self.runtime.selected_families().implementation(),
+      crate::profiles::NativeImplementation::Recovered33 { .. }
+    ) {
+      // These independent producers have no recovered 3.3 implementation yet.
+      interfaces.retain(|interface| {
+        ![
+          andromeda_abi::interception::INTERCEPTION_NAMESPACE,
+          andromeda_abi::object_lifecycle::OBJECT_LIFECYCLE_NAMESPACE,
+          andromeda_ffxiv_api::condition::CONDITION_NAMESPACE,
+          ENRICHED_CHAT_NAMESPACE,
+          andromeda_abi::notifications::NOTIFICATIONS_NAMESPACE
+        ]
+        .contains(&interface.namespace.as_str())
+      });
+    }
     #[cfg(windows)]
     if let Some(provider) = &self.data_provider {
       interfaces.push(provider.interface_publication());
     }
     interfaces
+  }
+
+  fn optional_attachment(&self) -> Option<SharedOptionalSessionAttachment> {
+    #[cfg(windows)]
+    {
+      self
+        .data_provider
+        .as_ref()
+        .map(|provider| provider.clone() as SharedOptionalSessionAttachment)
+    }
+    #[cfg(not(windows))]
+    {
+      None
+    }
   }
 
   fn event_drain(&self) -> Option<andromeda_common::adapters::SharedEventDrain> {
@@ -673,6 +702,7 @@ impl ActiveAdapter for FfxivAdapter {
     self.presence_state.deactivate();
     self.enriched_interface.deactivate();
     self.enriched_gate.close();
+    self.commands.close_owner();
     #[cfg(windows)]
     if let Some(data_provider) = &self.data_provider {
       data_provider.deactivate();
@@ -680,7 +710,9 @@ impl ActiveAdapter for FfxivAdapter {
     // Retire the published C owner before closing the factory runtime. Both
     // gates are non-blocking; admitted calls retain their endpoint/runtime
     // arcs until they return.
-    self.native_owner.deactivate();
+    if let Some(owner) = &self.native_owner {
+      owner.deactivate();
+    }
     let _ = self.runtime.deactivate();
     chat::deactivate_chat_hooks();
     crate::incoming_chat::deactivate();
@@ -701,8 +733,9 @@ impl ActiveAdapter for FfxivAdapter {
         report_hook_failure(
           "registry_lock_or_target",
           hook_diagnostic_context(&self.runtime, None),
-          HookDiagnosticReason::Status(AN_STATUS_NOT_READY)
-        )
+          HookDiagnosticReason::Status(andromeda_abi::AN_STATUS_FAULT)
+        );
+        andromeda_abi::AN_STATUS_FAULT
       })?
       .verified_chat_target(Arc::clone(&self.runtime))
       .map_err(|status| {
@@ -723,47 +756,91 @@ impl ActiveAdapter for FfxivAdapter {
       return Err(AN_STATUS_NOT_READY);
     }
     target.revalidate()?;
-    chat::try_install_verified_chat_hook(
+    match chat::try_install_verified_chat_hook(
       Ok(target),
       self.ui.clone(),
       self.commands.clone(),
       self.chat_group.clone()
-    )
-    .map(|_| ())
-    .map_err(|_| andromeda_abi::AN_STATUS_FAULT)?;
+    ) {
+      Ok(_) => {}
+      Err(error) if error.is_local() => {
+        self.chat_group.cancel();
+        self.commands.close_owner();
+        log::error!("FFXIV chat hook route unavailable; selected adapter remains active: {error:?}");
+      }
+      Err(error) => {
+        log::error!("FFXIV chat hook installation invalidated shared native authority: {error:?}");
+        return Err(andromeda_abi::AN_STATUS_FAULT);
+      }
+    }
+    if matches!(
+      self.runtime.selected_families().implementation(),
+      crate::profiles::NativeImplementation::Recovered33 { .. }
+    ) {
+      return self.events.start();
+    }
     let incoming_target = self
       .registry
       .lock()
-      .map_err(|_| AN_STATUS_NOT_READY)?
-      .verified_incoming_chat_target(Arc::clone(&self.runtime));
-    if let Ok(incoming_target) = incoming_target {
-      let installed = crate::incoming_chat::try_install(
-        Ok(incoming_target),
+      .map_err(|_| andromeda_abi::AN_STATUS_FAULT)
+      .map(|registry| registry.incoming_chat_target(Arc::clone(&self.runtime)))?;
+    finish_optional_incoming_hook(
+      crate::incoming_chat::try_install(
+        incoming_target,
         self.enriched_chat.clone(),
         self.incoming_chat_group.clone()
-      )
-      .map_err(|_| andromeda_abi::AN_STATUS_FAULT)?;
-      if installed {
-        self.enriched_interface.mark_installed();
-      }
-    }
+      ),
+      &self.incoming_chat_group,
+      &self.enriched_interface
+    )?;
     match crate::duty_ready::try_install(
       Arc::clone(&self.runtime),
       Arc::clone(&self.notifications),
       self.notification_group.clone()
     ) {
-      Ok(true) => log::debug!("FFXIV duty-ready hook installed"),
-      Ok(false) => log::debug!("FFXIV duty-ready binding is absent; optional route unavailable"),
-      Err(error) => {
+      crate::duty_ready::InstallOutcome::Installed => log::debug!("FFXIV duty-ready hook installed"),
+      crate::duty_ready::InstallOutcome::Absent => {
+        log::debug!("FFXIV duty-ready binding is absent; optional route unavailable")
+      }
+      crate::duty_ready::InstallOutcome::Local(error) => {
         // A reviewed duty binding was present but could not be installed.
         // Close only that optional route and leave the independent chat route
         // resident; the explicit error is the observable failed-duty gate.
         self.notification_group.cancel();
         log::error!("FFXIV duty-ready binding was present but installation failed; duty route disabled: {error}");
       }
+      crate::duty_ready::InstallOutcome::Global(error) => {
+        log::error!("FFXIV duty-ready installation invalidated shared native authority: {error}");
+        return Err(andromeda_abi::AN_STATUS_FAULT);
+      }
     }
     self.events.start()
   }
+}
+
+fn finish_optional_incoming_hook(
+  result: crate::incoming_chat::InstallOutcome,
+  group: &HookGroup,
+  interface: &crate::incoming_chat::EnrichedChatInterface
+) -> Result<(), andromeda_abi::AnStatus> {
+  match result {
+    crate::incoming_chat::InstallOutcome::Installed => interface.mark_installed(),
+    crate::incoming_chat::InstallOutcome::Absent => {}
+    crate::incoming_chat::InstallOutcome::Local(error) => {
+      // A partial native install may have retained a trampoline. Cancel only
+      // this producer's admission; its hook group retains any installed owner.
+      group.cancel();
+      interface.deactivate();
+      log::error!("FFXIV incoming chat hook installation failed; enriched chat unavailable: {error}");
+    }
+    crate::incoming_chat::InstallOutcome::Global(error) => {
+      group.cancel();
+      interface.deactivate();
+      log::error!("FFXIV incoming chat installation invalidated shared native authority: {error}");
+      return Err(andromeda_abi::AN_STATUS_FAULT);
+    }
+  }
+  Ok(())
 }
 
 pub(crate) struct FfxivFactory {
@@ -820,11 +897,12 @@ impl FfxivFactory {
         };
       }
     };
-    let Some(profile) = registry.selected_profile() else {
+    let Some(families) = registry.selected_families() else {
       return ProbeResult::Candidate {
         diagnostic: String::from("FFXIV adapter selected no reviewed profile")
       };
     };
+    let profile = families.profile();
     let Some(module) = registry.module().cloned() else {
       return ProbeResult::Candidate {
         diagnostic: String::from("FFXIV adapter selected no retained module lease")
@@ -835,17 +913,7 @@ impl FfxivFactory {
         diagnostic: String::from("FFXIV adapter selected no module fingerprint")
       };
     };
-    #[cfg(test)]
-    let authorization = match FfxivNativeRuntime::select_test_catalog(self.catalog, &fingerprint) {
-      Ok(capability) => capability,
-      Err(error) => {
-        return ProbeResult::Candidate {
-          diagnostic: format!("FFXIV adapter rejected test catalog profile: {error:?}")
-        };
-      }
-    };
-    #[cfg(not(test))]
-    let authorization = match FfxivNativeRuntime::select_reviewed(&fingerprint) {
+    let authorization = match FfxivNativeRuntime::authorize_selected(families) {
       Ok(capability) => capability,
       Err(error) => {
         return ProbeResult::Candidate {
@@ -964,6 +1032,7 @@ pub(crate) fn test_chat_group() -> Option<HookGroup> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use andromeda_common::adapters::InterfaceProvider;
   use std::ffi::c_void;
 
   struct NoopSession;
@@ -975,6 +1044,34 @@ mod tests {
   struct NoopUi;
   impl UiRequestSink for NoopUi {
     fn request(&self, _: andromeda_common::adapters::UiRequest) {}
+  }
+
+  #[test]
+  fn failed_optional_incoming_hook_closes_only_its_producer_and_table() {
+    let service = EnrichedChatService::new(Admission::new(), Arc::new(NoopSession)).unwrap();
+    let interface = crate::incoming_chat::EnrichedChatInterface::new(service.clone());
+    let group = HookGroup::new().unwrap();
+    let mut context_byte = 0u8;
+    let context = (&mut context_byte as *mut u8).cast::<c_void>();
+    service.bind_session(1, context as usize).unwrap();
+
+    finish_optional_incoming_hook(crate::incoming_chat::InstallOutcome::Installed, &group, &interface).unwrap();
+    assert!(interface.resolve(context).is_ok());
+    assert!(!group.is_cancelled());
+
+    finish_optional_incoming_hook(
+      crate::incoming_chat::InstallOutcome::Local(String::from("fixture install failure")),
+      &group,
+      &interface
+    )
+    .unwrap();
+    assert!(group.is_cancelled());
+    assert!(matches!(
+      interface.resolve(context),
+      Err(andromeda_abi::AN_STATUS_NOT_FOUND)
+    ));
+    assert!(service.resolve(context).is_ok(), "independent service remains admitted");
+    service.close_session(1);
   }
 
   #[test]

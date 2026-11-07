@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "families": [
+    {
+      "implementation": "Pinned",
+      "api": "andromeda-ffxiv-api",
+      "inventory": "scripts/ffxiv-api-coverage/c-api-inventory.json",
+      "routing": "scripts/ffxiv-api-coverage/c-api-routing.v2.json",
+      "baseline": "scripts/ffxiv-api-coverage/frozen-routing.v1.json"
+    }
+  ]
+}

@@ -23,13 +23,26 @@ const ABI: AbiContract = AbiContract::new(
 const LAYOUT: LayoutContract = LayoutContract::new(7, 4, 4, 4);
 const ID_A: BindingId = BindingId::new("fixture-a", "Thing", "value", "() -> u32");
 const ID_B: BindingId = BindingId::new("fixture-b", "Thing", "value", "() -> u32");
+const AMBIGUOUS_SIGNATURE_MASK: &[u8; 32] = &[1; 32];
+
+// Two deliberately retained copies give the ambiguous-signature tests a
+// bounded, deterministic positive fixture in the real test module.  The
+// module's MZ bytes are not suitable: Wine's mapped image contains more than
+// the scanner's 8192-match bound.
+#[unsafe(no_mangle)]
+static AMBIGUOUS_SIGNATURE_ANCHOR_A: [u8; 32] =
+  *b"\xd3\x7a\x91\x4c\xe2\x18\xb7\x56\x0f\xa9\xc4\x32\x8d\x61\xf0\xab\x76\x2e\xb8\x05\xe1\x93\x4a\xcc\x17\xd0\x6b\x3f\x88\xf2\x14\xa7";
+#[unsafe(no_mangle)]
+static AMBIGUOUS_SIGNATURE_ANCHOR_B: [u8; 32] =
+  *b"\xd3\x7a\x91\x4c\xe2\x18\xb7\x56\x0f\xa9\xc4\x32\x8d\x61\xf0\xab\x76\x2e\xb8\x05\xe1\x93\x4a\xcc\x17\xd0\x6b\x3f\x88\xf2\x14\xa7";
+
 const ENTRY_A: BindingEntry = BindingEntry::new(
   ID_A,
   ABI,
   LAYOUT,
   BindingRoute::Direct(DirectRoute {
     module_id: 11,
-    signature: Signature::new(b"MZ", b"\x01\x01"),
+    signature: Signature::new(&AMBIGUOUS_SIGNATURE_ANCHOR_A, AMBIGUOUS_SIGNATURE_MASK),
     domain: TargetDomain::MainExecutable
   })
 );
@@ -39,7 +52,7 @@ const ENTRY_B: BindingEntry = BindingEntry::new(
   LAYOUT,
   BindingRoute::Direct(DirectRoute {
     module_id: 22,
-    signature: Signature::new(b"MZ", b"\x01\x01"),
+    signature: Signature::new(&AMBIGUOUS_SIGNATURE_ANCHOR_A, AMBIGUOUS_SIGNATURE_MASK),
     domain: TargetDomain::MainExecutable
   })
 );
@@ -155,11 +168,45 @@ fn read_owned_data(provider: &NativeServicesProvider<'static>, address: u64) -> 
   output
 }
 
+/// These cache fixtures deliberately use data-section markers. Select raw
+/// module scanning explicitly; production instruction bindings use .text.
+struct ModuleScanFixture<'a>(&'a NativeServicesProvider<'static>);
+impl NativeProvider for ModuleScanFixture<'_> {
+  fn identity(&self) -> ModuleIdentity {
+    self.0.identity()
+  }
+  fn generation(&self) -> u64 {
+    self.0.generation()
+  }
+  fn read_exact(&self, address: u64, output: &mut [u8]) -> Result<(), ProviderError> {
+    self.0.read_exact(address, output)
+  }
+  fn find_signature(&self, signature: &Signature<'_>) -> Result<Vec<u64>, ProviderError> {
+    self.0.find_module_signature(signature)
+  }
+  fn is_readable(&self, address: u64, length: u64) -> bool {
+    self.0.is_readable(address, length)
+  }
+  fn is_executable(&self, address: u64, domain: TargetDomain) -> bool {
+    self.0.is_executable(address, domain)
+  }
+  fn binding_profile(&self) -> Result<&BindingProfile, ProviderError> {
+    self.0.binding_profile()
+  }
+  fn admit(&self) -> Result<andromeda_native::support::AdmissionGuard, ProviderError> {
+    self.0.admit()
+  }
+}
+
 #[test]
 fn provider_keeps_two_profiles_distinct_and_reads_real_module_memory() {
   let services = CommonServices::new();
   let (metadata_a, module_a) = services.open_module_retained(41, "").expect("module A");
   let (metadata_b, module_b) = services.open_module_retained(42, "").expect("module B");
+  let anchor_a = &AMBIGUOUS_SIGNATURE_ANCHOR_A as *const [u8; 32] as usize as u64;
+  let anchor_b = &AMBIGUOUS_SIGNATURE_ANCHOR_B as *const [u8; 32] as usize as u64;
+  assert!(anchor_a >= metadata_a.base && anchor_a + 32 <= metadata_a.base + metadata_a.size);
+  assert!(anchor_b >= metadata_a.base && anchor_b + 32 <= metadata_a.base + metadata_a.size);
   let auth_a = unsafe {
     VerifiedNativeIdentity::from_verified_build(ModuleIdentity {
       profile_id: PROFILE_A.profile_id,
@@ -192,16 +239,20 @@ fn provider_keeps_two_profiles_distinct_and_reads_real_module_memory() {
   provider_a
     .read_exact(metadata_a.base, &mut header)
     .expect("read signature fixture");
-  let matches = provider_a.find_signature(&Signature::new(&header, &[1; 16])).unwrap();
+  let matches = provider_a
+    .find_module_signature(&Signature::new(&header, &[1; 16]))
+    .unwrap();
   assert_eq!(matches, vec![metadata_a.base]);
   let ambiguous = provider_a
-    .find_signature(&Signature::new(b"MZ", b"\x01\x01"))
+    .find_module_signature(&Signature::new(&AMBIGUOUS_SIGNATURE_ANCHOR_A, AMBIGUOUS_SIGNATURE_MASK))
     .expect("bounded ambiguous scan");
-  assert!(ambiguous.len() > 1, "fixture must exercise ambiguous matches");
+  assert_eq!(ambiguous.len(), 2, "fixture must have exactly its two intended matches");
+  assert!(ambiguous.contains(&anchor_a));
+  assert!(ambiguous.contains(&anchor_b));
   let context = unsafe { NativeExecutionContext::new(&provider_a) };
   assert!(matches!(
     context.prepare_hook::<AmbiguousHookBinding>(None),
-    Err(ContextError::AmbiguousSignature)
+    Err(ContextError::SignatureNotFound)
   ));
 }
 
@@ -490,7 +541,8 @@ fn static_route_cache_refreshes_relative_pointer_and_owned_data() {
   let provider = services
     .native_provider(session_id, module.clone(), identity, profile)
     .expect("static route provider");
-  let context = unsafe { NativeExecutionContext::new(&provider) };
+  let module_scanner = ModuleScanFixture(&provider);
+  let context = unsafe { NativeExecutionContext::new(&module_scanner) };
   let cold_scans = provider.test_scan_count();
 
   let cold_started = Instant::now();
@@ -632,14 +684,14 @@ fn static_route_cache_refreshes_relative_pointer_and_owned_data() {
   let boundary_cold_scans = boundary_provider.test_scan_count();
   assert_eq!(
     boundary_provider
-      .find_signature(&Signature::new(boundary_pattern, boundary_mask))
+      .find_module_signature(&Signature::new(boundary_pattern, boundary_mask))
       .unwrap(),
     vec![boundary]
   );
   assert_eq!(boundary_provider.test_scan_count(), boundary_cold_scans + 1);
   assert_eq!(
     boundary_provider
-      .find_signature(&Signature::new(boundary_pattern, boundary_mask))
+      .find_module_signature(&Signature::new(boundary_pattern, boundary_mask))
       .unwrap(),
     vec![boundary]
   );
@@ -658,7 +710,7 @@ fn static_route_cache_refreshes_relative_pointer_and_owned_data() {
     .is_ok()
   );
   assert_eq!(
-    boundary_provider.find_signature(&Signature::new(boundary_pattern, boundary_mask)),
+    boundary_provider.find_module_signature(&Signature::new(boundary_pattern, boundary_mask)),
     Err(ProviderError::ReadFailed)
   );
   assert_eq!(boundary_provider.test_scan_count(), boundary_cold_scans + 1);
@@ -676,7 +728,7 @@ fn static_route_cache_refreshes_relative_pointer_and_owned_data() {
   );
   assert_eq!(
     boundary_provider
-      .find_signature(&Signature::new(boundary_pattern, boundary_mask))
+      .find_module_signature(&Signature::new(boundary_pattern, boundary_mask))
       .unwrap(),
     vec![boundary]
   );
@@ -696,7 +748,8 @@ fn static_route_cache_refreshes_relative_pointer_and_owned_data() {
   let provider2 = services
     .native_provider(session_id, module2, identity2, profile)
     .expect("second provider");
-  let context2 = unsafe { NativeExecutionContext::new(&provider2) };
+  let module_scanner2 = ModuleScanFixture(&provider2);
+  let context2 = unsafe { NativeExecutionContext::new(&module_scanner2) };
   let second = context2
     .prepare_data::<StaticRouteBinding>()
     .expect("second provider cold lookup");
@@ -723,7 +776,7 @@ fn revocation_closes_new_admission_but_keeps_existing_guard() {
     .expect("provider");
   let guard = provider.admit().expect("admitted before revoke");
   assert_eq!(provider.admission().active(), 1);
-  let signature = Signature::new(b"MZ", b"\x01\x01");
+  let signature = Signature::new(&AMBIGUOUS_SIGNATURE_ANCHOR_A, AMBIGUOUS_SIGNATURE_MASK);
   assert!(provider.find_signature(&signature).is_ok());
   assert_eq!(services.close_module(51, metadata.handle, metadata.generation), AN_OK);
   let close_guard = provider.admit().expect("close does not close provider gate");

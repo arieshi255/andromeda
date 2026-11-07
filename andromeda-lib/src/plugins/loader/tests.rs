@@ -1,26 +1,27 @@
 use super::{
-  catalog, catalog::*, discovery::*, dispatch::*, interfaces::*, model::*, native_loader::*, render_lane, session::*
+  catalog, catalog::*, discovery::*, dispatch::*, interfaces::*, model::*, native_loader::*, render_lane, session::*,
+  ui_actions
 };
 use andromeda_abi::lifecycle::{AnLifecycleStateV1, AnSubscription};
 use andromeda_abi::{
+  AnHeader, AnHostV1, AnMemoryV1, AnPluginFrameFn, AnPluginStartFn, AnPluginStopFn, AnScanV1, AnStatus, AnStr,
   ABI_MAJOR, ABI_MINOR, AN_OK, AN_STATUS_FAULT, AN_STATUS_INVALID_ARGUMENT, AN_STATUS_NOT_FOUND, AN_STATUS_NOT_READY,
-  AN_STATUS_REVOKED, AN_STATUS_STALE, AN_STATUS_VERSION, AnHeader, AnHostV1, AnMemoryV1, AnPluginFrameFn,
-  AnPluginStartFn, AnPluginStopFn, AnScanV1, AnStatus, AnStr
+  AN_STATUS_REVOKED, AN_STATUS_STALE, AN_STATUS_VERSION
 };
 use andromeda_common::adapters::{
   ActiveAdapter, AdapterFactory, AdapterServices, BuildIdentity, GameId, GameRequirement, InterfaceProvider,
-  InterfacePublication, InterfaceTable, ProbeResult, ProcessObservation, SessionAccess
+  InterfacePublication, InterfaceTable, OptionalSessionAttachment, ProbeResult, ProcessObservation, SessionAccess
 };
 use andromeda_common::lifecycle::LifecycleRuntime;
-use std::sync::atomic::{AtomicBool, AtomicI32};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize};
 use std::sync::{Arc, Condvar, OnceLock};
 use std::{
   fs,
-  mem::{MaybeUninit, offset_of},
+  mem::{offset_of, MaybeUninit},
   ptr
 };
-use windows::Win32::System::LibraryLoader::GetProcAddress;
 use windows::core::PCSTR;
+use windows::Win32::System::LibraryLoader::GetProcAddress;
 
 static MOCK_STARTS: AtomicU64 = AtomicU64::new(0);
 #[path = "chat_plugin_tests.rs"]
@@ -31,10 +32,14 @@ mod commands_plugin_tests;
 mod commands_tests;
 #[path = "dependency_tests.rs"]
 mod dependency_tests;
+#[path = "enable_tests.rs"]
+mod enable_tests;
 #[path = "event_tests.rs"]
 mod event_tests;
 #[path = "framework_tests.rs"]
 mod framework_tests;
+#[path = "hot_update_tests.rs"]
+mod hot_update_tests;
 #[path = "interception_tests.rs"]
 mod interception_tests;
 #[path = "migration_tests.rs"]
@@ -97,6 +102,14 @@ fn reset_test_state() {
   for record in manager.plugins.values() {
     record.session.revoke();
   }
+  for transition in manager.hot_updates.values() {
+    if let Some(old) = &transition.old {
+      old.session.revoke();
+    }
+  }
+  for tombstone in &manager.tombstones {
+    tombstone.session.revoke();
+  }
   let previous_lifecycle_owner = manager.render_owner;
   drop(manager);
   if let (Some(previous), Some(replacement)) = (previous_lifecycle_owner, LIFECYCLE_RENDER_THREAD_ID.get().copied()) {
@@ -110,8 +123,14 @@ fn reset_test_state() {
   let mut manager = lock_manager();
   manager.plugins.clear();
   manager.blocked_plugins.clear();
+  manager.activation_sources.clear();
+  manager.staging_ids.clear();
+  manager.hot_updates.clear();
+  manager.hot_update_ready.clear();
+  manager.tombstones.clear();
   manager.inventory.clear();
   manager.disable_requests.clear();
+  manager.enable_requests.clear();
   manager.ui_requests.clear();
   manager.render_owner = None;
   manager.handoff_fence = None;
@@ -602,6 +621,7 @@ fn session_queries_revoke_and_game_requirements_fail_closed() {
     }]
   ));
   session.revoke();
+  output = 1usize as *const c_void;
   assert_eq!(
     unsafe {
       host_query(
@@ -615,7 +635,10 @@ fn session_queries_revoke_and_game_requirements_fail_closed() {
     },
     AN_STATUS_REVOKED
   );
-  assert!(output.is_null());
+  assert_eq!(
+    output, 1usize as *const c_void,
+    "denied calls must not write plugin output after revocation"
+  );
 }
 
 #[test]
@@ -721,16 +744,12 @@ fn inventory_retains_manifest_discovery_failures_and_game_gating() {
     .filter(|view| view.id == "duplicate.plugin")
     .collect::<Vec<_>>();
   assert_eq!(duplicates.len(), 2);
-  assert!(
-    duplicates
-      .iter()
-      .all(|duplicate| duplicate.state == PluginState::Incompatible)
-  );
-  assert!(
-    duplicates
-      .iter()
-      .all(|duplicate| duplicate.detail.as_deref().unwrap().contains("duplicate plugin id"))
-  );
+  assert!(duplicates
+    .iter()
+    .all(|duplicate| duplicate.state == PluginState::Incompatible));
+  assert!(duplicates
+    .iter()
+    .all(|duplicate| duplicate.detail.as_deref().unwrap().contains("duplicate plugin id")));
   assert!(lock_manager().pending.is_empty());
   let bad_abi = views.iter().find(|view| view.id == "old.plugin").unwrap();
   assert_eq!(bad_abi.state, PluginState::Incompatible);
@@ -786,6 +805,7 @@ fn active_frame_and_cooperative_disable_keep_module_and_stop_once() {
       games: None,
       fingerprint: None,
       version: None,
+      hot_update: false,
       dependencies: std::collections::BTreeMap::new()
     },
     module: LoadedModule {
@@ -832,7 +852,10 @@ fn active_frame_and_cooperative_disable_keep_module_and_stop_once() {
     },
     AN_STATUS_REVOKED
   );
-  assert!(output.is_null());
+  assert_eq!(
+    output, 1usize as *const c_void,
+    "denied calls must not write plugin output after stop"
+  );
   let manager = lock_manager();
   let record = manager.plugins.get(&id).expect("disabled record retained");
   assert_eq!(record.lifecycle, Lifecycle::Disabled);
@@ -867,6 +890,7 @@ fn frame_failure_quarantines_without_stop() {
       games: None,
       fingerprint: None,
       version: None,
+      hot_update: false,
       dependencies: std::collections::BTreeMap::new()
     },
     module: LoadedModule {
@@ -991,6 +1015,7 @@ fn mock_candidate(id: &str, handle: usize) -> LoadedCandidate {
       games: None,
       fingerprint: None,
       version: None,
+      hot_update: false,
       dependencies: std::collections::BTreeMap::new()
     },
     module: LoadedModule {

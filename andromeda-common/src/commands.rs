@@ -128,6 +128,14 @@ impl CommandService {
     self.prune_names();
   }
 
+  /// Revoke the provider owner without closing any particular plugin session.
+  /// Cached tables still point at this service, so the owner gate must be
+  /// closed explicitly when the route which publishes the table fails.
+  pub fn close_owner(&self) {
+    self.registry.close_owner();
+    self.prune_names();
+  }
+
   pub fn session_quiescent(&self, id: u64) -> bool {
     let quiet = self.registry.quiescent(id);
     self.prune_names();
@@ -332,6 +340,89 @@ mod tests {
         AN_STATUS_INVALID_ARGUMENT
       );
     }
+  }
+
+  #[test]
+  fn owner_close_revokes_cached_table_without_closing_unrelated_service() {
+    let (service, access) = fixture();
+    let context = bind(&service, &access, 1, 0x10f);
+    let table = service.interface_publication().provider.resolve(context).unwrap();
+    let table = unsafe { &*(table.as_ptr() as *const AnCommandsV1) };
+
+    let calls = AtomicUsize::new(0);
+    unsafe extern "C" fn count_call(userdata: *mut c_void, _: *const AnCommandInvocationV1) -> AnStatus {
+      unsafe { &*userdata.cast::<AtomicUsize>() }.fetch_add(1, Ordering::AcqRel);
+      AN_OK
+    }
+    service
+      .register(context, "working".into(), count_call, &calls as *const _ as usize)
+      .unwrap();
+    assert_eq!(service.activate_session(1), AN_OK);
+    assert_eq!(service.dispatch("working", ""), CommandDispatchOutcome::Consumed);
+    assert_eq!(calls.load(Ordering::Acquire), 1);
+
+    service.close_owner();
+    assert_eq!(service.dispatch("working", ""), CommandDispatchOutcome::Unhandled);
+    assert_eq!(
+      calls.load(Ordering::Acquire),
+      1,
+      "closed owner cannot invoke a previously live callback"
+    );
+    let later = bind(&service, &access, 2, 0x11f);
+    assert_eq!(
+      service.activate_session(2),
+      AN_OK,
+      "local owner closure must not fail mandatory activation"
+    );
+    assert!(matches!(service.resolve(later), Err(AN_STATUS_NOT_READY)));
+    assert!(matches!(
+      service.interface_publication().provider.resolve(context),
+      Err(AN_STATUS_NOT_READY)
+    ));
+    let token = b"closed";
+    let mut subscription = AnCommandSubscription::default();
+    assert_eq!(
+      unsafe {
+        (table.register_command.unwrap())(
+          context,
+          AnStr {
+            ptr: token.as_ptr(),
+            len: token.len() as u64
+          },
+          Some(ok_callback),
+          std::ptr::null_mut(),
+          &mut subscription,
+          std::mem::size_of::<AnCommandSubscription>() as u32
+        )
+      },
+      AN_STATUS_NOT_READY
+    );
+    assert_eq!(service.dispatch("closed", ""), CommandDispatchOutcome::Unhandled);
+
+    let (other, other_access) = fixture();
+    let other_context = bind(&other, &other_access, 1, 0x110);
+    other.activate_session(1);
+    let other_table = other.interface_publication().provider.resolve(other_context).unwrap();
+    let other_table = unsafe { &*(other_table.as_ptr() as *const AnCommandsV1) };
+    let token = b"other";
+    let mut other_subscription = AnCommandSubscription::default();
+    assert_eq!(
+      unsafe {
+        (other_table.register_command.unwrap())(
+          other_context,
+          AnStr {
+            ptr: token.as_ptr(),
+            len: token.len() as u64
+          },
+          Some(ok_callback),
+          std::ptr::null_mut(),
+          &mut other_subscription,
+          std::mem::size_of::<AnCommandSubscription>() as u32
+        )
+      },
+      AN_OK
+    );
+    assert_eq!(other.dispatch("other", ""), CommandDispatchOutcome::Consumed);
   }
 
   #[test]

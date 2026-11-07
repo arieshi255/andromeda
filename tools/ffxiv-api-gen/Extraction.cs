@@ -19,15 +19,16 @@ public static class Extractor
 {
     private static readonly Regex FixedArray = new(@"FixedSizeArray(?<n>\d+)", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
-    public static ExtractionResult Run(string clone, string shadow, IReadOnlyList<SourceInventory> inventory, ShadowBuild shadowBuild)
+    public static ExtractionResult Run(string clone, string shadow, IReadOnlyList<SourceInventory> inventory, ShadowBuild shadowBuild, IReadOnlyList<string>? apiSources = null)
     {
         string sourceRoot = Path.Combine(clone, "FFXIVClientStructs");
         string runtimeRoot = Path.Combine(clone, "InteropGenerator.Runtime");
-        var paths = Directory.EnumerateFiles(sourceRoot, "*.cs", SearchOption.AllDirectories)
+        var paths = (apiSources ?? Directory.EnumerateFiles(sourceRoot, "*.cs", SearchOption.AllDirectories).ToList())
             .Concat(Directory.EnumerateFiles(runtimeRoot, "*.cs", SearchOption.AllDirectories))
             .OrderBy(static x => x, StringComparer.Ordinal).ToList();
         var parse = new CSharpParseOptions(LanguageVersion.Latest, DocumentationMode.Parse, SourceCodeKind.Regular);
-        var trees = paths.Select(path => CSharpSyntaxTree.ParseText(File.ReadAllText(path), parse, path)).ToList();
+        var trees = paths.Select(path => CSharpSyntaxTree.ParseText(File.ReadAllText(path), parse,
+            apiSources is null ? path : Path.GetRelativePath(clone, path))).ToList();
         foreach (string path in SdkGeneratedSources(shadow)) trees.Add(CSharpSyntaxTree.ParseText(File.ReadAllText(path), parse, path));
         trees.Add(CSharpSyntaxTree.ParseText(GlobalUsings, parse, "generated://global-usings.cs"));
         var refs = shadowBuild.Environment.ReferenceAssemblies().Select(static path => MetadataReference.CreateFromFile(path)).ToList();
@@ -366,7 +367,15 @@ public static class Extractor
     private static (string path, int line, string hash, string origin) LocationOf(ISymbol symbol, IReadOnlyDictionary<string, string> hashes)
     {
         Location location = symbol.Locations.FirstOrDefault(static x => x.IsInSource) ?? (symbol is IFieldSymbol field && field.AssociatedSymbol is not null ? field.AssociatedSymbol.Locations.FirstOrDefault(static x => x.IsInSource) ?? Location.None : Location.None);
-        string path = location.SourceTree?.FilePath ?? ""; string relative = path.Replace('\\', '/'); string key = relative.Contains("/FFXIVClientStructs/", StringComparison.Ordinal) ? relative[(relative.IndexOf("/FFXIVClientStructs/", StringComparison.Ordinal) + 1)..] : relative.Contains("/InteropGenerator.Runtime/", StringComparison.Ordinal) ? relative[(relative.IndexOf("/InteropGenerator.Runtime/", StringComparison.Ordinal) + 1)..] : relative.StartsWith("generated://", StringComparison.Ordinal) ? relative : Path.GetFileName(relative); bool known = hashes.ContainsKey(key); string hash = hashes.TryGetValue(key, out string? value) ? value : Repository.Sha(location.SourceTree?.GetText().ToString() ?? ""); int line = location.IsInSource ? location.GetLineSpan().StartLinePosition.Line + 1 : 0; return (key, line, hash, known ? "source" : "generated");
+        string relative = Normalize(location.SourceTree?.FilePath ?? "");
+        string key = hashes.ContainsKey(relative) ? relative :
+            relative.Contains("/FFXIVClientStructs/", StringComparison.Ordinal) ? relative[(relative.IndexOf("/FFXIVClientStructs/", StringComparison.Ordinal) + 1)..] :
+            relative.Contains("/InteropGenerator.Runtime/", StringComparison.Ordinal) ? relative[(relative.IndexOf("/InteropGenerator.Runtime/", StringComparison.Ordinal) + 1)..] :
+            relative.StartsWith("generated://", StringComparison.Ordinal) ? relative : Path.GetFileName(relative);
+        bool known = hashes.TryGetValue(key, out string? value);
+        string hash = known ? value! : Repository.Sha(location.SourceTree?.GetText().ToString() ?? "");
+        int line = location.IsInSource ? location.GetLineSpan().StartLinePosition.Line + 1 : 0;
+        return (key, line, hash, known ? "source" : "generated");
     }
     private static bool SourceSeen(SourceInventory source, CSharpCompilation compilation) => compilation.SyntaxTrees.Any(tree => tree.FilePath.Replace('\\', '/').EndsWith(source.Path, StringComparison.Ordinal));
     private static string Normalize(string path) => path.Replace('\\', '/');

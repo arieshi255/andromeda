@@ -171,7 +171,9 @@ impl Service {
     state.value.flags = FLAG_PRODUCER_READY | FLAG_STATE_KNOWN | FLAG_CHARACTER_CONTINUITY;
     state.value.observation_kind = OBSERVATION_KIND_READY;
     state.value.observation_provenance = OBSERVATION_PROVENANCE_NATIVE_READY;
-    state.value.known = KNOWN_ONLINE | KNOWN_CONDITIONS | KNOWN_LOADING | KNOWN_TERRITORY;
+    state.value.known = KNOWN_ONLINE | KNOWN_LOADING | KNOWN_TERRITORY;
+    let (conditions, condition_known) = native.condition_flags.map_or(([0; 112], 0), |value| value.copied());
+    state.value.known |= condition_known;
     state.value.content_id = content_id;
     if native.current_world_id.is_some() {
       state.value.known |= KNOWN_CURRENT_WORLD;
@@ -215,7 +217,7 @@ impl Service {
     // territory projection.
     state.value.territory_id = native.housing_original_territory_id.unwrap_or(native.territory_id);
     state.value.map_id = native.map_id;
-    state.value.condition_flags = native.condition_flags;
+    state.value.condition_flags = conditions;
     if let Some(count) = native.party_count {
       state.value.party_count = count;
       state.value.party_known = 1;
@@ -567,7 +569,7 @@ mod tests {
       level: Some(90),
       online_status_id: Some(17),
       online: true,
-      condition_flags,
+      condition_flags: Some(crate::events::native::PresenceConditions::Complete(condition_flags)),
       territory_id: 1234,
       map_id: 56,
       loading_state: LOADING_LOADING as u32,
@@ -640,6 +642,41 @@ mod tests {
       assert_eq!(snapshot.loading_state, loading_state);
       assert_eq!(snapshot.sample_sequence, sequence as u64 + 1);
     }
+  }
+
+  #[test]
+  fn partial_conditions_never_claim_the_full_native_condition_set() {
+    use crate::events::native::PresenceConditions;
+    let fixture = Fixture::new();
+    let mut native = sample(Some(123), b"Mimi", Some(4));
+    native.condition_flags = Some(PresenceConditions::Presence([true, false, true, false]));
+    fixture.service.sample(0, native);
+    let (status, value) = fixture.snapshot();
+    assert_eq!(status, AN_OK);
+    assert_eq!(value.known & KNOWN_CONDITIONS, 0);
+    assert_eq!(
+      value.known & (KNOWN_DUTY_CONDITION | KNOWN_CUTSCENE_CONDITIONS),
+      KNOWN_DUTY_CONDITION | KNOWN_CUTSCENE_CONDITIONS
+    );
+    assert_eq!(
+      (
+        value.condition_flags[34],
+        value.condition_flags[35],
+        value.condition_flags[58],
+        value.condition_flags[78]
+      ),
+      (1, 0, 1, 0)
+    );
+    let mut missing = sample(Some(123), b"Mimi", Some(4));
+    missing.condition_flags = None;
+    fixture.service.sample(0, missing);
+    let (_, missing) = fixture.snapshot();
+    assert_eq!(
+      missing.known & (KNOWN_CONDITIONS | KNOWN_DUTY_CONDITION | KNOWN_CUTSCENE_CONDITIONS),
+      0
+    );
+    assert_eq!(missing.condition_flags, [0; 112]);
+    println!("PRESENCE_PARTIAL_ABI_BODY_DONE full=not_claimed subsets=copied missing=cleared");
   }
 
   #[test]
@@ -745,7 +782,7 @@ mod tests {
         level: None,
         online_status_id: Some(0),
         online: false,
-        condition_flags: [0; andromeda_ffxiv_api::condition::CONDITION_FLAG_COUNT],
+        condition_flags: Some(crate::events::native::PresenceConditions::Complete([0; 112])),
         territory_id: 0,
         map_id: 0,
         loading_state: 0,
@@ -797,6 +834,47 @@ mod tests {
   }
 
   #[test]
+  fn unknown_conditions_clear_previous_values_without_losing_ready_character() {
+    let fixture = Fixture::new();
+    fixture.service.sample(0, sample(None, b"Mimi", None));
+    let (_, before) = fixture.snapshot();
+    assert_ne!(before.known & KNOWN_CONDITIONS, 0);
+    assert_eq!(before.condition_flags[3], 1);
+
+    let mut incomplete = sample(None, b"Mimi", None);
+    incomplete.condition_flags = None;
+    incomplete.loading_state = LOADING_LOADED as u32;
+    fixture.service.sample(0, incomplete);
+    let (status, unknown) = fixture.snapshot();
+    assert_eq!(status, AN_OK);
+    assert_eq!(unknown.condition_flags, [0; 112]);
+    assert_eq!(unknown.known & KNOWN_CONDITIONS, 0);
+    assert_ne!(unknown.known & KNOWN_CHARACTER_NAME, 0);
+    assert_ne!(unknown.known & KNOWN_TERRITORY, 0);
+    assert_ne!(unknown.known & KNOWN_ONLINE, 0);
+    assert_ne!(unknown.known & KNOWN_LOADING, 0);
+    assert_eq!(unknown.online_state, ONLINE_ONLINE);
+    assert_eq!(unknown.loading_state, LOADING_LOADED);
+    assert_eq!(unknown.sample_sequence, before.sample_sequence + 1);
+    assert_eq!(unknown.continuity_epoch, before.continuity_epoch);
+
+    let mut known_false = sample(None, b"Mimi", None);
+    known_false.condition_flags = Some(crate::events::native::PresenceConditions::Complete([0; 112]));
+    fixture.service.sample(0, known_false);
+    let (_, restored) = fixture.snapshot();
+    assert_ne!(restored.known & KNOWN_CONDITIONS, 0);
+    assert_eq!(restored.condition_flags, [0; 112]);
+    assert_eq!(restored.sample_sequence, unknown.sample_sequence + 1);
+
+    fixture.service.logout();
+    let mut stale = sample(None, b"Mimi", None);
+    stale.condition_flags = None;
+    fixture.service.sample(0, stale);
+    assert_eq!(fixture.snapshot().0, AN_STATUS_NOT_READY);
+    println!("PRESENCE_KNOWNNESS_BODY_DONE known_unknown_known=true ready_preserved=true stale_rejected=true");
+  }
+
+  #[test]
   fn records_only_ready_to_not_ready_transitions_and_rearms_after_recovery() {
     let fixture = Fixture::new();
     fixture.service.sample(0, sample(Some(123), b"Mimi", Some(4)));
@@ -834,7 +912,7 @@ mod tests {
     assert_eq!(status, AN_STATUS_NOT_READY);
     assert_eq!(value.observation_kind, OBSERVATION_KIND_LOGGED_OUT);
     assert_eq!(value.observation_provenance, OBSERVATION_PROVENANCE_LOBBY_LOGGED_OUT);
-    assert_eq!(value.header.minor, 3);
+    assert_eq!(value.header.minor, PRESENCE_STATE_ABI_MINOR);
     assert_eq!(value.flags | value.known | value.content_id, 0);
     assert_eq!(value.character_name, [0; 64]);
     assert!(!fixture.service.logged_out(0));

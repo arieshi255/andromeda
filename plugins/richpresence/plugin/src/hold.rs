@@ -121,7 +121,7 @@ pub(super) fn can_defer_territory_missing_row(
     owned.value.online_state != ONLINE_ONLINE ||
     !known(owned.value.known, KNOWN_LOADING) ||
     owned.value.loading_state != LOADING_LOADED ||
-    !known(owned.value.known, KNOWN_CONDITIONS) ||
+    !(known(owned.value.known, KNOWN_CONDITIONS) || known(owned.value.known, KNOWN_CUTSCENE_CONDITIONS)) ||
     !known(owned.value.known, KNOWN_ONLINE_STATUS_ID)
   {
     return false;

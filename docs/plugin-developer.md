@@ -3,6 +3,9 @@
 This is the source-tree guide for the local plugin API reference. It describes
 the current generic ABI, not a live-game permission or a trusted FFXIV profile.
 
+To extend the runtime itself, see [adding a game or supported game version](game-support.md),
+including the separate native-binding and sheet-schema compatibility decisions.
+
 ## Generate local HTML
 
 Requirements are installed `cargo`/`rustdoc` from this repository's
@@ -53,6 +56,7 @@ not request a game adapter:
   "description": "A short description shown in the installed plugin list.",
   "binary": "hello.dll",
   "abi_major": 1,
+  "hot_update": false,
   "required_interfaces": [],
   "dependencies": {}
 }
@@ -70,6 +74,55 @@ Declare hard plugin dependencies with a map such as
 installed together, and must be Active before the dependent's entry/start runs.
 See [repositories and versioned packages](plugin-repositories.md) for the JSON
 index format, ZIP layout, hosting, update policy, and controlled verification.
+
+`hot_update` is optional and defaults to `false`, so existing manifests remain
+restart-only. A new plugin ID is staged immediately and its first activation is
+queued; this is not the resident-update contract described below. To opt an
+already resident plugin into hot update, **both the old and new manifests** must
+set `hot_update` to `true`, and the package must be a single-DLL package: any
+companion/private DLL makes the update restart-only. The host also requires no
+active or pending dependents.
+
+The plugin's stop operation must synchronously retire all plugin-owned workers,
+callbacks, hooks, and other process-facing resources before it returns. Do not
+return while a worker can still execute plugin code or while a host callback or
+hook can still enter the plugin. The old DLL is retained resident, not unloaded;
+there is no plugin state migration. Replacement loading is asynchronous, and a
+stop, load, or activation failure results in restart-required activation. These
+are host admission checks and plugin promises, not a guarantee that arbitrary
+native code is safe to replace or that state is compatible. Existing
+`richpresence` and `discordbridge` packages must remain at the default (`false`)
+setting.
+
+### Opt in to hot updates
+
+1. Audit the plugin's stop callback. It must return success only after its own
+   workers have exited and its hooks, callbacks, and other process-facing work
+   cannot run again. Do not enable this for a plugin that merely signals a
+   worker to stop or detaches its thread.
+2. Ship an initial **repository-managed**, versioned ZIP with a root
+   `plugin.json` containing `"hot_update": true`. Keep its `id` stable. Package
+   only the plugin DLL (plus non-DLL assets); a companion DLL in either version
+   makes the update restart-only. Existing installations whose manifest omitted
+   the flag cannot hot-update to an opted-in release: they must restart once
+   after installing the opted-in version.
+3. Build the replacement DLL, increment the manifest's semantic `version`, and
+   keep `"hot_update": true` in its root `plugin.json`. Publish a new archive
+   and repository-index release with its own `download_url` and SHA-256; the
+   host installs it under a separate `<id>/<version>` directory. Do not replace
+   the files of an installed version.
+4. In **All Plugins**, review the new release and confirm the update. If the
+   running plugin has no active or pending dependents and the safety checks
+   pass, Andromeda queues its stop and loads the new version asynchronously.
+   Check the installed plugin's **version and state** afterward: *activation
+   queued* is not proof that the new version is Active. If the update reports
+   *restart required* or fails, restart the host to activate the selected
+   version; do not assume the old DLL was unloaded.
+
+Use the [controlled native two-version test](plugin-repositories.md#controlled-verification) as a
+verification example before opting in your own plugin. Hot update does not
+preserve in-memory plugin state or guarantee that a plugin's native dependencies
+are isolated from older loaded versions.
 
 Legacy flat manifests remain readable for local development and existing
 fixtures. A missing version cannot satisfy a versioned dependency, and an
@@ -249,6 +302,13 @@ plugin, coalesce duplicate requests, and dispatch on the next render pass.
   to outlive the plugin's owned state. See the
   [lifecycle design](design/plugin-lifecycle-events.md) and
   [plugin API contract](design/plugin-api.md) for the full boundary.
+* `hot_update: true` is an explicit native opt-in for an already resident ID,
+  and must be set in both old and new manifests. It requires a single-DLL
+  package on both sides and no active or pending dependents. Before returning
+  from stop, synchronously retire owned workers and hooks. The old DLL is
+  retained rather than unloaded, no state is migrated, and asynchronous load or
+  activation failure requires a restart; these host checks are not a native
+  safety guarantee.
 
 The [generated Rust and C reference index](../target/plugin-docs/index.html)
 is API documentation only. The optional FFXIV

@@ -45,6 +45,53 @@ closed `LinkList` layout assertions. This establishes compile-time checks only:
 independent contract/provenance validation, linked/native execution, MSVC and
 runtime-profile authorization remain separate gates.
 
+## Recovered source capture
+
+For recovered native declarations, use a **mutable copy** of FFXIVClientStructs
+at the pinned upstream commit. Keep the repository's read-only clone intact.
+The recovered declarations belong under `research/` in that copy. Select each
+file explicitly by relative path and SHA-256 in a manifest:
+
+```json
+{
+  "schemaVersion": 1,
+  "discriminator": "andromeda.recovered-native-input.v1",
+  "upstreamCommit": "cbc865fb8a24b434db4437daa565e024e4285f7b",
+  "executableSha256": "<exact 64-hex executable digest>",
+  "scope": "<bounded recovered declaration set>",
+  "apiSources": [{ "path": "research/example/Type.cs", "sha256": "<source digest>" }]
+}
+```
+
+```sh
+dotnet "$GENERATOR" --clone "$MUTABLE_FCS" \
+  --recovered-source-manifest "$INPUT" --output "$FRESH_CANDIDATE" --emit
+```
+
+The existing source generators and runtime must be unchanged at the pinned
+commit. Shadow builds use absolute intermediate/output paths and can reuse
+`NUGET_PACKAGES` and `DOTNET_CLI_HOME`. The selected declarations pass through
+the ordinary C# capture, layout oracle and Rust emitter. Excluded upstream API
+files remain inventory-only. Source bytes and tooling status are rechecked
+after capture; the input manifest and its hash are archived beside the IR.
+
+`recovered-bindings.json` and `rust/src/native/binding_metadata.rs` describe the
+selected source's own binding set. `candidate_hooks.rs` derives typed arguments
+and signed returns from those emitted wrappers. Static-data accessors do not
+get callable hook aliases. Explicit-layout descriptors and `*Prefix` types are
+readable source extents, not independently measured complete native objects.
+
+This capture mode rejects replay/selection/C-table switches. It does not select
+an adapter family or authorize an executable. `--skip-rust-check` defers the
+Windows check; execute an independent native fixture before making ABI claims.
+The rejection suite records actual CLI exits and raw diagnostics:
+
+```sh
+python3 tools/ffxiv-api-validation/check_recovered_input.py \
+  --generator "$GENERATOR" --clone "$MUTABLE_FCS" --manifest "$INPUT" \
+  --output "$NEW_REJECTION_EVIDENCE"
+```
+
 ## Isolated legacy-layout repair
 
 This path derives **layout data only**, without changing shipping files or

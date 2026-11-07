@@ -21,7 +21,7 @@ use andromeda_abi::{
   AnStatus, AnStr
 };
 use andromeda_common::adapters::{
-  AdapterEventDrain, AdapterEventPass, InterfaceProvider, InterfacePublication, InterfaceTable, SessionAccess
+  InterfaceProvider, InterfacePublication, InterfaceTable, OptionalSessionAttachment, SessionAccess
 };
 use andromeda_ffxiv_api::data_abi::{
   AN_FFXIV_NO_SUBROW, AN_FFXIV_ROW_KEY_HAS_SUBROW, AnFfxivDataFieldDescriptorsFn, AnFfxivDataMetadataFn,
@@ -172,7 +172,7 @@ impl SheetDataProvider {
     count: *mut u32,
     required: *mut u64
   ) -> Result<(), AnStatus> {
-    let schema = crate::sheet_admission::GENERATED_SCHEMA_INPUT_MANIFEST_SHA256.as_bytes();
+    let schema = self.data.identity().schema_input_manifest.as_bytes();
     let revision = self.data.identity().marker_revision.as_bytes();
     let profile = hex_digest(&self.data.identity().profile_digest);
     let required_bytes = checked_sum(&[schema.len(), revision.len(), profile.len()])?;
@@ -297,7 +297,8 @@ impl SheetDataProvider {
     required: *mut u64
   ) -> Result<(), AnStatus> {
     let header = self.data.read_header(sheet).map_err(map_reader_error)?;
-    let encoded = sheet_data_encode::encode_field_descriptors(sheet, &header).map_err(map_encode_error)?;
+    let encoded = sheet_data_encode::encode_field_descriptors(self.data.reader().schema(), sheet, &header)
+      .map_err(map_encode_error)?;
     let required_count = u32::try_from(encoded.fields.len()).map_err(|_| AN_STATUS_UNSUPPORTED)?;
     let required_bytes = encoded.bytes.len();
     unsafe {
@@ -427,7 +428,8 @@ impl SheetDataProvider {
     if row.generation != self.data.identity().runtime_generation {
       return Err(AN_STATUS_STALE);
     }
-    let encoded = sheet_data_encode::encode_row_values(sheet, &header, &row).map_err(map_encode_error)?;
+    let encoded = sheet_data_encode::encode_row_values(self.data.reader().schema(), sheet, &header, &row)
+      .map_err(map_encode_error)?;
     let required_count = u32::try_from(encoded.values.len()).map_err(|_| AN_STATUS_UNSUPPORTED)?;
     let required_bytes = encoded.bytes.len();
     unsafe {
@@ -539,7 +541,7 @@ impl InterfaceProvider for SheetDataProvider {
   }
 }
 
-impl AdapterEventDrain for SheetDataProvider {
+impl OptionalSessionAttachment for SheetDataProvider {
   fn bind_session(&self, id: u64, context: usize) -> Result<(), AnStatus> {
     if id == 0 || context == 0 {
       return Err(AN_STATUS_INVALID_ARGUMENT);
@@ -592,63 +594,49 @@ impl AdapterEventDrain for SheetDataProvider {
     AN_OK
   }
 
-  fn close_session(&self, id: u64) {
+  fn close_session(&self, id: u64) -> Result<(), AnStatus> {
     let session = self
       .sessions
       .lock()
-      .ok()
-      .and_then(|sessions| sessions.values().find(|s| s.id == id).cloned());
+      .map_err(|_| AN_STATUS_FAULT)?
+      .values()
+      .find(|s| s.id == id)
+      .cloned();
     if let Some(session) = session {
       session.active.store(false, Ordering::Release);
       session.gate.close();
       if session.gate.is_quiescent() {
         ffi::unbind(session.context, self);
-        if let Ok(mut sessions) = self.sessions.lock() {
-          sessions.remove(&session.context);
-        }
+        self
+          .sessions
+          .lock()
+          .map_err(|_| AN_STATUS_FAULT)?
+          .remove(&session.context);
       }
     }
+    Ok(())
   }
 
   fn session_quiescent(&self, id: u64) -> bool {
-    let Some(session) = self
-      .sessions
-      .lock()
-      .ok()
-      .and_then(|sessions| sessions.values().find(|s| s.id == id).cloned())
-    else {
+    let sessions = match self.sessions.lock() {
+      Ok(sessions) => sessions,
+      Err(_) => return false
+    };
+    let Some(session) = sessions.values().find(|s| s.id == id).cloned() else {
       return true;
     };
+    drop(sessions);
     let quiet = session.gate.is_quiescent();
     if quiet && session.gate.is_closed() {
       ffi::unbind(session.context, self);
-      if let Ok(mut sessions) = self.sessions.lock() {
-        sessions.remove(&session.context);
+      match self.sessions.lock() {
+        Ok(mut sessions) => {
+          sessions.remove(&session.context);
+        }
+        Err(_) => return false
       }
     }
     quiet
-  }
-
-  /// Sheet reads use per-call admission and the data-local reader; this
-  /// provider retains no render-owner thread or serialized cursor.
-  fn rebind_session(
-    &self,
-    _id: u64,
-    _previous: std::thread::ThreadId,
-    _replacement: std::thread::ThreadId
-  ) -> AnStatus {
-    AN_OK
-  }
-
-  fn begin_pass(&self) -> Result<Box<dyn AdapterEventPass + '_>, AnStatus> {
-    Ok(Box::new(EmptyPass))
-  }
-}
-
-struct EmptyPass;
-impl AdapterEventPass for EmptyPass {
-  fn step(&mut self) -> Result<Option<andromeda_common::adapters::AdapterEventOutcome>, AnStatus> {
-    Ok(None)
   }
 }
 
@@ -1175,7 +1163,7 @@ mod tests {
 
   impl Drop for Fixture {
     fn drop(&mut self) {
-      self.provider.close_session(42);
+      let _ = self.provider.close_session(42);
       unsafe {
         drop(Box::from_raw(self.context as *mut u8));
       }
@@ -1909,7 +1897,7 @@ mod tests {
 
     assert_eq!(fixture.provider.activate_session(42), AN_OK);
     let _metadata = metadata(&fixture, table);
-    fixture.provider.close_session(42);
+    let _ = fixture.provider.close_session(42);
     assert_eq!(
       unsafe {
         metadata_callback(
@@ -1933,7 +1921,7 @@ mod tests {
     let closed_fixture = fixture();
     let closed_table = table(&closed_fixture);
     let metadata = closed_table.metadata.unwrap();
-    closed_fixture.provider.close_session(42);
+    let _ = closed_fixture.provider.close_session(42);
     let mut count = 0;
     let mut required = 0;
     assert_eq!(
@@ -1972,4 +1960,6 @@ mod tests {
       AN_STATUS_REVOKED
     );
   }
+
+  include!("sheet_data_provider_generation_tests.rs");
 }

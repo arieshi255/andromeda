@@ -19,7 +19,7 @@
     {
       "name": "game.ffxiv.data",
       "major": 1,
-      "min_minor": 1,
+      "min_minor": 2,
       "min_size": 64
     }
   ],

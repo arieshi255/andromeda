@@ -778,6 +778,10 @@ unsafe extern "C" fn input_text(
 }
 
 #[cfg(test)]
+#[path = "plugin_theme_tests.rs"]
+mod theme_tests;
+
+#[cfg(test)]
 mod tests {
   use super::*;
   use crate::plugins::{CallbackKind, with_callback_scope};

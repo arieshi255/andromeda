@@ -193,14 +193,14 @@ impl BindingSpec {
 
 /// A direct executable route. The module/profile identity is checked by the
 /// execution context before this route is used.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DirectRoute {
   pub module_id: u64,
   pub signature: Signature<'static>,
   pub domain: super::context::TargetDomain
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct VirtualRoute {
   pub module_id: u64,
   pub slot: u32,
@@ -214,7 +214,7 @@ pub enum StaticIndirection {
   Pointer
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StaticRoute {
   pub module_id: u64,
   pub signature: Signature<'static>,
@@ -222,7 +222,7 @@ pub struct StaticRoute {
   pub length: u64
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BindingRoute {
   Direct(DirectRoute),
   Virtual(VirtualRoute),
@@ -249,7 +249,7 @@ impl BindingRoute {
 
 /// Profile-owned route and compatibility metadata. It contains no caller
 /// supplied target, slot, adjustment, ABI override, or fallback signature.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BindingEntry {
   pub id: BindingId,
   pub abi: AbiContract,

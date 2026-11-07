@@ -84,19 +84,21 @@ internal static class CApiEmitter
             File.WriteAllText(Path.Combine(apiRoot, "include", "andromeda_ffxiv_native_" + name[9..] + ".h"), EmitHeaderShard(part, name[9..]));
         }
         File.WriteAllText(Path.Combine(root, "mod.rs"), EmitRustRoot(rows, shardNames, ComputeSchema(ir, rows)));
+        LayoutSchema.Write(ir, rows.Select(row => row.Entry), Path.Combine(apiRoot, "include", "andromeda_ffxiv_native.layout.json"));
         FormatRustFiles(root, apiRoot);
-        File.WriteAllText(Path.Combine(apiRoot, "include", "andromeda_ffxiv_native.h"), EmitHeaderRoot(shardNames));
+        File.WriteAllText(Path.Combine(apiRoot, "include", "andromeda_ffxiv_native.h"), EmitHeaderRoot(shardNames, ComputeSchema(ir, rows), rows.Count));
         RegisterRoot(apiRoot);
 
         var inventory = new CApiInventory
         {
-            SchemaVersion = 1,
+            SchemaVersion = 2,
             IrSha256 = irSha256,
             FrozenRoutingSha256 = frozenRoutingSha256,
             FrozenCount = rows.Count,
             SupportedCount = rows.Count(row => !row.Callback),
             UnsupportedCount = rows.Count(row => row.Callback),
             SchemaHex = Convert.ToHexString(ComputeSchema(ir, rows)).ToLowerInvariant(),
+            LayoutManifestSha256 = Hex(LayoutSchema.Hash(ir, rows.Select(row => row.Entry))),
             Outputs = GeneratedOutputs(apiRoot),
             Rows = rows.Select((row, index) => new CApiInventoryRow
             {
@@ -137,7 +139,7 @@ internal static class CApiEmitter
         return result;
     }
 
-    private static Dictionary<(string Owner, string Method, string Marker), WrapperSignature> ReadWrapperSources(string root)
+    internal static Dictionary<(string Owner, string Method, string Marker), WrapperSignature> ReadWrapperSources(string root)
     {
         var result = new Dictionary<(string, string, string), WrapperSignature>();
         if (!Directory.Exists(root)) throw new DirectoryNotFoundException("Rust wrapper source root: " + root);
@@ -177,7 +179,8 @@ internal static class CApiEmitter
                     Match marker = Regex.Match(body[paramsClose..], @"Binding_([0-9a-f]{12})");
                     if (!marker.Success) continue;
                     var key = (implMatch.Groups[1].Value, method, "Binding_" + marker.Groups[1].Value);
-                    result[key] = new WrapperSignature(parameters, resultType);
+                    bool receiver = body[(paramsOpen + 1)..paramsClose].Contains("__andromeda_receiver:", StringComparison.Ordinal);
+                    result[key] = new WrapperSignature(parameters, resultType, resultInner[(errorComma + 1)..].Trim(), receiver);
                 }
             }
         }
@@ -191,7 +194,7 @@ internal static class CApiEmitter
         for (int index = open; index < text.Length; index++)
         {
             if (text[index] == opening) depth++;
-            else if (text[index] == closing && --depth == 0) return index;
+            else if (text[index] == closing && !(closing == '>' && index > 0 && text[index - 1] == '-') && --depth == 0) return index;
         }
         return -1;
     }
@@ -200,7 +203,7 @@ internal static class CApiEmitter
         int angle = 0, paren = 0;
         for (int index = 0; index < text.Length; index++)
         {
-            switch (text[index]) { case '<': angle++; break; case '>': angle--; break; case '(': paren++; break; case ')': paren--; break; case ',' when angle == 0 && paren == 0: return index; }
+            switch (text[index]) { case '<': angle++; break; case '>' when index == 0 || text[index - 1] != '-': angle--; break; case '(': paren++; break; case ')': paren--; break; case ',' when angle == 0 && paren == 0: return index; }
         }
         return -1;
     }
@@ -209,7 +212,7 @@ internal static class CApiEmitter
         var values = new List<string>(); int start = 0, angle = 0, paren = 0;
         for (int index = 0; index < text.Length; index++)
         {
-            switch (text[index]) { case '<': angle++; break; case '>': angle--; break; case '(': paren++; break; case ')': paren--; break; case ',' when angle == 0 && paren == 0: values.Add(text[start..index].Trim()); start = index + 1; break; }
+            switch (text[index]) { case '<': angle++; break; case '>' when index == 0 || text[index - 1] != '-': angle--; break; case '(': paren++; break; case ')': paren--; break; case ',' when angle == 0 && paren == 0: values.Add(text[start..index].Trim()); start = index + 1; break; }
         }
         if (start < text.Length) values.Add(text[start..].Trim());
         return values.Where(value => value.Length != 0).ToList();
@@ -217,16 +220,10 @@ internal static class CApiEmitter
 
     private static byte[] ComputeSchema(IrDocument ir, IReadOnlyList<CApiRow> rows)
     {
-        byte[] typeManifest = Hash(Encode(writer =>
-        {
-            foreach (TypeRecord type in ir.Types.OrderBy(type => type.Id, StringComparer.Ordinal))
-            {
-                Span(writer, type.Id); Span(writer, type.Kind); U32(writer, (uint)(type.EffectiveSize ?? -1)); U32(writer, (uint)(type.Alignment ?? -1));
-            }
-        }));
+        byte[] typeManifest = LayoutSchema.Hash(ir, rows.Select(row => row.Entry));
         return Hash(Encode(writer =>
         {
-            U32(writer, 1); Span(writer, "andromeda.ffxiv.native.schema"); Span(writer, typeManifest);
+            U32(writer, 2); Span(writer, "andromeda.ffxiv.native.schema"); Span(writer, typeManifest);
             foreach (CApiRow row in rows)
             {
                 Span(writer, row.Entry.LogicalId); writer.Write(BindingId(row.Entry.LogicalId)); writer.Write(ContractHash(row.Entry));
@@ -360,10 +357,13 @@ internal static class CApiEmitter
     private static string RustResultType(MemberRecord member, Dictionary<string, RustTypeInfo> types)
         => RustLowering.TryQualifiedType(string.IsNullOrWhiteSpace(member.ReturnType) ? member.Type : member.ReturnType, member.TypeShape, types, null, true, out string result, out _) ? result : "";
 
-    private static string EmitHeaderRoot(IReadOnlyList<string> shards)
+    private static string EmitHeaderRoot(IReadOnlyList<string> shards, byte[] schema, int count)
     {
         var b = new StringBuilder("#ifndef ANDROMEDA_FFXIV_NATIVE_H\n#define ANDROMEDA_FFXIV_NATIVE_H\n#include <andromeda_native.h>\n#include <string.h>\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n");
         b.AppendLine("typedef AnNativeAddress AnFfxivAddress;");
+        b.AppendLine($"#define ANDROMEDA_FFXIV_BINDING_COUNT {count}u");
+        b.AppendLine("/* Pass this client-compiled schema to open; do not echo the host's schema. */");
+        b.AppendLine("static const AnNativeHash ANDROMEDA_FFXIV_SCHEMA = {{ " + string.Join(", ", schema.Select(value => $"0x{value:x2}")) + " }};");
         b.AppendLine("static inline AnNativeValueV1 andromeda_ffxiv_pack_u8(uint8_t value) { AnNativeValueV1 result = { 1u, 0u, value }; return result; }");
         b.AppendLine("static inline AnNativeValueV1 andromeda_ffxiv_pack_i8(int8_t value) { AnNativeValueV1 result = { 2u, 0u, (uint8_t)value }; return result; }");
         b.AppendLine("static inline AnNativeValueV1 andromeda_ffxiv_pack_u16(uint16_t value) { AnNativeValueV1 result = { 3u, 0u, value }; return result; }");
@@ -599,14 +599,24 @@ internal static class CApiEmitter
     private static void RegisterRoot(string apiRoot) { string path = Path.Combine(apiRoot, "src", "lib.rs"); if (!File.Exists(path)) return; string text = File.ReadAllText(path); if (!text.Split('\n').Any(line => line.Trim() == "pub mod c_api;")) File.WriteAllText(path, text.TrimEnd() + "\npub mod c_api;\n"); }
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.Never };
 
-    private static void FormatRustFiles(string cApiRoot, string apiRoot)
+    internal static void FormatRustFiles(string cApiRoot, string apiRoot)
     {
         string[] files = Directory.GetFiles(cApiRoot, "*.rs", SearchOption.TopDirectoryOnly);
         if (files.Length == 0) return;
         var process = new ProcessStartInfo("rustfmt") { WorkingDirectory = apiRoot, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        // Scratch outputs sit outside rust-toolchain.toml; retain this repository's
+        // formatter and its nightly-only style settings there too.
+        process.ArgumentList.Add("+nightly");
         process.ArgumentList.Add("--edition"); process.ArgumentList.Add("2024"); process.ArgumentList.Add("--config"); process.ArgumentList.Add("skip_children=true");
         string config = Path.Combine(Directory.GetCurrentDirectory(), "rustfmt.toml");
-        if (File.Exists(config)) { process.ArgumentList.Add("--config-path"); process.ArgumentList.Add(config); }
+        if (File.Exists(config))
+        {
+            // Repository-relative exclusions do not apply to emitted shards,
+            // and rustfmt cannot match paths outside their configuration root.
+            string localConfig = Path.Combine(apiRoot, "rustfmt.generated.toml");
+            File.WriteAllLines(localConfig, File.ReadLines(config).Where(line => !line.TrimStart().StartsWith("ignore =", StringComparison.Ordinal)));
+            process.ArgumentList.Add("--config-path"); process.ArgumentList.Add(Path.GetFullPath(localConfig));
+        }
         foreach (string file in files) process.ArgumentList.Add(Path.GetRelativePath(apiRoot, file));
         using Process? formatter = Process.Start(process);
         if (formatter is null) throw new InvalidOperationException("failed to start rustfmt for generated C API");
@@ -617,6 +627,9 @@ internal static class CApiEmitter
 
     internal static void RunRegressionTests()
     {
+        if (SplitTopLevel("callback: Option<unsafe extern \"win64\" fn(u8, u8) -> ()>, userdata: *mut core::ffi::c_void").Count != 2)
+            throw new InvalidOperationException("callback arrow swallowed trailing wrapper argument");
+        LayoutSchema.RunRegressionTests();
         ExpectFailure(() => Kind(new FrozenValue { Kind = "aggregate", Width = 8 }, "", new(StringComparer.Ordinal)), "unknown carrier");
         ExpectFailure(() => Kind(new FrozenValue { Kind = "integer", Width = 24 }, "", new(StringComparer.Ordinal)), "wrong integer width");
         ExpectFailure(() => Kind(new FrozenValue { Kind = "float", Width = 16 }, "", new(StringComparer.Ordinal)), "wrong float width");
@@ -664,7 +677,7 @@ internal static class CApiEmitter
         return value;
     }
 
-    private sealed record WrapperSignature(IReadOnlyList<string> Parameters, string ReturnType);
+    internal sealed record WrapperSignature(IReadOnlyList<string> Parameters, string ReturnType, string ErrorType, bool HasReceiver);
     private sealed record CApiRow(FrozenBinding Entry, MemberRecord Member, RustTypeInfo Owner, string Method, string Marker, bool Callback, string Function, Dictionary<string, RustTypeInfo> Types, WrapperSignature? Wrapper);
 }
 
@@ -681,6 +694,7 @@ internal sealed class CApiEmissionResult
 internal sealed class FrozenRoutingDocument { public string IrSha256 { get; init; } = ""; public int CallableCount { get; init; } public List<FrozenBinding> Entries { get; init; } = []; }
 internal sealed class FrozenBinding
 {
+    public JsonElement? Layout { get; init; }
     public string LogicalId { get; init; } = "";
     public string BindingKind { get; init; } = "";
     public List<FrozenValue> Arguments { get; init; } = [];
@@ -699,6 +713,7 @@ internal sealed class CApiInventory
     public int SupportedCount { get; init; }
     public int UnsupportedCount { get; init; }
     public string SchemaHex { get; init; } = "";
+    public string LayoutManifestSha256 { get; init; } = "";
     public Dictionary<string, string> Outputs { get; init; } = new(StringComparer.Ordinal);
     public List<CApiInventoryRow> Rows { get; init; } = [];
     public CApiSemanticAudit SemanticAudit { get; init; } = new();

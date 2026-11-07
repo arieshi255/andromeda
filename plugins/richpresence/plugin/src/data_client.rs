@@ -9,19 +9,19 @@ use andromeda_abi::{
   AN_STATUS_REVOKED, AN_STATUS_STALE, AN_STATUS_UNSUPPORTED, AN_STATUS_VERSION, AnStatus, AnStr
 };
 use andromeda_ffxiv_api::data_abi::{
-  AN_FFXIV_NO_SUBROW, AN_FFXIV_ROW_KEY_HAS_SUBROW, AN_FFXIV_VALUE_BOOL, AN_FFXIV_VALUE_F32_BITS,
-  AN_FFXIV_VALUE_SESTRING_BYTES, AN_FFXIV_VALUE_SIGNED8, AN_FFXIV_VALUE_SIGNED16, AN_FFXIV_VALUE_SIGNED32,
-  AN_FFXIV_VALUE_SIGNED64, AN_FFXIV_VALUE_UNSIGNED8, AN_FFXIV_VALUE_UNSIGNED16, AN_FFXIV_VALUE_UNSIGNED32,
-  AN_FFXIV_VALUE_UNSIGNED64, AnFfxivDataFieldDescriptorsFn, AnFfxivDataMetadataV1, AnFfxivDataRowKeysFn,
-  AnFfxivDataRowValuesFn, AnFfxivDataSheetInfoFn, AnFfxivDataSheetNamesFn, AnFfxivDataV1, AnFfxivFieldDescriptorV1,
-  AnFfxivFieldValueV1, AnFfxivLanguage, AnFfxivRowKeyV1, AnFfxivSheetPageV1, FFXIV_DATA_MAJOR,
-  FFXIV_DATA_MAX_OUTPUT_BYTES, FFXIV_DATA_MINOR, FFXIV_DATA_NAMESPACE
+  AN_FFXIV_DERIVED_ORDINAL_BASE, AN_FFXIV_FIELD_DERIVED, AN_FFXIV_NO_SUBROW, AN_FFXIV_ROW_KEY_HAS_SUBROW,
+  AN_FFXIV_VALUE_BOOL, AN_FFXIV_VALUE_F32_BITS, AN_FFXIV_VALUE_SESTRING_BYTES, AN_FFXIV_VALUE_SIGNED8,
+  AN_FFXIV_VALUE_SIGNED16, AN_FFXIV_VALUE_SIGNED32, AN_FFXIV_VALUE_SIGNED64, AN_FFXIV_VALUE_UNSIGNED8,
+  AN_FFXIV_VALUE_UNSIGNED16, AN_FFXIV_VALUE_UNSIGNED32, AN_FFXIV_VALUE_UNSIGNED64, AnFfxivDataFieldDescriptorsFn,
+  AnFfxivDataMetadataV1, AnFfxivDataRowKeysFn, AnFfxivDataRowValuesFn, AnFfxivDataSheetInfoFn, AnFfxivDataSheetNamesFn,
+  AnFfxivDataV1, AnFfxivFieldDescriptorV1, AnFfxivFieldValueV1, AnFfxivLanguage, AnFfxivRowKeyV1, AnFfxivSheetPageV1,
+  FFXIV_DATA_MAJOR, FFXIV_DATA_MAX_OUTPUT_BYTES, FFXIV_DATA_MINOR, FFXIV_DATA_NAMESPACE
 };
+use andromeda_ffxiv_sdk::safety::{self, BoundedCountsPolicy, SafetyError};
 use andromeda_sdk::{Host, Interface};
 use core::ffi::c_void;
 use core::mem::size_of;
 
-const INPUT_MANIFEST_SHA256: &str = "f45417d85743fec614c95a398ce802bd437eaa90577c0a44f3a7aeca9259fa8f";
 const SCHEMA_MAJOR: u32 = 1;
 const SCHEMA_MINOR: u32 = 0;
 const MAX_SHEET_NAME_BYTES: usize = 256;
@@ -155,7 +155,8 @@ struct SheetInfo {
 #[derive(Clone, Copy)]
 struct FieldSpec {
   ordinal: u32,
-  kind: u32
+  kind: u32,
+  flags: u32
 }
 
 struct RowData {
@@ -233,14 +234,12 @@ impl DataClient {
 
   pub(super) fn territory(&self, id: u32) -> Result<TerritoryInfo, DataClientError> {
     let generation = self.begin_bundle()?;
-    let territory = self.fields(
-      "TerritoryType",
-      &[
-        ("name", AN_FFXIV_VALUE_SESTRING_BYTES),
-        ("place_name", AN_FFXIV_VALUE_UNSIGNED16),
-        ("loading_image", AN_FFXIV_VALUE_UNSIGNED8)
-      ]
-    )?;
+    let expected = [
+      ("name", AN_FFXIV_VALUE_SESTRING_BYTES),
+      ("place_name", AN_FFXIV_VALUE_UNSIGNED16),
+      ("loading_image", AN_FFXIV_VALUE_UNSIGNED8)
+    ];
+    let territory = self.fields("TerritoryType", &expected)?;
     let place = self.fields("PlaceName", &[("name", AN_FFXIV_VALUE_SESTRING_BYTES)])?;
     // Keep this row miss typed as `MissingRow`; the plugin's held-only
     // exception is allowed only for this exact TerritoryType lookup, never
@@ -308,8 +307,10 @@ impl DataClient {
         &mut required
       )
     };
-    accept_probe(status)?;
-    let (record_count, byte_count) = bounded_counts(count, required, size_of::<AnFfxivFieldDescriptorV1>())?;
+    safety::accept_probe(status).map_err(DataClientError::Status)?;
+    let (record_count, byte_count) =
+      safety::bounded_counts(count, required, size_of::<AnFfxivFieldDescriptorV1>(), bounds_policy())
+        .map_err(map_safety_error)?;
     records.resize(record_count, AnFfxivFieldDescriptorV1::default());
     output_bytes.resize(byte_count, 0);
     let status = unsafe {
@@ -325,19 +326,26 @@ impl DataClient {
         &mut required
       )
     };
-    require_ok(status)?;
+    safety::require_ok(status).map_err(DataClientError::Status)?;
     if count as usize != record_count || required as usize != byte_count {
       return Err(DataClientError::Malformed);
     }
     let mut found = Vec::with_capacity(expected.len());
     let mut selected_ordinals = Vec::with_capacity(expected.len());
+    let mut ordinals = std::collections::HashSet::new();
+    for descriptor in &records {
+      if !valid_field_flags(descriptor.ordinal, descriptor.flags) ||
+        descriptor.reserved != 0 ||
+        !ordinals.insert(descriptor.ordinal)
+      {
+        return Err(DataClientError::Malformed);
+      }
+    }
     for (path, kind) in expected.iter().copied() {
       let mut match_value = None;
       for descriptor in records.iter() {
-        if descriptor.flags != 0 || descriptor.reserved != 0 {
-          return Err(DataClientError::Malformed);
-        }
-        let name = bounded_span(&output_bytes, descriptor.name_offset, descriptor.name_len)?;
+        let name =
+          safety::bounded_span(&output_bytes, descriptor.name_offset, descriptor.name_len).map_err(map_safety_error)?;
         let name = core::str::from_utf8(name).map_err(|_| DataClientError::Malformed)?;
         if name == path {
           if descriptor.value_kind != kind || match_value.is_some() {
@@ -345,7 +353,8 @@ impl DataClient {
           }
           match_value = Some(FieldSpec {
             ordinal: descriptor.ordinal,
-            kind
+            kind,
+            flags: descriptor.flags
           });
         }
       }
@@ -418,7 +427,7 @@ impl DataClient {
         &mut total_page_count
       )
     };
-    accept_probe(status)?;
+    safety::accept_probe(status).map_err(DataClientError::Status)?;
     let page_bytes = (page_count as usize)
       .checked_mul(size_of::<AnFfxivSheetPageV1>())
       .ok_or(DataClientError::UnsupportedLanguage)?;
@@ -449,7 +458,7 @@ impl DataClient {
         &mut total_page_count
       )
     };
-    require_ok(status)?;
+    safety::require_ok(status).map_err(DataClientError::Status)?;
     if page_count as usize != pages.len() || language_count as usize != languages.len() || total_page_count < page_count
     {
       return Err(DataClientError::Malformed);
@@ -503,8 +512,10 @@ impl DataClient {
         &mut required
       )
     };
-    accept_probe(status)?;
-    let (record_count, byte_count) = bounded_counts(count, required, size_of::<AnFfxivFieldValueV1>())?;
+    safety::accept_probe(status).map_err(DataClientError::Status)?;
+    let (record_count, byte_count) =
+      safety::bounded_counts(count, required, size_of::<AnFfxivFieldValueV1>(), bounds_policy())
+        .map_err(map_safety_error)?;
     values.resize(record_count, AnFfxivFieldValueV1::default());
     bytes.resize(byte_count, 0);
     let status = unsafe {
@@ -523,7 +534,7 @@ impl DataClient {
         &mut required
       )
     };
-    require_ok(status)?;
+    safety::require_ok(status).map_err(DataClientError::Status)?;
     if count as usize != record_count || required as usize != byte_count {
       return Err(DataClientError::Malformed);
     }
@@ -534,7 +545,7 @@ impl DataClient {
       }
       if values
         .iter()
-        .any(|value| value.ordinal == field.ordinal && value.value_kind != field.kind)
+        .any(|value| value.ordinal == field.ordinal && (value.value_kind != field.kind || value.flags != field.flags))
       {
         return Err(DataClientError::Schema);
       }
@@ -560,7 +571,7 @@ fn read_metadata(capability: &DataCapability, expected: Option<u64>) -> Result<M
       &mut required
     )
   };
-  accept_probe(status)?;
+  safety::accept_probe(status).map_err(DataClientError::Status)?;
   if count != 1 ||
     required as usize > FFXIV_DATA_MAX_OUTPUT_BYTES as usize ||
     size_of::<AnFfxivDataMetadataV1>() + required as usize > FFXIV_DATA_MAX_OUTPUT_BYTES as usize
@@ -580,7 +591,7 @@ fn read_metadata(capability: &DataCapability, expected: Option<u64>) -> Result<M
       &mut required
     )
   };
-  require_ok(status)?;
+  safety::require_ok(status).map_err(DataClientError::Status)?;
   if count != 1 ||
     required as usize != bytes.len() ||
     metadata.flags != 0 ||
@@ -608,7 +619,7 @@ fn read_metadata(capability: &DataCapability, expected: Option<u64>) -> Result<M
   {
     return Err(DataClientError::Malformed);
   }
-  if schema.1 != INPUT_MANIFEST_SHA256.as_bytes() ||
+  if core::str::from_utf8(schema.1).is_err() ||
     core::str::from_utf8(revision.1).is_err() ||
     core::str::from_utf8(profile.1).is_err()
   {
@@ -627,7 +638,7 @@ fn metadata_span<'a>(bytes: &'a [u8], offset: u64, len: u64) -> Result<(usize, &
     return Err(DataClientError::Malformed);
   }
   let start = usize::try_from(offset).map_err(|_| DataClientError::Malformed)?;
-  let span = bounded_span(bytes, offset, len)?;
+  let span = safety::bounded_span(bytes, offset, len).map_err(map_safety_error)?;
   Ok((start, span))
 }
 
@@ -674,7 +685,7 @@ fn find_row(
       if status == AN_STATUS_NOT_FOUND {
         break;
       }
-      require_ok(status)?;
+      safety::require_ok(status).map_err(DataClientError::Status)?;
       if count as usize > capacity {
         return Err(DataClientError::Malformed);
       }
@@ -702,16 +713,24 @@ fn find_row(
   Err(DataClientError::MissingRow)
 }
 
+fn valid_field_flags(ordinal: u32, flags: u32) -> bool {
+  if ordinal >= AN_FFXIV_DERIVED_ORDINAL_BASE {
+    flags == AN_FFXIV_FIELD_DERIVED
+  } else {
+    flags == 0
+  }
+}
+
 fn validate_values(values: &[AnFfxivFieldValueV1], bytes: &[u8]) -> Result<(), DataClientError> {
   let mut ordinals = Vec::new();
   for value in values {
-    if value.flags != 0 || value.reserved != 0 || ordinals.contains(&value.ordinal) {
+    if !valid_field_flags(value.ordinal, value.flags) || value.reserved != 0 || ordinals.contains(&value.ordinal) {
       return Err(DataClientError::Malformed);
     }
     ordinals.push(value.ordinal);
     match value.value_kind {
       AN_FFXIV_VALUE_SESTRING_BYTES => {
-        bounded_span(bytes, value.bytes_offset, value.bytes_len)?;
+        safety::bounded_span(bytes, value.bytes_offset, value.bytes_len).map_err(map_safety_error)?;
         if value.value_u64 != 0 {
           return Err(DataClientError::Malformed);
         }
@@ -746,7 +765,7 @@ fn validate_values(values: &[AnFfxivFieldValueV1], bytes: &[u8]) -> Result<(), D
 fn scalar(values: &[AnFfxivFieldValueV1], field: FieldSpec) -> Result<u64, DataClientError> {
   values
     .iter()
-    .find(|value| value.ordinal == field.ordinal && value.value_kind == field.kind)
+    .find(|value| value.ordinal == field.ordinal && value.value_kind == field.kind && value.flags == field.flags)
     .map(|value| value.value_u64)
     .ok_or(DataClientError::Schema)
 }
@@ -755,34 +774,24 @@ fn text(row: &RowData, field: FieldSpec) -> Result<String, DataClientError> {
   let value = row
     .values
     .iter()
-    .find(|value| value.ordinal == field.ordinal && value.value_kind == field.kind)
+    .find(|value| value.ordinal == field.ordinal && value.value_kind == field.kind && value.flags == field.flags)
     .ok_or(DataClientError::Schema)?;
-  let encoded = bounded_span(&row.bytes, value.bytes_offset, value.bytes_len)?;
-  decode_text(encoded)
+  let encoded = safety::bounded_span(&row.bytes, value.bytes_offset, value.bytes_len).map_err(map_safety_error)?;
+  safety::decode_text(encoded).map_err(map_safety_error)
 }
 
-fn bounded_span<'a>(bytes: &'a [u8], offset: u64, len: u64) -> Result<&'a [u8], DataClientError> {
-  let start = usize::try_from(offset).map_err(|_| DataClientError::Malformed)?;
-  let length = usize::try_from(len).map_err(|_| DataClientError::Malformed)?;
-  let end = start.checked_add(length).ok_or(DataClientError::Malformed)?;
-  bytes.get(start..end).ok_or(DataClientError::Malformed)
-}
-
-fn bounded_counts(count: u32, bytes: u64, record_size: usize) -> Result<(usize, usize), DataClientError> {
-  let records = usize::try_from(count).map_err(|_| DataClientError::UnsupportedLanguage)?;
-  let bytes = usize::try_from(bytes).map_err(|_| DataClientError::UnsupportedLanguage)?;
-  let record_bytes = records
-    .checked_mul(record_size)
-    .ok_or(DataClientError::UnsupportedLanguage)?;
-  if records == 0 ||
-    record_bytes
-      .checked_add(bytes)
-      .ok_or(DataClientError::UnsupportedLanguage)? >
-      FFXIV_DATA_MAX_OUTPUT_BYTES as usize
-  {
-    return Err(DataClientError::UnsupportedLanguage);
+fn bounds_policy() -> BoundedCountsPolicy {
+  BoundedCountsPolicy {
+    max_output_bytes: FFXIV_DATA_MAX_OUTPUT_BYTES as usize,
+    reject_zero_records: true
   }
-  Ok((records, bytes))
+}
+
+fn map_safety_error(error: SafetyError) -> DataClientError {
+  match error {
+    SafetyError::Malformed => DataClientError::Malformed,
+    SafetyError::LimitExceeded => DataClientError::UnsupportedLanguage
+  }
 }
 
 fn sheet_bytes(sheet: &str) -> Result<AnStr, DataClientError> {
@@ -795,81 +804,13 @@ fn sheet_bytes(sheet: &str) -> Result<AnStr, DataClientError> {
   })
 }
 
-fn accept_probe(status: AnStatus) -> Result<(), DataClientError> {
-  if status == AN_OK || status == AN_STATUS_BUFFER_TOO_SMALL {
-    Ok(())
-  } else {
-    Err(DataClientError::Status(status))
-  }
-}
-
-fn require_ok(status: AnStatus) -> Result<(), DataClientError> {
-  if status == AN_OK {
-    Ok(())
-  } else {
-    Err(DataClientError::Status(status))
-  }
-}
-
-fn decode_text(bytes: &[u8]) -> Result<String, DataClientError> {
-  let mut output = String::new();
-  let mut cursor = 0;
-  while cursor < bytes.len() {
-    if bytes[cursor] == 0x02 {
-      cursor += 1;
-      let _kind = *bytes.get(cursor).ok_or(DataClientError::Malformed)?;
-      cursor += 1;
-      let length = packed_integer(bytes, &mut cursor)? as usize;
-      let end = cursor.checked_add(length).ok_or(DataClientError::Malformed)?;
-      if end >= bytes.len() || bytes[end] != 0x03 {
-        return Err(DataClientError::Malformed);
-      }
-      cursor = end + 1;
-      continue;
-    }
-    if bytes[cursor] == 0x03 {
-      return Err(DataClientError::Malformed);
-    }
-    let start = cursor;
-    while cursor < bytes.len() && bytes[cursor] != 0x02 && bytes[cursor] != 0x03 {
-      cursor += 1;
-    }
-    let text = core::str::from_utf8(&bytes[start..cursor]).map_err(|_| DataClientError::Malformed)?;
-    if text.chars().any(char::is_control) {
-      return Err(DataClientError::Malformed);
-    }
-    output.push_str(text);
-  }
-  Ok(output)
-}
-
-fn packed_integer(bytes: &[u8], cursor: &mut usize) -> Result<u32, DataClientError> {
-  let marker = *bytes.get(*cursor).ok_or(DataClientError::Malformed)?;
-  *cursor += 1;
-  match marker {
-    1..=0xcf => Ok(u32::from(marker - 1)),
-    0xf2 => {
-      let end = (*cursor).checked_add(2).ok_or(DataClientError::Malformed)?;
-      let value = bytes.get(*cursor..end).ok_or(DataClientError::Malformed)?;
-      *cursor = end;
-      Ok(u32::from(u16::from_be_bytes([value[0], value[1]])))
-    }
-    0xf6 => {
-      let end = (*cursor).checked_add(3).ok_or(DataClientError::Malformed)?;
-      let value = bytes.get(*cursor..end).ok_or(DataClientError::Malformed)?;
-      *cursor = end;
-      Ok((u32::from(value[0]) << 16) | (u32::from(value[1]) << 8) | u32::from(value[2]))
-    }
-    _ => Err(DataClientError::Malformed)
-  }
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
   use andromeda_abi::AnHeader;
   use core::ptr;
   use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU64, Ordering};
+  const INPUT_MANIFEST_SHA256: &str = "f45417d85743fec614c95a398ce802bd437eaa90577c0a44f3a7aeca9259fa8f";
 
   struct FakeState {
     status: AtomicI32,
@@ -878,6 +819,8 @@ mod tests {
     no_join: AtomicBool,
     malformed: AtomicBool,
     bad_schema: AtomicBool,
+    recovered: AtomicBool,
+    field_fault: AtomicU8,
     change_revision: AtomicBool,
     change_profile: AtomicBool,
     change_schema: AtomicBool,
@@ -937,6 +880,8 @@ mod tests {
     let alternate_manifest = [b'0'; 64];
     let manifest = if state.change_schema.load(Ordering::Acquire) {
       &alternate_manifest[..]
+    } else if state.recovered.load(Ordering::Acquire) {
+      andromeda_ffxiv_api::data_abi::RECOVERED_33_SHEET_SCHEMA.as_bytes()
     } else {
       INPUT_MANIFEST_SHA256.as_bytes()
     };
@@ -1046,7 +991,15 @@ mod tests {
       }
       return AN_STATUS_BUFFER_TOO_SMALL;
     }
-    let entries = descriptor_list(sheet_name(sheet), state.alias_class_job.load(Ordering::Acquire));
+    let mut entries = descriptor_list(sheet_name(sheet), state.alias_class_job.load(Ordering::Acquire));
+    if state.field_fault.load(Ordering::Acquire) == 6 {
+      entries.retain(|(name, _, _)| *name != "loading_image");
+    }
+    if state.recovered.load(Ordering::Acquire) {
+      for (_, ordinal, _) in &mut entries {
+        *ordinal = recovered_ordinal(sheet_name(sheet), *ordinal);
+      }
+    }
     let byte_count: usize = entries.iter().map(|(name, _, _)| name.len()).sum();
     let copying = capacity != 0 || bytes_capacity != 0;
     if copying {
@@ -1071,7 +1024,18 @@ mod tests {
         out.add(index).write(AnFfxivFieldDescriptorV1 {
           ordinal: *ordinal,
           value_kind: *kind,
-          flags: 0,
+          flags: match state.field_fault.load(Ordering::Acquire) {
+            1 => 2,
+            2 => 0,
+            3 => AN_FFXIV_FIELD_DERIVED,
+            _ => {
+              if *ordinal >= AN_FFXIV_DERIVED_ORDINAL_BASE {
+                AN_FFXIV_FIELD_DERIVED
+              } else {
+                0
+              }
+            }
+          },
           reserved: 0,
           name_offset: if state.bad_descriptor_span.load(Ordering::Acquire) && index == 0 {
             byte_count as u64 + 1
@@ -1267,9 +1231,26 @@ mod tests {
       "OnlineStatus" => string_value(6, b"Online", &mut offset, &mut values, &mut copied),
       _ => return AN_STATUS_NOT_FOUND
     }
+    if state.recovered.load(Ordering::Acquire) {
+      for value in &mut values {
+        value.ordinal = recovered_ordinal(sheet_name(sheet), value.ordinal);
+        if value.ordinal >= AN_FFXIV_DERIVED_ORDINAL_BASE {
+          value.flags = AN_FFXIV_FIELD_DERIVED;
+        }
+      }
+    }
     if state.bad_value_span.load(Ordering::Acquire) {
       values[0].bytes_offset = copied.len() as u64 + 1;
       values[0].bytes_len = 1;
+    }
+    for value in &mut values {
+      match state.field_fault.load(Ordering::Acquire) {
+        4 => value.flags = 2,
+        5 => value.flags = 0,
+        7 if value.ordinal >= AN_FFXIV_DERIVED_ORDINAL_BASE => value.ordinal += 1,
+        8 if value.value_kind == AN_FFXIV_VALUE_UNSIGNED8 => value.value_u64 = 256,
+        _ => {}
+      }
     }
     unsafe {
       count.write(values.len() as u32);
@@ -1335,6 +1316,8 @@ mod tests {
       no_join: AtomicBool::new(false),
       malformed: AtomicBool::new(false),
       bad_schema: AtomicBool::new(false),
+      recovered: AtomicBool::new(false),
+      field_fault: AtomicU8::new(0),
       change_revision: AtomicBool::new(false),
       change_profile: AtomicBool::new(false),
       change_schema: AtomicBool::new(false),
@@ -1349,6 +1332,57 @@ mod tests {
       last_key_language: AtomicU64::new(u64::MAX),
       last_value_language: AtomicU64::new(u64::MAX)
     }
+  }
+
+  #[test]
+  fn recovered_schema_negotiates_physical_and_derived_semantics() {
+    let state = fresh();
+    state.recovered.store(true, Ordering::Release);
+    let client = make_client(&state, 1);
+    let territory = client.territory(77).unwrap();
+    assert_eq!(territory.place_name, "Place Nine");
+    assert_eq!(territory.loading_image_id, 23);
+    assert_eq!(client.world(42).unwrap().data_center_name, "Crystal DC");
+    assert_eq!(client.class_job(3).unwrap().abbreviation, "PLD");
+    assert_eq!(client.online_status(4).unwrap().name, "Online");
+    state.recovered.store(false, Ordering::Release);
+    assert_eq!(
+      client.territory(77).unwrap_err(),
+      DataClientError::Status(AN_STATUS_STALE)
+    );
+    println!("RECOVERED_33_PLUGIN_DATA_BODY_DONE schema=negotiated loading_image=derived family_change=stale");
+  }
+
+  fn recovered_ordinal(sheet: &str, ordinal: u32) -> u32 {
+    match (sheet, ordinal) {
+      ("TerritoryType", 7) => AN_FFXIV_DERIVED_ORDINAL_BASE,
+      ("World", 1) | ("WorldDCGroupType", 3) => 0,
+      ("World", 4) => 2,
+      ("TerritoryType", 2) | ("PlaceName", 9) => 0,
+      ("OnlineStatus", 6) => 2,
+      _ => ordinal
+    }
+  }
+
+  #[test]
+  fn semantic_fields_reject_missing_projection_and_malformed_flags_on_both_sides() {
+    for fault in 1..=8 {
+      let state = fresh();
+      state.recovered.store(true, Ordering::Release);
+      let client = make_client(&state, 1);
+      assert_eq!(client.territory(77).unwrap().loading_image_id, 23);
+      state.field_fault.store(fault, Ordering::Release);
+      assert!(client.territory(77).is_err(), "fault {fault}");
+    }
+    let state = fresh();
+    state.change_schema.store(true, Ordering::Release);
+    let client = make_client(&state, 1);
+    assert_eq!(
+      client.territory(77).unwrap().loading_image_id,
+      23,
+      "opaque schema identity with valid semantic descriptors"
+    );
+    println!("DATA_SEMANTIC_BODY_DONE missing_flags_ordinals_ranges=rejected schema_identity=opaque");
   }
 
   #[test]
@@ -1442,7 +1476,7 @@ mod tests {
     let state = fresh();
     state.alias_class_job.store(true, Ordering::Release);
     let client = make_client(&state, 1);
-    assert_eq!(client.class_job(3).unwrap_err(), DataClientError::Schema);
+    assert_eq!(client.class_job(3).unwrap_err(), DataClientError::Malformed);
   }
 
   #[test]
@@ -1485,7 +1519,10 @@ mod tests {
     let state = fresh();
     let client = make_client(&state, 1);
     state.change_schema.store(true, Ordering::Release);
-    assert_eq!(client.begin_bundle().unwrap_err(), DataClientError::Schema);
+    assert_eq!(
+      client.begin_bundle().unwrap_err(),
+      DataClientError::Status(AN_STATUS_STALE)
+    );
 
     let state = fresh();
     state.metadata_layout.store(1, Ordering::Release);
@@ -1546,9 +1583,9 @@ mod tests {
 
   #[test]
   fn se_string_decoder_skips_framed_payloads_and_rejects_controls() {
-    assert_eq!(decode_text(b"A\x02\x55\x02\xaa\x03B").unwrap(), "AB");
-    assert!(decode_text(b"\x02").is_err());
-    assert!(decode_text(b"A\x03B").is_err());
-    assert!(decode_text(&[b'A', 0]).is_err());
+    assert_eq!(safety::decode_text(b"A\x02\x55\x02\xaa\x03B").unwrap(), "AB");
+    assert!(safety::decode_text(b"\x02").is_err());
+    assert!(safety::decode_text(b"A\x03B").is_err());
+    assert!(safety::decode_text(&[b'A', 0]).is_err());
   }
 }

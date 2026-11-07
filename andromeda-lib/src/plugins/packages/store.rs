@@ -14,7 +14,7 @@ use zip::ZipArchive;
 
 use super::{
   catalog::CatalogRelease,
-  manifest::{PluginManifest, is_reserved_windows_component, validate_id, validate_local_path}
+  manifest::{is_reserved_windows_component, validate_id, validate_local_path, PluginManifest}
 };
 
 const MAX_COMPRESSED_BYTES: u64 = 64 * 1024 * 1024;
@@ -132,7 +132,7 @@ impl PackageStore {
 
   pub(crate) fn load_active(&self) -> Result<ActiveMap, String> {
     let path = self.root.join(ACTIVE_FILE);
-    reject_existing_parents(&path)?;
+    reject_links_within(&self.root, &path)?;
     reject_symlink(&path)?;
     let bytes = match fs::read(&path) {
       Ok(bytes) => bytes,
@@ -146,7 +146,7 @@ impl PackageStore {
 
   pub(crate) fn read_installed_manifests(&self) -> Result<BTreeMap<String, InstalledPackage>, String> {
     let mut installed = BTreeMap::new();
-    reject_existing_parents(&self.root)?;
+    reject_links_within(&self.root, &self.root)?;
     let root = match fs::read_dir(&self.root) {
       Ok(entries) => entries,
       Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(installed),
@@ -187,14 +187,14 @@ impl PackageStore {
           .ok_or_else(|| format!("version directory for {id} is not UTF-8"))?;
         let version = Version::parse(version_text)
           .map_err(|error| format!("invalid installed version {id}/{version_text}: {error}"))?;
-        let manifest = read_manifest(&version_path)?;
+        let manifest = read_manifest(&self.root, &version_path)?;
         manifest.validate_managed()?;
         if manifest.id != id || manifest.version.as_ref() != Some(&version) {
           return Err(format!("installed manifest does not match {id}/{version}"));
         }
-        let receipt = read_receipt(&version_path)?;
+        let receipt = read_receipt(&self.root, &version_path)?;
         validate_receipt(&receipt, &id, &version)?;
-        ensure_binary(&version_path, &manifest)?;
+        ensure_binary(&self.root, &version_path, &manifest)?;
         let key = format!("{id}@{version}");
         if installed
           .insert(
@@ -224,23 +224,23 @@ impl PackageStore {
     let mut selected = Vec::with_capacity(active.entries().len());
     for (id, entry) in active.entries() {
       let version_root = self.root.join(id).join(entry.version.to_string());
-      reject_existing_parents(&version_root)?;
+      reject_links_within(&self.root, &version_root)?;
       reject_symlink(&version_root)?;
       if !version_root.is_dir() {
         return Err(format!("active selection {id}@{} is not installed", entry.version));
       }
       let manifest_path = version_root.join("plugin.json");
-      let manifest = read_manifest(&version_root)?;
+      let manifest = read_manifest(&self.root, &version_root)?;
       manifest.validate_managed()?;
       if manifest.id != *id || manifest.version.as_ref() != Some(&entry.version) {
         return Err(format!("active manifest does not match {id}@{}", entry.version));
       }
-      let receipt = read_receipt(&version_root)?;
+      let receipt = read_receipt(&self.root, &version_root)?;
       validate_receipt(&receipt, id, &entry.version)?;
       if receipt.repository_url != entry.repository_url {
         return Err(format!("active provenance does not match {id}@{}", entry.version));
       }
-      ensure_binary(&version_root, &manifest)?;
+      ensure_binary(&self.root, &version_root, &manifest)?;
       selected.push(ActiveManifest {
         id: id.clone(),
         version: entry.version.clone(),
@@ -273,7 +273,7 @@ impl PackageStore {
   {
     release.manifest.validate_managed()?;
     let destination = self.root.join(&release.manifest.id).join(release.version().to_string());
-    reject_existing_parents(&destination)?;
+    reject_links_within(&self.root, &destination)?;
     if path_exists(&destination) {
       return self.reuse_existing(release, &destination);
     }
@@ -300,7 +300,7 @@ impl PackageStore {
     for package in packages {
       let version = package.release.manifest.managed_version()?;
       let destination = self.root.join(&package.release.manifest.id).join(version.to_string());
-      reject_existing_parents(&destination)?;
+      reject_links_within(&self.root, &destination)?;
       if path_exists(&destination) {
         if let Some(staging) = package.staged_root {
           let _ = fs::remove_dir_all(staging);
@@ -321,7 +321,7 @@ impl PackageStore {
       let parent = destination
         .parent()
         .ok_or_else(|| "package destination has no parent".to_string())?;
-      reject_existing_parents(parent)?;
+      reject_links_within(&self.root, parent)?;
       fs::create_dir_all(parent).map_err(|error| format!("create package parent: {error}"))?;
       fs::rename(&staging, &destination).map_err(|error| format!("publish {}: {error}", destination.display()))?;
     }
@@ -329,11 +329,11 @@ impl PackageStore {
   }
 
   fn acquire_lock(&self) -> Result<StoreLock, String> {
-    reject_existing_parents(&self.root)?;
+    reject_links_within(&self.root, &self.root)?;
     fs::create_dir_all(&self.root).map_err(|error| format!("create package root: {error}"))?;
-    reject_existing_parents(&self.root)?;
+    reject_links_within(&self.root, &self.root)?;
     let path = self.root.join(LOCK_FILE);
-    reject_existing_parents(&path)?;
+    reject_links_within(&self.root, &path)?;
     let file = OpenOptions::new()
       .read(true)
       .write(true)
@@ -379,16 +379,17 @@ impl PackageStore {
     let mut manifests = BTreeMap::new();
     for (id, entry) in final_map.entries() {
       let version_root = self.root.join(id).join(entry.version.to_string());
-      reject_existing_parents(&version_root)?;
+      reject_links_within(&self.root, &version_root)?;
       let package = prepared.get(&(id.clone(), entry.version.clone()));
       if let Some(package) = package {
         if let Some(staging) = &package.staged_root {
-          reject_existing_parents(staging)?;
-          validate_package_at(staging, Some(&package.release), Some(entry), Some(id))?;
+          reject_links_within(&self.root, staging)?;
+          validate_package_at(&self.root, staging, Some(&package.release), Some(entry), Some(id))?;
         }
       }
       if path_exists(&version_root) {
         validate_package_at(
+          &self.root,
           &version_root,
           package.map(|value| &value.release),
           Some(entry),
@@ -400,7 +401,7 @@ impl PackageStore {
       let manifest = if let Some(package) = package {
         package.release.manifest.clone()
       } else {
-        read_manifest(&version_root)?
+        read_manifest(&self.root, &version_root)?
       };
       manifests.insert(id.clone(), manifest);
     }
@@ -408,9 +409,9 @@ impl PackageStore {
   }
 
   fn new_staging_path(&self) -> Result<PathBuf, String> {
-    reject_existing_parents(&self.root)?;
+    reject_links_within(&self.root, &self.root)?;
     let staging_root = self.root.join(".staging");
-    reject_existing_parents(&staging_root)?;
+    reject_links_within(&self.root, &staging_root)?;
     reject_symlink(&staging_root)?;
     fs::create_dir_all(&staging_root).map_err(|error| format!("create staging root: {error}"))?;
     for _ in 0..16 {
@@ -426,7 +427,7 @@ impl PackageStore {
   }
 
   fn reuse_existing(&self, release: &CatalogRelease, destination: &Path) -> Result<PreparedPackage, String> {
-    reject_existing_parents(destination)?;
+    reject_links_within(&self.root, destination)?;
     reject_symlink(destination)?;
     if !destination.is_dir() {
       return Err(format!(
@@ -434,7 +435,7 @@ impl PackageStore {
         destination.display()
       ));
     }
-    let manifest = read_manifest(destination)?;
+    let manifest = read_manifest(&self.root, destination)?;
     manifest.validate_managed()?;
     if manifest != release.manifest {
       return Err(format!(
@@ -442,7 +443,7 @@ impl PackageStore {
         destination.display()
       ));
     }
-    let receipt = read_receipt(destination)?;
+    let receipt = read_receipt(&self.root, destination)?;
     validate_receipt(&receipt, release.id(), release.version())?;
     let expected_receipt = receipt_for(release, receipt.size);
     if receipt != expected_receipt {
@@ -451,7 +452,7 @@ impl PackageStore {
         destination.display()
       ));
     }
-    ensure_binary(destination, &manifest)?;
+    ensure_binary(&self.root, destination, &manifest)?;
     Ok(PreparedPackage {
       release: release.clone(),
       staged_root: None
@@ -622,17 +623,18 @@ fn lock_file(file: &File) -> Result<(), String> {
 }
 
 fn validate_package_at(
+  store_root: &Path,
   path: &Path,
   release: Option<&CatalogRelease>,
   entry: Option<&ActiveEntry>,
   expected_id: Option<&str>
 ) -> Result<(), String> {
-  reject_existing_parents(path)?;
+  reject_links_within(store_root, path)?;
   reject_symlink(path)?;
   if !path.is_dir() {
     return Err(format!("installed package is not a directory: {}", path.display()));
   }
-  let manifest = read_manifest(path)?;
+  let manifest = read_manifest(store_root, path)?;
   manifest.validate_managed()?;
   if let Some(expected_id) = expected_id {
     if manifest.id != expected_id {
@@ -658,7 +660,7 @@ fn validate_package_at(
       ));
     }
   }
-  let receipt = read_receipt(path)?;
+  let receipt = read_receipt(store_root, path)?;
   validate_receipt(&receipt, &manifest.id, version)?;
   if let Some(entry) = entry {
     if receipt.repository_url != entry.repository_url {
@@ -671,7 +673,7 @@ fn validate_package_at(
       return Err(format!("installed {} has mismatched artifact receipt", path.display()));
     }
   }
-  ensure_binary(path, &manifest)
+  ensure_binary(store_root, path, &manifest)
 }
 
 fn validate_dependency_graph(
@@ -728,17 +730,17 @@ fn verify_hash(bytes: &[u8], expected: &str) -> Result<(), String> {
     .ok_or_else(|| format!("SHA-256 mismatch: expected {expected}, got {actual}"))
 }
 
-fn read_manifest(root: &Path) -> Result<PluginManifest, String> {
+fn read_manifest(store_root: &Path, root: &Path) -> Result<PluginManifest, String> {
   let path = root.join("plugin.json");
-  reject_existing_parents(&path)?;
+  reject_links_within(store_root, &path)?;
   reject_symlink(&path)?;
   let bytes = fs::read(&path).map_err(|error| format!("read {}: {error}", path.display()))?;
   serde_json::from_slice(&bytes).map_err(|error| format!("manifest JSON: {error}"))
 }
 
-fn read_receipt(root: &Path) -> Result<InstallReceipt, String> {
+fn read_receipt(store_root: &Path, root: &Path) -> Result<InstallReceipt, String> {
   let path = root.join(RECEIPT_FILE);
-  reject_existing_parents(&path)?;
+  reject_links_within(store_root, &path)?;
   reject_symlink(&path)?;
   let bytes = fs::read(&path).map_err(|error| format!("read {}: {error}", path.display()))?;
   serde_json::from_slice(&bytes).map_err(|error| format!("install receipt JSON: {error}"))
@@ -785,10 +787,10 @@ fn write_receipt(root: &Path, receipt: &InstallReceipt) -> Result<(), String> {
     .map_err(|error| format!("sync install receipt: {error}"))
 }
 
-fn ensure_binary(root: &Path, manifest: &PluginManifest) -> Result<(), String> {
+fn ensure_binary(store_root: &Path, root: &Path, manifest: &PluginManifest) -> Result<(), String> {
   validate_local_path(&manifest.binary, "binary")?;
   let binary = root.join(&manifest.binary);
-  reject_existing_parents(&binary)?;
+  reject_links_within(store_root, &binary)?;
   reject_symlink(&binary)?;
   binary
     .is_file()
@@ -834,11 +836,25 @@ fn path_exists(path: &Path) -> bool {
   fs::symlink_metadata(path).is_ok()
 }
 
-fn reject_existing_parents(path: &Path) -> Result<(), String> {
-  let mut current = Some(path);
-  while let Some(candidate) = current {
-    reject_symlink(candidate)?;
-    current = candidate.parent();
+/// The host chooses the store location. Its ancestors may include OS-managed
+/// profile links (e.g. Proton's users/steamuser -> host username). Enforce the
+/// no-link boundary at the store itself and every package-controlled component,
+/// without canonicalizing away links inside that boundary.
+fn reject_links_within(root: &Path, path: &Path) -> Result<(), String> {
+  let relative = path
+    .strip_prefix(root)
+    .map_err(|_| format!("path is outside package store: {}", path.display()))?;
+  if relative
+    .components()
+    .any(|component| !matches!(component, std::path::Component::Normal(_)))
+  {
+    return Err(format!("invalid package store path: {}", path.display()));
+  }
+  reject_symlink(root)?;
+  let mut current = root.to_path_buf();
+  for component in relative.components() {
+    current.push(component);
+    reject_symlink(&current)?;
   }
   Ok(())
 }
@@ -918,12 +934,12 @@ impl PackageStore {
     }
     verify_hash(bytes, &release.sha256)?;
     let destination = self.root.join(&release.manifest.id).join(release.version().to_string());
-    reject_existing_parents(&destination)?;
+    reject_links_within(&self.root, &destination)?;
     if path_exists(&destination) {
       return self.reuse_existing(release, &destination);
     }
     let staging = self.new_staging_path()?;
-    let result = extract_archive(&staging, release, bytes);
+    let result = extract_archive(&self.root, &staging, release, bytes);
     if result.is_err() {
       let _ = fs::remove_dir_all(&staging);
     }
@@ -934,7 +950,7 @@ impl PackageStore {
   }
 }
 
-fn extract_archive(staging: &Path, release: &CatalogRelease, bytes: &[u8]) -> Result<(), String> {
+fn extract_archive(store_root: &Path, staging: &Path, release: &CatalogRelease, bytes: &[u8]) -> Result<(), String> {
   let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|error| format!("open ZIP: {error}"))?;
   if archive.len() > MAX_ENTRIES {
     return Err(format!("ZIP contains more than {MAX_ENTRIES} entries"));
@@ -993,7 +1009,7 @@ fn extract_archive(staging: &Path, release: &CatalogRelease, bytes: &[u8]) -> Re
       .iter()
       .fold(staging.to_path_buf(), |path, component| path.join(component));
     if let Some(parent) = destination.parent() {
-      reject_existing_parents(parent)?;
+      reject_links_within(store_root, parent)?;
       fs::create_dir_all(parent).map_err(|error| format!("create ZIP parent: {error}"))?;
     }
     let mut output = OpenOptions::new()
@@ -1018,13 +1034,13 @@ fn extract_archive(staging: &Path, release: &CatalogRelease, bytes: &[u8]) -> Re
   if !has_binary {
     return Err(format!("ZIP is missing declared binary {binary_name}"));
   }
-  let manifest = read_manifest(staging)?;
+  let manifest = read_manifest(store_root, staging)?;
   manifest.validate_managed()?;
   if manifest != release.manifest {
     return Err("archive plugin.json does not exactly match catalog manifest".to_string());
   }
   write_receipt(staging, &receipt_for(release, bytes.len() as u64))?;
-  ensure_binary(staging, &manifest)
+  ensure_binary(store_root, staging, &manifest)
 }
 
 #[cfg(test)]
@@ -1037,7 +1053,7 @@ mod tests {
 
   use semver::Version;
   use sha2::{Digest, Sha256};
-  use zip::{ZipWriter, write::SimpleFileOptions};
+  use zip::{write::SimpleFileOptions, ZipWriter};
 
   use super::*;
 
@@ -1047,6 +1063,7 @@ mod tests {
         id: "sample".to_string(),
         binary: PathBuf::from("plugin.dll"),
         abi_major: 1,
+        hot_update: false,
         name: Some("Sample".to_string()),
         description: None,
         logo: None,
@@ -1129,12 +1146,10 @@ mod tests {
     wrong_archive.write_all(b"dll").unwrap();
     let wrong_archive = wrong_archive.finish().unwrap().into_inner();
     let wrong_release = with_hash(release("1.0.0"), &wrong_archive);
-    assert!(
-      store
-        .prepare_bytes(&wrong_release, &wrong_archive)
-        .unwrap_err()
-        .contains("exactly match")
-    );
+    assert!(store
+      .prepare_bytes(&wrong_release, &wrong_archive)
+      .unwrap_err()
+      .contains("exactly match"));
   }
 
   #[test]
@@ -1220,22 +1235,18 @@ mod tests {
         }
       )
       .unwrap();
-    assert!(
-      store
-        .publish(Vec::new(), &ActiveMap::default(), &selected)
-        .unwrap_err()
-        .contains("not installed")
-    );
+    assert!(store
+      .publish(Vec::new(), &ActiveMap::default(), &selected)
+      .unwrap_err()
+      .contains("not installed"));
 
     let prepared = store.prepare_bytes(&first, &first_bytes).unwrap();
     let mut wrong_provenance = selected.clone();
     wrong_provenance.plugins.get_mut("sample").unwrap().repository_url = "https://other.test".to_string();
-    assert!(
-      store
-        .publish(vec![prepared], &ActiveMap::default(), &wrong_provenance)
-        .unwrap_err()
-        .contains("does not match final")
-    );
+    assert!(store
+      .publish(vec![prepared], &ActiveMap::default(), &wrong_provenance)
+      .unwrap_err()
+      .contains("does not match final"));
 
     let mut dependent = release("2.0.0");
     dependent
@@ -1255,12 +1266,10 @@ mod tests {
         }
       )
       .unwrap();
-    assert!(
-      store
-        .publish(vec![dependent_prepared], &ActiveMap::default(), &dependent_map)
-        .unwrap_err()
-        .contains("missing dependency")
-    );
+    assert!(store
+      .publish(vec![dependent_prepared], &ActiveMap::default(), &dependent_map)
+      .unwrap_err()
+      .contains("missing dependency"));
 
     let mut a = release_for("cycle-a", "1.0.0");
     a.manifest
@@ -1522,6 +1531,89 @@ mod tests {
     );
     let _ = fs::remove_dir_all(path);
     let _ = fs::remove_dir_all(outside);
+  }
+
+  #[cfg(any(unix, windows))]
+  #[test]
+  fn profile_directory_link_allows_store_lifecycle_but_not_package_links() {
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink as symlink_dir;
+    #[cfg(windows)]
+    use std::os::windows::fs::symlink_dir;
+
+    let fixture = std::env::temp_dir().join(format!("andromeda-profile-link-{}", process_nonce()));
+    let users = fixture.join("users");
+    fs::create_dir_all(users.join("host-user")).unwrap();
+    let profile = users.join("steamuser");
+    symlink_dir("host-user", &profile).expect("relative profile-directory symlink");
+    assert!(
+      reject_symlink(&profile).is_err(),
+      "fixture must expose a detectable link"
+    );
+    let suffix = Path::new("AppData/Roaming/Andromeda/plugins");
+    let root = profile.join(suffix);
+    let store = PackageStore::new(&root);
+    assert_eq!(store.load_active().unwrap(), ActiveMap::default());
+    assert!(store.discover_active_manifests().unwrap().is_empty());
+
+    let mut release = release("1.0.0");
+    release.manifest.binary = PathBuf::from("bin/plugin.dll");
+    let bytes = archive(&release.manifest, b"fixture binary");
+    let release = with_hash(release, &bytes);
+    let selected = ActiveMap::new(BTreeMap::from([(
+      release.id().to_string(),
+      ActiveEntry {
+        version: release.version().clone(),
+        repository_url: release.repository_url.clone()
+      }
+    )]))
+    .unwrap();
+    store
+      .publish(
+        vec![store.prepare_bytes(&release, &bytes).unwrap()],
+        &ActiveMap::default(),
+        &selected
+      )
+      .unwrap();
+    assert_eq!(store.load_active().unwrap(), selected);
+    assert_eq!(store.read_installed_manifests().unwrap().len(), 1);
+    assert_eq!(store.discover_active_manifests().unwrap().len(), 1);
+    assert_eq!(
+      fs::read(users.join("host-user").join(suffix).join("sample/1.0.0/bin/plugin.dll")).unwrap(),
+      b"fixture binary"
+    );
+    let reused = store
+      .prepare_package(&release, |_| panic!("immutable reuse must not download"))
+      .unwrap();
+    store.publish(vec![reused], &selected, &selected).unwrap();
+
+    let outside = fixture.join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("plugin.dll"), b"outside binary").unwrap();
+    let bin = root.join("sample/1.0.0/bin");
+    fs::remove_dir_all(&bin).unwrap();
+    symlink_dir(&outside, &bin).unwrap();
+    assert!(store
+      .discover_active_manifests()
+      .unwrap_err()
+      .contains("symlink/reparse path is not allowed"));
+    assert_eq!(fs::read(outside.join("plugin.dll")).unwrap(), b"outside binary");
+    assert!(reject_links_within(&root, &root.join("../outside")).is_err());
+    assert!(reject_links_within(&root, &outside).is_err());
+    println!(
+      "PROFILE_LINK_STORE_BODY_DONE relative_profile=accepted publish=ok discover=ok reuse=ok package_link=rejected"
+    );
+    #[cfg(windows)]
+    {
+      fs::remove_dir(&bin).unwrap();
+      fs::remove_dir(&profile).unwrap();
+    }
+    #[cfg(unix)]
+    {
+      fs::remove_file(&bin).unwrap();
+      fs::remove_file(&profile).unwrap();
+    }
+    fs::remove_dir_all(fixture).unwrap();
   }
 
   #[test]

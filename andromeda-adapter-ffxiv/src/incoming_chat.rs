@@ -22,7 +22,7 @@ use andromeda_abi::{
 use andromeda_common::{
   adapters::{InterfaceProvider, InterfaceTable},
   chat::EnrichedChatService,
-  services::{HookAccess, HookGroup, InstalledHook, MinHookBackend, PublishError, install}
+  services::{HookAccess, HookGroup, InstallError, InstalledHook, MinHookBackend, PublishError, install}
 };
 use andromeda_ffxiv_api::native::{
   chat_candidate::{Binding_bbac454dc957, Binding_bbac454dc957Fn},
@@ -31,7 +31,7 @@ use andromeda_ffxiv_api::native::{
 use andromeda_native::support::{AdmissionGuard, NativeProvider};
 use windows::Win32::System::{Diagnostics::Debug::ReadProcessMemory, Threading::GetCurrentProcess};
 
-use crate::registry::VerifiedChatTarget;
+use crate::registry::{TargetResolution, VerifiedChatTarget};
 
 const UTF8_STRING_HEADER_SIZE: usize = 0x20;
 const MAX_UTF8_STRING_BYTES: usize = 16 * 1024;
@@ -79,17 +79,36 @@ impl InterfaceProvider for EnrichedChatInterface {
   }
 }
 
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum InstallOutcome {
+  Absent,
+  Installed,
+  Local(String),
+  Global(String)
+}
+
+#[derive(Debug)]
+enum InstallFailure {
+  Local(String),
+  Global(String)
+}
+
 pub(crate) fn try_install(
-  target: Result<VerifiedChatTarget, AnStatus>,
+  target: TargetResolution,
   service: Arc<EnrichedChatService>,
   group: HookGroup
-) -> Result<bool, String> {
+) -> InstallOutcome {
   match target {
-    Ok(target) => unsafe { install_target(target, service, group) },
-    Err(status) if status == andromeda_abi::AN_STATUS_NOT_READY => Ok(false),
-    Err(status) => Err(format!(
-      "candidate FFXIV incoming chat target unavailable: status {status}"
-    ))
+    TargetResolution::Absent => InstallOutcome::Absent,
+    TargetResolution::Global(status) => InstallOutcome::Global(format!(
+      "candidate FFXIV incoming chat target authority unavailable: status {status}"
+    )),
+    TargetResolution::Ready(target) => match unsafe { install_target(target, service, group) } {
+      Ok(true) => InstallOutcome::Installed,
+      Ok(false) => InstallOutcome::Absent,
+      Err(InstallFailure::Local(error)) => InstallOutcome::Local(error),
+      Err(InstallFailure::Global(error)) => InstallOutcome::Global(error)
+    }
   }
 }
 
@@ -99,7 +118,10 @@ pub(crate) fn deactivate() {
   };
   let snapshot = match registrations.lock() {
     Ok(registrations) => registrations.clone(),
-    Err(_) => return
+    Err(_) => {
+      log::error!("FFXIV incoming chat registry was poisoned during deactivation; retained owners remain resident");
+      return;
+    }
   };
   for registration in snapshot {
     registration.group.cancel();
@@ -107,7 +129,7 @@ pub(crate) fn deactivate() {
       handler.active.store(false, Ordering::Release);
     }
     if let Some(installed) = registration.installed.get() {
-      let _ = installed.teardown();
+      installed.cancel();
     }
   }
 }
@@ -116,27 +138,33 @@ unsafe fn install_target(
   target: VerifiedChatTarget,
   service: Arc<EnrichedChatService>,
   group: HookGroup
-) -> Result<bool, String> {
+) -> Result<bool, InstallFailure> {
   if target.address() == 0 || target.base() == 0 || target.size() == 0 || target.generation() == 0 {
-    return Err(String::from("candidate FFXIV incoming chat target metadata is invalid"));
+    return Err(InstallFailure::Global(String::from(
+      "candidate FFXIV incoming chat target metadata is invalid"
+    )));
   }
   target
     .revalidate()
-    .map_err(|_| String::from("candidate FFXIV incoming chat target is stale"))?;
-  let runtime = target
-    .runtime()
-    .ok_or_else(|| String::from("candidate FFXIV incoming chat target has no runtime owner"))?;
-  let prepared = target
-    .prepared_hook()
-    .ok_or_else(|| String::from("candidate FFXIV incoming chat target has no prepared hook"))?;
+    .map_err(|_| InstallFailure::Global(String::from("candidate FFXIV incoming chat target is stale")))?;
+  let runtime = target.runtime().ok_or_else(|| {
+    InstallFailure::Global(String::from(
+      "candidate FFXIV incoming chat target has no runtime owner"
+    ))
+  })?;
+  let prepared = target.prepared_hook().ok_or_else(|| {
+    InstallFailure::Global(String::from(
+      "candidate FFXIV incoming chat target has no prepared hook"
+    ))
+  })?;
   let context = runtime
     .context()
-    .map_err(|_| String::from("FFXIV incoming chat runtime context is inactive"))?;
+    .map_err(|_| InstallFailure::Global(String::from("FFXIV incoming chat runtime context is inactive")))?;
   let registrations = REGISTRATIONS.get_or_init(|| Mutex::new(Vec::new()));
   {
     let current = registrations
       .lock()
-      .map_err(|_| String::from("FFXIV incoming chat registry was poisoned"))?;
+      .map_err(|_| InstallFailure::Global(String::from("FFXIV incoming chat registry was poisoned")))?;
     match registration_decision(
       &current,
       target.address(),
@@ -146,7 +174,7 @@ unsafe fn install_target(
     ) {
       Ok(true) => return Ok(false),
       Ok(false) => {}
-      Err(error) => return Err(error.to_owned())
+      Err(error) => return Err(InstallFailure::Global(error.to_owned()))
     }
   }
   let registration = Arc::new(IncomingRegistration {
@@ -165,10 +193,9 @@ unsafe fn install_target(
       &group,
       &prepared,
       &context,
-      target
-        .module()
-        .cloned()
-        .ok_or_else(|| String::from("candidate FFXIV incoming chat target has no module lease"))?,
+      target.module().cloned().ok_or_else(|| {
+        InstallFailure::Global(String::from("candidate FFXIV incoming chat target has no module lease"))
+      })?,
       Arc::new(MinHookBackend::<Binding_bbac454dc957Fn>::new()),
       runtime.clone(),
       incoming_chat_detour,
@@ -214,12 +241,14 @@ unsafe fn install_target(
       registration
         .installed
         .set(installed)
-        .map_err(|_| String::from("FFXIV incoming chat hook owner was already published"))?;
+        .map_err(|_| InstallFailure::Global(String::from("FFXIV incoming chat hook owner was already published")))?;
       if registration.group.is_cancelled() {
         if let Some(installed) = registration.installed.get() {
-          let _ = installed.teardown();
+          installed.cancel();
         }
-        return Err(String::from("FFXIV incoming chat hook was cancelled during enable"));
+        return Err(InstallFailure::Local(String::from(
+          "FFXIV incoming chat hook was cancelled during enable"
+        )));
       }
       Ok(true)
     }
@@ -228,9 +257,26 @@ unsafe fn install_target(
       if let Some(handler) = registration.handler.get() {
         handler.active.store(false, Ordering::Release);
       }
-      Err(format!(
-        "failed to install candidate FFXIV incoming chat hook: {error:?}"
-      ))
+      Err(map_install_error(error))
+    }
+  }
+}
+
+fn map_install_error<BE: std::fmt::Debug, PE: std::fmt::Debug>(error: InstallError<BE, PE>) -> InstallFailure {
+  match error {
+    InstallError::Cancelled => InstallFailure::Local(String::from("incoming chat hook installation was cancelled")),
+    InstallError::CreateNoChange(_) => InstallFailure::Local(String::from("incoming chat backend made no change")),
+    InstallError::Enable(_) => InstallFailure::Local(String::from("incoming chat backend enable failed")),
+    InstallError::Context(error) => InstallFailure::Global(format!("incoming chat hook context failed: {error:?}")),
+    InstallError::ModuleMismatch |
+    InstallError::TargetConflict |
+    InstallError::GroupContextConflict |
+    InstallError::ReservationExhausted |
+    InstallError::CreateUncertain(_) |
+    InstallError::Publish(_) |
+    InstallError::PublishPanicked |
+    InstallError::Revalidation(_) => {
+      InstallFailure::Global(format!("incoming chat hook installation failed: {error:?}"))
     }
   }
 }

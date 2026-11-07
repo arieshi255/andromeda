@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "purpose": "C layout/projection schema-v2 promotion; original native family provenance retained",
+  "sourceCommit": "cbc865fb8a24b434db4437daa565e024e4285f7b",
+  "legacy": {
+    "irSha256": "f155531ec31eed5df5244ed9f607c857405d688276241ef6d07b2c4d8cebaf1f",
+    "schemaHex": "57fc9100907c63addc9bdf7b075b9039d0d745cb37a6308c01bc57df19e4fc34",
+    "inventorySha256": "b8a33e2e016172004fc36d930802a86d713f76fc3d5fd91da2610d990a5a5238",
+    "frozenRoutingSha256": "4a959a8f4ab6bdc1e3bc89b390de5b1cb8294f1a0fbc201b4bc55102d14b0b9c"
+  },
+  "current": {
+    "irPath": "target/plugin-lifecycle/phase3-generator/baseline/ir.v2.json",
+    "irSha256": "f4f1d15b0f676004f1b71a141c487337fe2d0e9abf565e2d3defdf22bb3841d9",
+    "schemaHex": "731f09297efb99de936dc88e47e0366fd6c82f1efae298a34214ab83b684f2fb",
+    "frozenRoutingPath": "scripts/ffxiv-api-coverage/c-api-routing.v2.json",
+    "frozenRoutingSha256": "57ea0a88b81d609fcabf456a957af97768bc2c75a9e7eecec31bf17a3d1901f2",
+    "layoutManifestSha256": "a80433dad1d311c41596d837541338ec47a2e632af0c9b0bba737cf465b45c3a",
+    "inventorySha256": "e3d623ad930df22baddfc8194dee7a227d6168705fbde49bc5fb17aff8d7dee5"
+  },
+  "sourceFilesVerified": 1778,
+  "frozenEntriesEqual": 2831,
+  "cInventoryRowsSemanticallyEqual": 2831,
+  "inventoryNormalization": "Only core::option::Option -> Option in seven unsupported callback rows",
+  "dispatchNormalization": "Only core::result::Result and core::option::Option qualification; schema constant excluded",
+  "generatedNativeFileCount": 5848,
+  "generatedNativeManifestSha256": "d8ad4d74bb45a70f64244c82fa59ed2a1b9b1984cc3ff17471ce727ac78db51c",
+  "generatedNativeManifestEncoding": "SHA256 of UTF-8 compact sorted-key JSON mapping repository-relative paths to SHA256",
+  "evidenceRoot": "/tmp/opencode/phase4/schema-promotion",
+  "sourceReviewSha256": "1c9383582842ebd6f203e25eee7c10ff98a4833f841feb3bb563872d8972f1bc"
+}

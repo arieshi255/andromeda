@@ -11,7 +11,11 @@ static const AnNativeBindingId callback_ids[7] = {
 };
 
 static const AnNativeHash zero_hash = {{0}};
-static const AnNativeHash bad_schema = {{0xff}};
+/* The formerly shipped schema must be rejected by the promoted family. */
+static const AnNativeHash bad_schema = {{
+    0x57, 0xfc, 0x91, 0x00, 0x90, 0x7c, 0x63, 0xad, 0xdc, 0x9b, 0xdf, 0x7b, 0x07, 0x5b, 0x90, 0x39,
+    0xd0, 0xd7, 0x45, 0xcb, 0x37, 0xa6, 0x30, 0x8c, 0x01, 0xbc, 0x57, 0xdf, 0x19, 0xe4, 0xfc, 0x34
+}};
 static const char native_name[] = "game.ffxiv.native";
 static const char absent_name[] = "game.ffxiv.absent";
 
@@ -66,7 +70,8 @@ AN_EXPORT int32_t andromeda_c_client_run(const AnHostV1 *host, void *foreign_ses
     const AnNativeApiV1 *api = (const AnNativeApiV1 *)raw;
 
     out->open_wrong_schema = api->open(host->session_context, api->interface_token, &bad_schema, &close_context);
-    status = api->open(host->session_context, api->interface_token, &api->schema, &context);
+    if (api->binding_count != ANDROMEDA_FFXIV_BINDING_COUNT) return -112;
+    status = api->open(host->session_context, api->interface_token, &ANDROMEDA_FFXIV_SCHEMA, &context);
     if (status != AN_OK || context == 0) return -101;
 
     AnNativeBindingId direct_binding = {{0x6a, 0x5b, 0xf4, 0xed, 0xe9, 0x11, 0x9b, 0x3e,
@@ -124,7 +129,7 @@ AN_EXPORT int32_t andromeda_c_client_run(const AnHostV1 *host, void *foreign_ses
     out->cross_session = andromeda_ffxiv_m_ffxivclientstructs_ffxiv_component_shell_shellcommands_tryinvokedebugcommand_ffxivclientstructs_ffxiv_client_system_string_utf8string__ffxivclientstructs_ffxiv_client_ui_uimodule___system_int32_6a5bf4ede9(
         api, foreign_session, api->interface_token, context, receiver, message, ui, &result);
 
-    status = api->open(host->session_context, api->interface_token, &api->schema, &close_context);
+    status = api->open(host->session_context, api->interface_token, &ANDROMEDA_FFXIV_SCHEMA, &close_context);
     if (status != AN_OK) return -106;
     api->close(host->session_context, api->interface_token, close_context);
     out->closed_context = andromeda_ffxiv_m_ffxivclientstructs_ffxiv_component_shell_shellcommands_tryinvokedebugcommand_ffxivclientstructs_ffxiv_client_system_string_utf8string__ffxivclientstructs_ffxiv_client_ui_uimodule___system_int32_6a5bf4ede9(
@@ -150,7 +155,7 @@ AN_EXPORT int32_t andromeda_c_client_missing_profile(const AnHostV1 *host, uint6
                                    1, 0, sizeof(AnNativeApiV1), &raw);
     if (status != AN_OK || raw == 0) return -120;
     const AnNativeApiV1 *api = (const AnNativeApiV1 *)raw;
-    status = api->open(host->session_context, api->interface_token, &api->schema, &context);
+    status = api->open(host->session_context, api->interface_token, &ANDROMEDA_FFXIV_SCHEMA, &context);
     if (status != AN_OK || context == 0) return -121;
     AnNativeBindingId bool_binding = {{0xe5, 0x18, 0xdc, 0xa0, 0xfd, 0x1c, 0x04, 0xe8,
                                        0x68, 0x5a, 0xd2, 0x63, 0x28, 0x22, 0x0e, 0x95}};
@@ -183,7 +188,7 @@ AN_EXPORT int32_t andromeda_c_client_cache(const AnHostV1 *host, void *foreign_s
         cached_api = (const AnNativeApiV1 *)raw;
         cached_session = host->session_context;
         cached_context = 0;
-        if (cached_api->open(cached_session, cached_api->interface_token, &cached_api->schema, &cached_context) != AN_OK) return -109;
+        if (cached_api->open(cached_session, cached_api->interface_token, &ANDROMEDA_FFXIV_SCHEMA, &cached_context) != AN_OK) return -109;
     }
     return result;
 }

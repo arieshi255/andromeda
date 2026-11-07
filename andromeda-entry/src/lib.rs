@@ -28,8 +28,8 @@ use windows::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows::core::{GUID, HRESULT, IUnknown, PCSTR, PCWSTR};
 use windows::{Win32::Foundation::*, Win32::System::LibraryLoader::*};
 
-use crate::entrypoint::InjectAndromedaEntrypointFn;
 use crate::utils::win32::process::Process;
+use andromeda_common::startup;
 
 pub use initialization::AndromedaStatus;
 
@@ -55,13 +55,14 @@ fn ensure_payload_loaded_with<Gate, Loader>(
   load_payload: Loader
 ) -> Result<(), initialization::StartupFailure>
 where
-  Gate: FnOnce() -> Result<(), String>,
+  Gate: FnOnce() -> Result<u32, String>,
   Loader: FnOnce(&str) -> Result<HMODULE, AndromedaError>
 {
   if PAYLOAD_LOADED.load(Ordering::Acquire) {
     return Ok(());
   }
-  gate().map_err(|error| initialization::StartupFailure::new(initialization::ERROR_PRELOAD_GATE, error))?;
+  let bootstrap_results =
+    gate().map_err(|error| initialization::StartupFailure::new(initialization::ERROR_PRELOAD_GATE, error))?;
   const PAYLOAD_NAME: &str = "andromeda.dll";
   let loader_path = get_andromeda_loader_path(config).map_or(PAYLOAD_NAME.into(), |path| path.join(PAYLOAD_NAME));
   let loader_path = loader_path.to_str().ok_or_else(|| {
@@ -75,7 +76,7 @@ where
     let proc = GetProcAddress(
       payload,
       PCSTR(
-        CString::new("inject_andromeda_entrypoint")
+        CString::new("andromeda_startup_v1")
           .expect("CString had internal null byte present")
           .as_ptr() as *const u8
       )
@@ -83,11 +84,11 @@ where
     .ok_or_else(|| {
       initialization::StartupFailure::new(
         initialization::ERROR_MISSING_PAYLOAD_EXPORT,
-        "Payload export inject_andromeda_entrypoint was not found"
+        "Payload export andromeda_startup_v1 was not found; matching bootstrap/payload required"
       )
     })?;
 
-    let inject_andromeda_entrypoint: InjectAndromedaEntrypointFn = std::mem::transmute(proc);
+    let entrypoint: startup::Entrypoint = std::mem::transmute(proc);
     let process = Process::current();
     let process_name = process
       .base_name()
@@ -107,10 +108,19 @@ where
       }
     };
 
-    if !inject_andromeda_entrypoint(startup_config) {
+    let request = startup::Request::new(startup_config, bootstrap_results);
+    let mut acknowledgement = startup::Acknowledgement::default();
+    let status = entrypoint(
+      &request,
+      std::mem::size_of_val(&request) as u32,
+      &mut acknowledgement,
+      std::mem::size_of::<startup::Acknowledgement>() as u32
+    );
+    info!("Payload handshake status={status} acknowledgement={acknowledgement:?}");
+    if status != startup::OK || !acknowledgement.accepts(&request) {
       return Err(initialization::StartupFailure::new(
         initialization::ERROR_PAYLOAD_REJECTED,
-        "Payload entrypoint failed to initialize"
+        "Payload handshake failed or returned an invalid acknowledgement"
       ));
     }
 
@@ -292,7 +302,7 @@ mod tests {
     let recorder = load_calls.clone();
     let result = ensure_payload_loaded_with(
       AndromedaConfig::default(),
-      || Ok(()),
+      || Ok(startup::GATE_COMPLETE | startup::PLAN_NOT_APPLICABLE),
       move |_| {
         recorder.fetch_add(1, Ordering::SeqCst);
         Err(AndromedaError::IO("synthetic payload boundary stop".to_string()))
@@ -306,7 +316,7 @@ mod tests {
   fn startup_failure_codes_are_source_typed_not_diagnostic_substrings() {
     let load_error = ensure_payload_loaded_with(
       AndromedaConfig::default(),
-      || Ok(()),
+      || Ok(startup::GATE_COMPLETE | startup::PLAN_NOT_APPLICABLE),
       |_| Err(AndromedaError::IO("Payload export Early-bootstrap preload".to_string()))
     )
     .unwrap_err();
@@ -346,19 +356,21 @@ mod tests {
       AndromedaConfig::default(),
       || {
         gate_calls.fetch_add(1, Ordering::SeqCst);
-        gate.ensure(
-          BootstrapObservation {
-            executable_name: "fixture.exe".to_string(),
-            architecture: "amd64".to_string()
-          },
-          || vec![adapter],
-          |plans| {
-            for plan in plans {
-              plan.install()?;
+        gate
+          .ensure(
+            BootstrapObservation {
+              executable_name: "fixture.exe".to_string(),
+              architecture: "amd64".to_string()
+            },
+            || vec![adapter],
+            |plans| {
+              for plan in plans {
+                plan.install()?;
+              }
+              Ok(())
             }
-            Ok(())
-          }
-        )
+          )
+          .map(|()| startup::GATE_COMPLETE | startup::PLAN_INSTALLED)
       },
       move |_| {
         loader_calls_for_loader.fetch_add(1, Ordering::SeqCst);

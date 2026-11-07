@@ -15,10 +15,15 @@ shortcut/cursor settings.
 
 Use **All Plugins** to choose a release and review installation or an update.
 The review lists the root and changed dependency versions and their sources.
-Only explicit confirmation downloads packages. Installation selects versions
-for the **next process start**; restart the host/game to activate them. Current
-plugin callbacks continue using the resident versions until then. Andromeda
-never hot-unloads a DLL or silently replaces an already-published version.
+Only explicit confirmation downloads packages. A previously unseen plugin ID is
+staged immediately after installation and its first activation is queued through
+the loader. An update to an already resident ID is different: it may use the
+conservative hot-update path only when the host's checks pass and both the old
+and new manifests explicitly set `"hot_update": true`; otherwise it is
+restart-only. Current callbacks continue using the resident version until the
+host completes the applicable transition. Hot-update loading is asynchronous;
+if stop, loading, or activation fails, the old DLL remains resident and a
+restart is required. No update silently replaces an already-published version.
 
 Removing a repository drops its catalog and invalidates pending reviews. It does
 not uninstall its plugins or discard their provenance. Intact selected packages
@@ -45,6 +50,7 @@ Each ZIP includes a root `plugin.json`:
   "binary": "bin/overlay.dll",
   "logo": "assets/logo.png",
   "abi_major": 1,
+  "hot_update": false,
   "required_interfaces": [],
   "dependencies": { "com.example.core": "^1.0.0" }
 }
@@ -70,6 +76,20 @@ Each ZIP includes a root `plugin.json`:
   plugin-message routes. Versioned manifest/binary paths remain part of the
   existing installation-identity authorization boundary; grants are not copied
   from an old version.
+- `hot_update` defaults to `false`, preserving restart-only updates and backwards
+  compatibility with manifests that omit the field. For an update to an
+  already resident plugin, both the old and new manifests must explicitly set
+  it to `true`. The host also requires an audited single-DLL package on both
+  sides: a package containing any companion/private DLL is restart-only. The
+  plugin must promise that stop synchronously retires every owned worker,
+  callback, hook, and other process-facing resource before returning. Hot
+  update is admitted only when there are no active or pending dependents, and
+  these are host checks, not a proof of native-code safety or state
+  compatibility. The old DLL is retained resident; it is not unloaded and no
+  plugin state is migrated. Replacement loading is asynchronous, and a stop,
+  load, or activation failure leaves restart required. Existing `richpresence`
+  and `discordbridge` packages remain restart-only and must not enable this
+  opt-in.
 - Optional `games` and logo metadata work as described in the
   [developer guide](plugin-developer.md#plugin-logos-and-supported-games).
 
@@ -89,6 +109,7 @@ and the archive's 64-hex-character `sha256`:
       "name": "Example Core",
       "binary": "core.dll",
       "abi_major": 1,
+      "hot_update": false,
       "dependencies": {},
       "download_url": "https://files.example.org/core-1.0.0.zip",
       "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
@@ -167,7 +188,9 @@ ZIPs are limited to 64 MiB input, 256 MiB expanded content and 2,048 entries.
 Indices are limited to 4 MiB and 512 releases per repository; at most 32 sources
 can be configured. Path traversal, drive/ADS/device paths, case-insensitive
 duplicate files, symlink entries, package-authored receipts and existing
-reparse/symlink store ancestors are rejected. Store transactions use an OS lock
+reparse/symlink paths at or below the configured plugin-store root are rejected.
+Host-managed ancestors above that root may be links, including Proton's
+`users/steamuser` profile alias. Store transactions use an OS lock
 and reject plans based on an out-of-date active selection. These checks assume
 a trusted local store; they are not race-proof against hostile concurrent local
 filesystem mutation or a guarantee of power-loss durability.
@@ -213,3 +236,38 @@ output. Fixture setup is mandatory, not a successful zero-test/early-return
 path. The fixture preserves its owned Windows temp store because loaded DLLs
 remain resident. This gate proves controlled DLL loading and observable native
 entry/start/frame/stop under Wine, not native Windows/game deployment safety.
+
+The single-DLL hot-update gate uses `scripts/plugin-package-fixtures/hot_update.c`:
+
+```sh
+mkdir -p /tmp/opencode/plugin-repositories-hot-update-fixture
+x86_64-w64-mingw32-gcc -std=c11 -Wall -Wextra -Werror -shared -O2 -static-libgcc \
+  -Iandromeda-abi/include scripts/plugin-package-fixtures/hot_update.c \
+  -o /tmp/opencode/plugin-repositories-hot-update-fixture/package_hot_update_fixture.dll
+ANDROMEDA_PACKAGE_FIXTURE_DIR="$(winepath -w /tmp/opencode/plugin-repositories-hot-update-fixture)" \
+CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUNNER=wine WINEDEBUG=-all \
+cargo test -p andromeda-lib --lib --offline \
+  plugins::loader::tests::native_package_tests::managed_package_hot_update_loads_distinct_native_versions_and_callbacks \
+  -- --ignored --exact --nocapture --test-threads=1
+```
+
+Acceptance requires one passing test and `NATIVE_PACKAGE_HOT_UPDATE_DONE` in its
+output. This gate proves the controlled two-version single-DLL replacement
+fixture and callback observations under Wine; it is not native Windows or
+game-deployment safety evidence.
+
+## Publishing a repository
+
+After building a plugin, stage `plugin.json` and its payload files without a
+wrapper directory, then package and index them with the standard-library
+helpers:
+
+```sh
+python3 scripts/package-plugin.py path/to/staged-plugin path/to/repository
+python3 scripts/generate-plugin-repo.py path/to/repository \
+  --base-url https://example.org/plugins/
+```
+
+The package command writes `<id>-<version>.zip`; the index command writes
+`repo.json` (or use `--output` for another path). Both commands validate the
+managed manifest and archive safety limits before publishing output.

@@ -151,5 +151,13 @@ mod tests {
     assert_eq!(offset_of!(AnNativeApiV1, interface_token), 24);
     assert_eq!(offset_of!(AnNativeApiV1, open), 96);
     assert_eq!(offset_of!(AnNativeApiV1, copy_from_native), 128);
+    println!(
+      "RUST_NATIVE_ABI_LAYOUT_BODY_DONE value={} descriptor={} table={} open={} copy={}",
+      size_of::<AnNativeValueV1>(),
+      size_of::<AnNativeBindingInfoV1>(),
+      size_of::<AnNativeApiV1>(),
+      offset_of!(AnNativeApiV1, open),
+      offset_of!(AnNativeApiV1, copy_from_native)
+    );
   }
 }

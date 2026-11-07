@@ -263,7 +263,8 @@ static const AnUiV1 UI = {
     button,
     checkbox,
     slider,
-    panel_ex
+    panel_ex,
+    NULL /* input_text is an optional, unsupported field in this fixture. */
 };
 
 static int canary_is_unchanged(const uint8_t *bytes, size_t count)

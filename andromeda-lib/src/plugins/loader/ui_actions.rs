@@ -2,7 +2,7 @@ use std::{
   collections::HashMap,
   ffi::c_void,
   mem::size_of,
-  panic::{AssertUnwindSafe, catch_unwind},
+  panic::{catch_unwind, AssertUnwindSafe},
   sync::atomic::{AtomicBool, Ordering},
   sync::{Arc, Mutex, OnceLock}
 };
@@ -11,7 +11,7 @@ use andromeda_abi::ui_actions::{
   AnUiActionFn, AnUiActionsV1, UI_ACTIONS_ABI_MAJOR, UI_ACTIONS_ABI_MINOR, UI_ACTIONS_NAMESPACE
 };
 use andromeda_abi::{
-  AN_OK, AN_STATUS_FAULT, AN_STATUS_INVALID_ARGUMENT, AN_STATUS_NOT_READY, AN_STATUS_REVOKED, AnHeader, AnStatus
+  AnHeader, AnStatus, AN_OK, AN_STATUS_FAULT, AN_STATUS_INVALID_ARGUMENT, AN_STATUS_NOT_READY, AN_STATUS_REVOKED
 };
 use andromeda_common::adapters::{InterfaceProvider, InterfacePublication, InterfaceTable, SessionAccess};
 
@@ -61,7 +61,7 @@ impl ActionGate {
 
 impl Drop for ActionGuard<'_> {
   fn drop(&mut self) {
-    self.0.0.fetch_sub(1, Ordering::Release);
+    self.0 .0.fetch_sub(1, Ordering::Release);
   }
 }
 
@@ -71,6 +71,14 @@ pub(crate) struct UiActionsService {
 }
 
 static SERVICE: OnceLock<Arc<UiActionsService>> = OnceLock::new();
+
+#[cfg(test)]
+static FAIL_NEXT_BIND: AtomicBool = AtomicBool::new(false);
+
+#[cfg(test)]
+pub(crate) fn fail_next_bind_for_test() {
+  FAIL_NEXT_BIND.store(true, Ordering::Release);
+}
 
 pub(crate) fn service(access: Arc<dyn SessionAccess>) -> Arc<UiActionsService> {
   SERVICE
@@ -93,6 +101,10 @@ pub(crate) fn interface_publication() -> InterfacePublication {
 
 impl UiActionsService {
   pub(crate) fn bind_session(&self, session: &Session) -> Result<(), AnStatus> {
+    #[cfg(test)]
+    if FAIL_NEXT_BIND.swap(false, Ordering::AcqRel) {
+      return Err(AN_STATUS_FAULT);
+    }
     let registration = Arc::new(Registration {
       context: session.context_addr,
       callbacks: Mutex::new((None, None, 0)),

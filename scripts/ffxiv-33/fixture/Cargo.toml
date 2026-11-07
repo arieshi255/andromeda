@@ -1,0 +1,13 @@
+[package]
+name = "ffxiv-33-addon-generated-fixture"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "GPL-3.0-only"
+description = "Isolated execution fixture for the generated FFXIV 3.3 Addon projection"
+
+# This fixture is intentionally independent from the Andromeda workspace.
+[workspace]
+
+[dependencies]
+ironworks = { version = "=0.4.1", features = ["excel", "ffxiv", "sqpack"] }

@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 andromeda-abi = { path = "../../../andromeda-abi" }
 andromeda-ffxiv-api = { path = "../../../andromeda-ffxiv-api" }
+andromeda-ffxiv-sdk = { path = "../../../andromeda-ffxiv-sdk" }
 andromeda-richpresence-core = { path = "../core" }
 andromeda-richpresence-transport = { path = "../transport" }
 andromeda-sdk = { path = "../../../andromeda-sdk" }

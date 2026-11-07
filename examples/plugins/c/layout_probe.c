@@ -1,4 +1,18 @@
 #include <stddef.h>
+#include <stdio.h>
+
+/* This same probe is compiled as C11 and C++17. */
+#ifdef __cplusplus
+#define _Static_assert static_assert
+#define _Alignof alignof
+#endif
+
+#ifndef AN_PROBE_EXPECT_UI_SIZE
+#define AN_PROBE_EXPECT_UI_SIZE 72
+#endif
+#ifndef AN_PROBE_EXPECT_INPUT_OFFSET
+#define AN_PROBE_EXPECT_INPUT_OFFSET 64
+#endif
 
 #include "andromeda.h"
 #include "andromeda_lifecycle.h"
@@ -11,10 +25,11 @@ _Static_assert(offsetof(AnHostV1, session_context) == 16, "AnHostV1 context offs
 _Static_assert(sizeof(AnPluginV1) == 48, "AnPluginV1 size");
 _Static_assert(offsetof(AnPluginV1, plugin_context) == 16, "AnPluginV1 context offset");
 _Static_assert(sizeof(AnRuntimeV1) == 64, "AnRuntimeV1 size");
-_Static_assert(sizeof(AnUiV1) == 64, "AnUiV1 size");
+_Static_assert(sizeof(AnUiV1) == AN_PROBE_EXPECT_UI_SIZE, "AnUiV1 size");
 _Static_assert(offsetof(AnUiV1, panel) == 16, "AnUiV1 panel offset");
 _Static_assert(offsetof(AnUiV1, slider_f32) == 48, "AnUiV1 slider offset");
 _Static_assert(offsetof(AnUiV1, panel_ex) == 56, "AnUiV1 panel_ex offset");
+_Static_assert(offsetof(AnUiV1, input_text) == AN_PROBE_EXPECT_INPUT_OFFSET, "AnUiV1 input_text offset");
 _Static_assert(sizeof(AnMemoryRegionV1) == 48, "AnMemoryRegionV1 size");
 _Static_assert(offsetof(AnMemoryRegionV1, base) == 16, "AnMemoryRegionV1 base offset");
 _Static_assert(sizeof(AnModuleV1) == 88, "AnModuleV1 size");
@@ -53,5 +68,7 @@ _Static_assert(offsetof(AnLifecycleV1, release) == 48, "AnLifecycleV1 release of
 
 int main(void)
 {
+    printf("ABI_LAYOUT_BODY_DONE pointer=%zu AnUiV1.size=%zu AnUiV1.align=%zu input_text.offset=%zu\n",
+           sizeof(void *), sizeof(AnUiV1), _Alignof(AnUiV1), offsetof(AnUiV1, input_text));
     return an_field_present(sizeof(AnHeader), 0, sizeof(AnHeader)) ? 0 : 1;
 }

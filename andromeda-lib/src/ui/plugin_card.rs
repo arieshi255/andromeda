@@ -79,6 +79,11 @@ pub(super) fn draw(ui: &mut egui::Ui, plugin: &PluginView, selected: Option<&cra
     plugin.state,
     PluginState::Failed | PluginState::Incompatible | PluginState::Quarantined
   );
+  // The loader owns the precise safety/eligibility decision for re-enabling a
+  // resident plugin. Do not infer it from the inventory's resident bit: an
+  // unloaded plugin may still be blocked by dependency or lifecycle policy.
+  let can_toggle =
+    plugin.state.is_loaded() || (plugin.state == PluginState::Unloaded && crate::plugins::can_enable(&plugin.id));
   let text = theme::TEXT;
   let width = ui.available_width();
   let text_width = (width - 112.0).max(1.0);
@@ -201,14 +206,26 @@ pub(super) fn draw(ui: &mut egui::Ui, plugin: &PluginView, selected: Option<&cra
       settings
         .on_hover_text("Plugin settings")
         .on_disabled_hover_text("This plugin does not have available settings.");
+      let active = plugin.state.is_loaded();
       let toggle = ui
-        .add_enabled_ui(plugin.state.is_loaded(), |ui| {
-          super::draw_plugin_toggle(ui, plugin.state.is_loaded(), &plugin.id)
+        .add_enabled_ui(can_toggle, |ui| {
+          super::draw_plugin_toggle(ui, active, can_toggle, &plugin.id)
         })
         .inner
-        .on_disabled_hover_text("This plugin is not running. Plugins can only be disabled here.");
+        .on_disabled_hover_text(match plugin.state {
+          PluginState::Failed => "This plugin failed to load.",
+          PluginState::Incompatible => "This plugin is incompatible with this host.",
+          PluginState::Quarantined => "This plugin is quarantined.",
+          PluginState::RestartRequired => "Restart the host before changing this plugin.",
+          PluginState::Loading => "This plugin is still loading.",
+          _ => "This plugin cannot be changed in its current state."
+        });
       if toggle.clicked() {
-        crate::plugins::request_disable(&plugin.id);
+        if active {
+          crate::plugins::request_disable(&plugin.id);
+        } else if can_toggle {
+          crate::plugins::request_enable(&plugin.id);
+        }
       }
       ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let color = if failed || plugin.state == PluginState::RestartRequired {

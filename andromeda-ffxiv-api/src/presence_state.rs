@@ -7,7 +7,7 @@ use andromeda_abi::{AnHeader, AnStatus, lifecycle::AnSubscriptionStateV1};
 use core::ffi::c_void;
 
 pub const PRESENCE_STATE_ABI_MAJOR: u32 = 1;
-pub const PRESENCE_STATE_ABI_MINOR: u32 = 3;
+pub const PRESENCE_STATE_ABI_MINOR: u32 = 4;
 pub const PRESENCE_STATE_NAMESPACE: &str = "ffxiv.presence_state";
 pub const PRESENCE_STATE_TAG: u64 = 0x4646_5850_5354_5331;
 
@@ -45,9 +45,16 @@ pub const KNOWN_CONTENT_ID: u64 = 1 << 11;
 pub const KNOWN_HOUSING_WARD: u64 = 1 << 12;
 pub const KNOWN_PUBLIC_INSTANCE: u64 = 1 << 13;
 pub const KNOWN_ONLINE_STATUS_ID: u64 = 1 << 14;
+/// v1.4: only canonical condition ordinal 34 is known.
+pub const KNOWN_DUTY_CONDITION: u64 = 1 << 15;
+/// v1.4: only canonical condition ordinals 35, 58 and 78 are known.
+pub const KNOWN_CUTSCENE_CONDITIONS: u64 = 1 << 16;
+/// The canonical indices are semantic identities, independent of native layout.
+pub const DUTY_CONDITION_INDEX: usize = 34;
+pub const CUTSCENE_CONDITION_INDICES: [usize; 3] = [35, 58, 78];
 
 // Legacy names remain source aliases only. This unpublished service does not
-// promise v1.0 consumer compatibility; the v1.3 body remains 336 bytes.
+// promise v1.0 consumer compatibility; the v1.4 body remains 336 bytes.
 pub const KNOWN_FREE_COMPANY_NAME: u64 = KNOWN_FREE_COMPANY_TAG;
 
 pub const ONLINE_UNKNOWN: u8 = 0;
@@ -100,6 +107,8 @@ pub struct AnFfxivPresenceStateV1 {
   pub party_known: u8,
   pub housing_ward: u16,
   pub public_instance_id: u32,
+  /// KNOWN_CONDITIONS covers the entire array; the v1.4 subset bits cover only
+  /// their documented indices. Unmarked zero bytes are not known false.
   pub condition_flags: [u8; 112]
 }
 

@@ -16,6 +16,13 @@ impl MetadataProvider for OriginalMetadata {
       1 => Err(DataClientError::MissingRow),
       2 => Err(DataClientError::Schema),
       3 => Err(DataClientError::Status(andromeda_abi::AN_STATUS_NOT_FOUND)),
+      4 => Ok(TerritoryInfo {
+        id,
+        name: format!("Territory {id}"),
+        place_name: format!("Place {id}"),
+        loading_image_id: if id == 4 { 7 } else { 8 }
+      }),
+      5 => Err(DataClientError::Schema),
       _ => FixtureMetadata.territory(id)
     }
   }
@@ -67,13 +74,17 @@ struct OriginalFixture {
 }
 impl OriginalFixture {
   fn new(name: &str, hide_afk: bool) -> Self {
+    Self::with_cutscene_policy(name, hide_afk, true)
+  }
+
+  fn with_cutscene_policy(name: &str, hide_afk: bool, hide_cutscene: bool) -> Self {
     let path = std::env::temp_dir().join(format!("andromeda-upstream-{name}-{}.json", std::process::id()));
     let mut config = PluginConfig::default();
     config.app_id = "12345678901234567".to_owned();
     config.policy.consent_granted = true;
     config.policy.detail_template = "{playername} | {location} | {fc}".to_owned();
     config.policy.hide_entirely_when_afk = hide_afk;
-    config.policy.hide_in_cutscene = true;
+    config.policy.hide_in_cutscene = hide_cutscene;
     save(&path, &config).unwrap();
     let mailbox = Arc::new(Mailbox::new());
     mailbox.upstream_policy.store(true, Ordering::Release);
@@ -179,36 +190,66 @@ fn player(sequence: u64, territory: u32) -> AnFfxivPresenceStateV1 {
 }
 
 #[test]
-fn original_loading_zero_and_missing_territory_publish_without_a_prior_hold() {
+fn partial_conditions_publish_with_required_loading_image_and_unknown_identity() {
+  let _guard = E2E_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+  let fixture = OriginalFixture::with_cutscene_policy("recovered33", false, false);
+  fixture.wait("startup menu", || fixture.activities().len() == 1);
+  let mut raw = player(1, 132);
+  raw.known &= !(KNOWN_CONDITIONS | KNOWN_CONTENT_ID | KNOWN_CURRENT_WORLD | KNOWN_HOME_WORLD | KNOWN_FREE_COMPANY_TAG);
+  raw.known |= KNOWN_DUTY_CONDITION | KNOWN_CUTSCENE_CONDITIONS;
+  fixture.send(raw);
+  fixture.wait("recovered activity", || fixture.activities().len() == 2);
+  let activity = &fixture.activities()[1];
+  assert_eq!(activity["assets"]["large_image"], "li_7");
+  assert!(activity["details"].as_str().unwrap().contains("Alice | Fixture Place"));
+  assert_eq!(fixture.clears(), 0);
+  println!("RECOVERED_33_PLUGIN_ACTIVITY_BODY_DONE conditions=partial image=required unknown_identity=preserved");
+}
+
+#[test]
+fn unavailable_initial_territory_keeps_menus_until_a_nonzero_row_resolves() {
   let _guard = E2E_LOCK.lock().unwrap_or_else(|e| e.into_inner());
   let fixture = OriginalFixture::new("territory", false);
   fixture.wait("startup menu", || fixture.activities().len() == 1);
   assert_eq!(fixture.activities()[0]["details"], "In Menus");
   fixture.send(player(1, 0));
-  fixture.wait("loading territory-zero player", || fixture.activities().len() == 2);
+  fixture.wait("territory-zero observation processed", || {
+    fixture
+      .ui
+      .try_read()
+      .is_some_and(|ui| ui.view.last_sequence == 1 && ui.view.status.contains("territory unavailable"))
+  });
   assert_eq!(
     fixture.territory_calls.load(Ordering::Acquire),
     0,
     "territory zero must not be looked up"
   );
-  assert_eq!(fixture.activities()[1]["assets"]["large_image"], "li_1");
+  assert_eq!(
+    fixture.activities().len(),
+    1,
+    "no empty territory player activity on initial login"
+  );
+  fixture.mode.store(1, Ordering::Release);
+  fixture.send(player(2, 777));
+  fixture.wait("missing territory row processed", || {
+    fixture
+      .ui
+      .try_read()
+      .is_some_and(|ui| ui.view.last_sequence == 2 && ui.view.status.contains("territory unavailable"))
+  });
+  assert_eq!(fixture.activities().len(), 1, "no invented Unknown Territory activity");
+  fixture.mode.store(4, Ordering::Release);
+  fixture.send(player(3, 4));
+  fixture.wait("resolved loading territory player", || fixture.activities().len() == 2);
+  assert_eq!(fixture.activities()[1]["assets"]["large_image"], "li_7");
   assert!(
     fixture.activities()[1]["details"]
       .as_str()
       .unwrap()
-      .starts_with("Alice")
-  );
-  fixture.mode.store(1, Ordering::Release);
-  fixture.send(player(2, 777));
-  fixture.wait("missing territory fallback", || fixture.activities().len() == 3);
-  assert!(
-    fixture.activities()[2]["details"]
-      .as_str()
-      .unwrap()
-      .contains("Unknown Territory 777")
+      .contains("Alice | Place 4")
   );
   thread::sleep(Duration::from_millis(2_250));
-  assert_eq!(fixture.activities().len(), 3);
+  assert_eq!(fixture.activities().len(), 2);
   assert_eq!(fixture.clears(), 0, "no input/ACK lease or loading-based clear");
 }
 
@@ -341,4 +382,152 @@ fn original_fc_cache_updates_before_exceptions_and_clears_only_on_logout() {
   fixture.send(player(5, 4));
   fixture.wait("FC cleared at logout", || fixture.activities().len() == 5);
   assert!(!fixture.activities()[4]["details"].as_str().unwrap().contains("NEW"));
+}
+
+#[test]
+fn territory_transition_preserves_activity_assets_and_timestamp_until_a_real_destination() {
+  let _guard = E2E_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+  let fixture = OriginalFixture::new("territory-transition", false);
+  fixture.mode.store(4, Ordering::Release);
+  fixture.wait("startup menu", || fixture.activities().len() == 1);
+  fixture.send(player(1, 4));
+  fixture.wait("established territory", || fixture.activities().len() == 2);
+  let previous = fixture.activities()[1].clone();
+  assert!(previous["details"].as_str().unwrap().contains("Place 4"));
+  assert_eq!(previous["assets"]["large_image"], "li_7");
+  assert!(previous["timestamps"]["start"].is_number());
+  // Make any accidental transition-time clock reset observable.
+  thread::sleep(Duration::from_millis(1_100));
+
+  let mut unknown = player(3, 999);
+  unknown.known &= !KNOWN_TERRITORY;
+  for raw in [player(2, 0), unknown, player(4, 0)] {
+    let sequence = raw.sample_sequence;
+    fixture.send(raw);
+    fixture.wait("unavailable territory observation processed", || {
+      fixture
+        .ui
+        .try_read()
+        .is_some_and(|ui| ui.view.last_sequence == sequence)
+    });
+    thread::sleep(Duration::from_millis(50));
+    assert_eq!(
+      fixture.activities(),
+      vec![fixture.activities()[0].clone(), previous.clone()]
+    );
+    assert_eq!(fixture.clears(), 0);
+  }
+  fixture.mode.store(1, Ordering::Release);
+  fixture.send(player(5, 777));
+  fixture.wait("missing territory row processed", || {
+    fixture
+      .ui
+      .try_read()
+      .is_some_and(|ui| ui.view.last_sequence == 5 && ui.view.status.contains("territory unavailable"))
+  });
+  thread::sleep(Duration::from_millis(2_100));
+  assert_eq!(
+    fixture.activities().len(),
+    2,
+    "no empty/unknown territory publication or lease expiry"
+  );
+  assert_eq!(fixture.activities()[1], previous);
+  assert_eq!(fixture.clears(), 0);
+
+  fixture.mode.store(4, Ordering::Release);
+  fixture.send(player(6, 4));
+  fixture.wait("same territory recovery", || {
+    fixture
+      .ui
+      .try_read()
+      .is_some_and(|ui| ui.view.last_sequence == 6 && ui.view.status.contains("unchanged presence"))
+  });
+  assert_eq!(
+    fixture.activities().len(),
+    2,
+    "transient zero must not reset the zone timestamp"
+  );
+  fixture.send(player(7, 5));
+  fixture.wait("real destination", || fixture.activities().len() == 3);
+  let destination = fixture.activities()[2].clone();
+  assert!(destination["details"].as_str().unwrap().contains("Place 5"));
+  assert_eq!(destination["assets"]["large_image"], "li_8");
+  assert!(destination["timestamps"]["start"].as_i64().unwrap() > previous["timestamps"]["start"].as_i64().unwrap());
+  eprintln!(
+    "TERRITORY_RETENTION_BODY_DONE A -> zero/unknown/missing-row -> A deduped -> B; assets/time stable until B"
+  );
+}
+
+#[test]
+fn unavailable_territory_does_not_bypass_afk_or_cutscene_hiding() {
+  let _guard = E2E_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+  let fixture = OriginalFixture::new("territory-privacy", true);
+  fixture.wait("startup", || fixture.activities().len() == 1);
+  fixture.send(player(1, 4));
+  fixture.wait("visible", || fixture.activities().len() == 2);
+  let mut afk = player(2, 0);
+  afk.online_status_id = 17;
+  fixture.send(afk);
+  fixture.wait("AFK still hides without territory", || fixture.clears() == 1);
+  fixture.send(player(3, 0));
+  fixture.wait("unavailable must not resurrect cleared activity", || {
+    fixture
+      .ui
+      .try_read()
+      .is_some_and(|ui| ui.view.last_sequence == 3 && ui.view.status.contains("territory unavailable"))
+  });
+  assert_eq!(fixture.activities().len(), 2);
+  fixture.send(player(4, 4));
+  fixture.wait("valid territory unhides", || fixture.activities().len() == 3);
+  let mut cutscene = player(5, 0);
+  cutscene.condition_flags[Conditions::WATCHING_CUTSCENE_OFFSET] = 1;
+  fixture.send(cutscene);
+  fixture.wait("cutscene still hides without territory", || fixture.clears() == 2);
+}
+
+#[test]
+fn unavailable_territory_cannot_restore_old_location_after_logout_or_consent_revocation() {
+  let _guard = E2E_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+  let fixture = OriginalFixture::new("territory-lifecycle", false);
+  fixture.mode.store(4, Ordering::Release);
+  fixture.wait("startup", || fixture.activities().len() == 1);
+  fixture.send(player(1, 4));
+  fixture.wait("territory A", || fixture.activities().len() == 2);
+  let mut logout = AnFfxivPresenceStateV1::default();
+  logout.header = player(2, 0).header;
+  logout.owner_generation = 1;
+  logout.continuity_epoch = 2;
+  logout.sample_sequence = 2;
+  logout.observation_kind = andromeda_ffxiv_api::presence_state::OBSERVATION_KIND_LOGGED_OUT;
+  logout.observation_provenance = andromeda_ffxiv_api::presence_state::OBSERVATION_PROVENANCE_LOBBY_LOGGED_OUT;
+  fixture.send(logout);
+  fixture.wait("logout menus", || fixture.activities().len() == 3);
+  fixture.send(player(3, 0));
+  fixture.wait("unavailable after logout", || {
+    fixture
+      .ui
+      .try_read()
+      .is_some_and(|ui| ui.view.last_sequence == 3 && ui.view.status.contains("territory unavailable"))
+  });
+  assert_eq!(fixture.activities().len(), 3);
+  assert_eq!(fixture.activities()[2]["details"], "In Menus");
+  fixture.send(player(4, 5));
+  fixture.wait("new session territory B", || fixture.activities().len() == 4);
+  fixture.mailbox.request_control(ControlRequest::TogglePublishing);
+  fixture.wait("consent revoked", || fixture.clears() >= 1);
+  fixture.mailbox.request_control(ControlRequest::TogglePublishing);
+  fixture.wait("consent restored to menus", || fixture.activities().len() == 5);
+  fixture.send(player(5, 0));
+  fixture.wait("unavailable after consent restore", || {
+    fixture
+      .ui
+      .try_read()
+      .is_some_and(|ui| ui.view.last_sequence == 5 && ui.view.status.contains("territory unavailable"))
+  });
+  assert_eq!(
+    fixture.activities().len(),
+    5,
+    "no cached location is republished after clear"
+  );
+  assert_eq!(fixture.activities()[4]["details"], "In Menus");
 }

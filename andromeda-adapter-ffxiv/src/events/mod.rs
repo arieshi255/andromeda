@@ -25,6 +25,7 @@ mod lifecycle_binding_fixture;
 mod lifecycle_fixture;
 pub(crate) mod native;
 mod presentation;
+mod recovered33;
 mod sampler_trace;
 pub(crate) mod stream;
 
@@ -135,6 +136,8 @@ pub(crate) struct Producer {
   tick_group: HookGroup,
   logout_group: HookGroup,
   tick_hook: OnceLock<InstalledHook<FrameworkTickFn>>,
+  recovered_tick_hook: OnceLock<InstalledHook<recovered33::TickFn>>,
+  recovered_instance: std::sync::Mutex<crate::recovered33::instance::InstanceFreshness>,
   logout_hook: OnceLock<InstalledHook<LogoutFn>>,
   framework: OnceLock<Arc<andromeda_common::framework::FrameworkService>>,
   presence_state: OnceLock<Arc<crate::presence_state::Service>>,
@@ -164,6 +167,8 @@ impl Producer {
       tick_group: HookGroup::new().map_err(|_| AN_STATUS_FAULT)?,
       logout_group: HookGroup::new().map_err(|_| AN_STATUS_FAULT)?,
       tick_hook: OnceLock::new(),
+      recovered_tick_hook: OnceLock::new(),
+      recovered_instance: std::sync::Mutex::new(Default::default()),
       logout_hook: OnceLock::new(),
       framework: OnceLock::new(),
       presence_state: OnceLock::new(),
@@ -193,6 +198,12 @@ impl Producer {
     &self,
     service: Arc<andromeda_common::interception::InterceptionService>
   ) -> Result<(), AnStatus> {
+    if matches!(
+      self.runtime.selected_families().implementation(),
+      crate::profiles::NativeImplementation::Recovered33 { .. }
+    ) {
+      return Ok(());
+    }
     if self.started.load(Ordering::Acquire) {
       return Err(AN_STATUS_FAULT);
     }
@@ -206,6 +217,12 @@ impl Producer {
     &self,
     service: Arc<andromeda_common::object_lifecycle::ObjectLifecycleService>
   ) -> Result<(), AnStatus> {
+    if matches!(
+      self.runtime.selected_families().implementation(),
+      crate::profiles::NativeImplementation::Recovered33 { .. }
+    ) {
+      return Ok(());
+    }
     if self.started.load(Ordering::Acquire) {
       return Err(AN_STATUS_FAULT);
     }
@@ -216,6 +233,12 @@ impl Producer {
   }
 
   pub fn start(self: &Arc<Self>) -> Result<(), AnStatus> {
+    let framework_id = match self.runtime.selected_families().implementation() {
+      crate::profiles::NativeImplementation::Pinned => FrameworkInstanceBinding::SPEC.id,
+      crate::profiles::NativeImplementation::Recovered33 { .. } => {
+        andromeda_ffxiv_api::native::recovered33::binding_metadata::Binding_e1ee960843c3::SPEC.id
+      }
+    };
     // Fixture profiles explicitly opt in by carrying the event bindings. Do
     // not turn an arbitrary injected test catalog into a game-native provider.
     if self
@@ -223,7 +246,7 @@ impl Producer {
       .provider()
       .binding_profile()
       .ok()
-      .is_none_or(|p| p.entry(FrameworkInstanceBinding::SPEC.id).is_err())
+      .is_none_or(|p| p.entry(framework_id).is_err())
     {
       self.trace.state("profile-without-framework");
       return Ok(());
@@ -268,6 +291,12 @@ impl Producer {
   }
 
   fn warm_signatures(&self) -> Result<(), String> {
+    if matches!(
+      self.runtime.selected_families().implementation(),
+      crate::profiles::NativeImplementation::Recovered33 { .. }
+    ) {
+      return self.warm_recovered33();
+    }
     let context = self.runtime.context().map_err(|e| format!("{e:?}"))?;
     // Direct hook preparation resolves code without a receiver or a game call.
     // Static preparation reads data only; these prepared values are dropped
@@ -288,6 +317,12 @@ impl Producer {
   }
 
   fn install_tick(self: &Arc<Self>) -> Result<bool, String> {
+    if matches!(
+      self.runtime.selected_families().implementation(),
+      crate::profiles::NativeImplementation::Recovered33 { .. }
+    ) {
+      return self.install_recovered33_tick();
+    }
     let context = self.runtime.context().map_err(|e| format!("{e:?}"))?;
     let Some(framework) = (unsafe { Framework::instance_5798e28e92(&context) }).map_err(|e| format!("{e:?}"))? else {
       self.trace.state("framework-absent");
@@ -651,10 +686,16 @@ impl Producer {
     self.tick_group.cancel();
     self.logout_group.cancel();
     if let Some(hook) = self.logout_hook.get() {
-      let _ = hook.teardown();
+      // Deactivation is callback-reachable (including from the native tick
+      // and logout paths).  Close policy/admission only; the retained owner
+      // and trampoline must remain resident and no backend call may occur.
+      hook.cancel();
     }
     if let Some(hook) = self.tick_hook.get() {
-      let _ = hook.teardown();
+      hook.cancel();
+    }
+    if let Some(hook) = self.recovered_tick_hook.get() {
+      hook.cancel();
     }
   }
 }
@@ -803,7 +844,7 @@ mod tests {
         level: None,
         online_status_id: Some(0),
         online: true,
-        condition_flags: [0; andromeda_ffxiv_api::condition::CONDITION_FLAG_COUNT],
+        condition_flags: Some(native::PresenceConditions::Complete([0; 112])),
         territory_id: 0,
         map_id: 0,
         loading_state: 0,

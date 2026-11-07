@@ -10,8 +10,9 @@ downloads, and host-installed language packs are not required.
 - Noto Sans Semibold (600): headings and emphasized labels.
 - Noto Sans CJK Regular: fallback for Japanese, Chinese, and Korean, in all
   three host weights and the default proportional/monospace families.
-- egui's existing symbol/emoji fallbacks remain in the chain. Plugin primary
-  fonts and the monospace primary font are preserved.
+- Host and plugin UI share Noto typography, including explicitly proportional
+  text. egui's existing symbol/emoji fallbacks and the monospace primary font
+  are preserved.
 
 The Latin fonts cover Latin (including Vietnamese), Greek, and Cyrillic.
 The CJK collection is kept whole (approximately 19.5 MB), without UI-string

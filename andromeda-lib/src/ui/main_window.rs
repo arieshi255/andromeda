@@ -196,7 +196,8 @@ fn draw_with_plugins_and_settings(
     snapshot,
     apply,
     &crate::snapshot(),
-    repository_view::production_actions()
+    repository_view::production_actions(),
+    crate::plugins::discovery_error().as_deref()
   );
 }
 
@@ -206,7 +207,8 @@ fn draw_with_snapshots(
   snapshot: &crate::settings::SettingsSnapshot,
   apply: fn(crate::settings::SettingsDraft) -> Result<(), String>,
   repositories: &crate::RepositorySnapshot,
-  actions: repository_view::Actions
+  actions: repository_view::Actions,
+  discovery_error: Option<&str>
 ) {
   // New installs are on disk but absent from the process's startup inventory.
   // Present them explicitly as pending, without pretending a DLL was loaded.
@@ -226,8 +228,8 @@ fn draw_with_snapshots(
     .fill(theme::TITLE_BAR)
     .stroke(Stroke::new(1.0, theme::BORDER))
     .corner_radius(theme::WINDOW_RADIUS);
-  // Include native title bars and popups in the host theme, then restore the
-  // shared context after this window so plugin presentation stays independent.
+  // Restore the shared theme after this window so its resize-decoration
+  // overrides do not leak into plugin windows.
   context.set_style(host_style.clone());
   // egui paints resize feedback using the window area's style, not its
   // content UI's visuals. Suppress only that decoration, keeping hit testing.
@@ -292,6 +294,9 @@ fn draw_with_snapshots(
             .show(ui, |ui| {
               ui.set_min_size(ui.available_size());
               if workspace < 2 {
+                if let Some(error) = discovery_error {
+                  ui.add(egui::Label::new(egui::RichText::new(error).color(theme::ERROR)).wrap());
+                }
                 draw_plugins(ui, plugins, workspace == 0, repositories, actions);
               } else {
                 settings_view::draw(ui, snapshot, apply, repositories, actions);
@@ -476,19 +481,22 @@ fn draw_plugins(
   test_observer::record_scroll(output.content_size, output.inner_rect, output.state.offset);
 }
 
-/// Draw the runtime disable toggle as a purple pill. Enabling is intentionally
-/// unavailable until the runtime exposes an enable operation.
-fn draw_plugin_toggle(ui: &mut egui::Ui, enabled: bool, plugin_id: &str) -> egui::Response {
+/// Draw the runtime enable/disable toggle as a purple pill.
+fn draw_plugin_toggle(ui: &mut egui::Ui, active: bool, available: bool, plugin_id: &str) -> egui::Response {
   let (rect, response) = ui.allocate_exact_size(Vec2::new(62.0, 32.0), egui::Sense::click());
   response.widget_info(|| {
     egui::WidgetInfo::selected(
       egui::WidgetType::Checkbox,
       ui.is_enabled(),
-      enabled,
-      format!("Enable {plugin_id}")
+      active,
+      if active {
+        format!("Disable {plugin_id}")
+      } else {
+        format!("Enable {plugin_id}")
+      }
     )
   });
-  let fill = if enabled { theme::ACCENT_FILL } else { theme::BUTTON };
+  let fill = if active { theme::ACCENT_FILL } else { theme::BUTTON };
   ui.painter().rect_filled(rect, 16.0, fill);
   if response.has_focus() {
     ui.painter().rect_stroke(
@@ -498,16 +506,18 @@ fn draw_plugin_toggle(ui: &mut egui::Ui, enabled: bool, plugin_id: &str) -> egui
       egui::StrokeKind::Inside
     );
   }
-  let knob = if enabled { rect.right() - 16.0 } else { rect.left() + 16.0 };
+  let knob = if active { rect.right() - 16.0 } else { rect.left() + 16.0 };
   ui.painter().circle_filled(
     egui::pos2(knob, rect.center().y),
     14.0,
-    if enabled { theme::TEXT } else { theme::MUTED }
+    if active { theme::TEXT } else { theme::MUTED }
   );
-  if enabled {
+  if active {
     response.on_hover_text(format!("Disable {plugin_id}"))
+  } else if available {
+    response.on_hover_text(format!("Enable {plugin_id}"))
   } else {
-    response.on_hover_text("Enable is unavailable; the runtime currently exposes disable only")
+    response.on_hover_text("Enable is unavailable in this plugin state")
   }
 }
 

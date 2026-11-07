@@ -36,6 +36,10 @@ pub trait NativeProvider {
   fn identity(&self) -> ModuleIdentity;
   fn generation(&self) -> u64;
   fn read_exact(&self, address: Address, output: &mut [u8]) -> Result<(), ProviderError>;
+  /// Find instruction-signature anchors in the module's code search domain
+  /// (the PE .text section for Windows providers). Static bindings also start
+  /// from instructions here; following them may resolve data outside .text.
+  /// Explicit raw/whole-module scanning is a separate provider/service API.
   fn find_signature(&self, signature: &Signature<'_>) -> Result<Vec<Address>, ProviderError>;
   fn is_readable(&self, address: Address, length: u64) -> bool;
   fn is_executable(&self, address: Address, domain: TargetDomain) -> bool;

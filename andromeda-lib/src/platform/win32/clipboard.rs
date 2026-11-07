@@ -36,6 +36,10 @@ pub(super) unsafe fn clipboard_write(hwnd: HWND, text: &str) -> bool {
 }
 
 pub(super) unsafe fn clipboard_read() -> Option<String> {
+  #[cfg(test)]
+  if let Some(value) = TEST_CLIPBOARD.with(|slot| slot.borrow().clone()) {
+    return Some(value);
+  }
   if OpenClipboard(None).is_err() {
     return None;
   }
@@ -55,6 +59,26 @@ pub(super) unsafe fn clipboard_read() -> Option<String> {
   })();
   let _ = CloseClipboard();
   result
+}
+
+#[cfg(test)]
+thread_local! {
+  static TEST_CLIPBOARD: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(super) fn with_test_clipboard<T>(value: &str, operation: impl FnOnce() -> T) -> T {
+  TEST_CLIPBOARD.with(|slot| {
+    let previous = slot.replace(Some(value.to_owned()));
+    struct Restore<'a>(&'a std::cell::RefCell<Option<String>>, Option<String>);
+    impl Drop for Restore<'_> {
+      fn drop(&mut self) {
+        self.0.replace(self.1.take());
+      }
+    }
+    let _restore = Restore(slot, previous);
+    operation()
+  })
 }
 
 pub(super) unsafe fn decode_utf16_clipboard(pointer: *const u16, size: usize) -> Option<String> {

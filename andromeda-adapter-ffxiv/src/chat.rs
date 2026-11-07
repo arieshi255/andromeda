@@ -1,4 +1,6 @@
 //! Verified FFXIV chat hook owned by the optional adapter.
+mod families;
+use families::{Access as ChatAccess, Installed as ChatInstalled, Original as ChatOriginal};
 
 use std::{
   cell::Cell,
@@ -11,14 +13,19 @@ use std::{
 use andromeda_abi::AnStatus;
 use andromeda_common::adapters::{UiRequest, UiRequestSink};
 use andromeda_common::commands::{CommandDispatchOutcome, CommandService};
-use andromeda_common::services::{HookAccess, HookGroup, InstalledHook, MinHookBackend, PublishError, install};
+#[cfg(test)]
+use andromeda_common::services::{CreateError, HookBackend};
+use andromeda_common::services::{
+  HookAccess, HookCreationBackend, HookFn, HookGroup, InstallError, InstalledHook, MinHookBackend, PublishError,
+  install, install_binding
+};
 use andromeda_ffxiv_api::native::bindings::{
   ShellCommandsTryInvokeDebugCommandBinding, ShellCommandsTryInvokeDebugCommandFn
 };
 use andromeda_ffxiv_api::native::client::system::string::Utf8String;
 use andromeda_ffxiv_api::native::client::ui::UIModule;
 use andromeda_ffxiv_api::native::component::shell::ShellCommands;
-use andromeda_native::support::NativeProvider;
+use andromeda_native::support::{ContextError, HookBinding, NativeProvider};
 use windows::Win32::System::{Diagnostics::Debug::ReadProcessMemory, Threading::GetCurrentProcess};
 
 use crate::registry::VerifiedChatTarget;
@@ -28,13 +35,102 @@ const UTF8_STRING_HEADER_SIZE: usize = 0x20;
 
 type ChatCommandFn = ShellCommandsTryInvokeDebugCommandFn;
 
+/// A one-shot test-only backend override. The production path still selects
+/// MinHook; tests can replace that typed backend for one install attempt and
+/// therefore exercise the complete adapter installer without mutating a
+/// native target or loading a fixture DLL.
+#[cfg(test)]
+#[derive(Clone, Copy)]
+pub(crate) enum TestChatBackendFailure {
+  CreateNoChange
+}
+
+#[cfg(test)]
+static TEST_CHAT_BACKEND: OnceLock<Mutex<Option<TestChatBackendFailure>>> = OnceLock::new();
+
+#[cfg(test)]
+pub(crate) fn arm_test_chat_backend(failure: TestChatBackendFailure) {
+  let slot = TEST_CHAT_BACKEND.get_or_init(|| Mutex::new(None));
+  let mut slot = slot.lock().expect("test chat backend slot");
+  assert!(slot.replace(failure).is_none(), "test chat backend is already armed");
+}
+
+#[cfg(test)]
+fn take_test_chat_backend() -> Option<TestChatBackendFailure> {
+  TEST_CHAT_BACKEND
+    .get()
+    .and_then(|slot| slot.lock().ok().and_then(|mut slot| slot.take()))
+}
+
+#[cfg(test)]
+#[derive(Debug)]
+#[allow(dead_code)]
+enum TestChatBackendError {
+  Controlled,
+  MinHook(min_hook_rs::HookError)
+}
+
+#[cfg(test)]
+struct TestChatBackend {
+  failure: Option<TestChatBackendFailure>,
+  min_hook: MinHookBackend<ChatCommandFn>
+}
+
+#[cfg(test)]
+impl HookBackend for TestChatBackend {
+  type Trampoline = ChatCommandFn;
+  type Error = TestChatBackendError;
+
+  fn disable(&self, target: u64) -> Result<(), Self::Error> {
+    self.min_hook.disable(target).map_err(TestChatBackendError::MinHook)
+  }
+
+  fn remove(&self, target: u64) -> Result<(), Self::Error> {
+    self.min_hook.remove(target).map_err(TestChatBackendError::MinHook)
+  }
+}
+
+#[cfg(test)]
+impl HookCreationBackend<ChatCommandFn> for TestChatBackend {
+  unsafe fn create_disabled(
+    &self,
+    target: u64,
+    detour: ChatCommandFn
+  ) -> Result<ChatCommandFn, CreateError<Self::Error>> {
+    if matches!(self.failure, Some(TestChatBackendFailure::CreateNoChange)) {
+      return Err(CreateError::NoChange(TestChatBackendError::Controlled));
+    }
+    unsafe { self.min_hook.create_disabled(target, detour) }.map_err(|error| match error {
+      CreateError::NoChange(error) => CreateError::NoChange(TestChatBackendError::MinHook(error)),
+      CreateError::Uncertain(error) => CreateError::Uncertain(TestChatBackendError::MinHook(error))
+    })
+  }
+
+  fn enable(&self, target: u64) -> Result<(), Self::Error> {
+    self.min_hook.enable(target).map_err(TestChatBackendError::MinHook)
+  }
+}
+
+#[cfg(test)]
+fn chat_backend() -> Arc<TestChatBackend> {
+  Arc::new(TestChatBackend {
+    failure: take_test_chat_backend(),
+    min_hook: MinHookBackend::new()
+  })
+}
+
+#[cfg(not(test))]
+fn chat_backend() -> Arc<MinHookBackend<ChatCommandFn>> {
+  Arc::new(MinHookBackend::new())
+}
+
 /// The registry is only an ownership/admission snapshot.  Native operations
 /// are always performed after this mutex has been dropped.
 static CHAT_REGISTRATIONS: OnceLock<Mutex<Vec<Arc<ChatRegistration>>>> = OnceLock::new();
 /// The detour is only enabled after this retained trampoline has been captured.
 /// It is deliberately independent of the handler registry so registry failure
 /// cannot turn an installed detour into a fabricated result.
-static CHAT_ORIGINAL: OnceLock<ChatCommandFn> = OnceLock::new();
+static CHAT_ORIGINAL: OnceLock<ChatOriginal> = OnceLock::new();
 
 thread_local! {
   static CHAT_REENTRY: Cell<bool> = const { Cell::new(false) };
@@ -45,8 +141,48 @@ pub(crate) fn try_install_verified_chat_hook(
   ui: Arc<dyn UiRequestSink>,
   commands: Arc<CommandService>,
   group: HookGroup
-) -> Result<bool, String> {
+) -> Result<bool, ChatInstallFailure> {
   install_decision(target, |target| unsafe { install_target(target, ui, commands, group) })
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum ChatInstallFailure {
+  /// The selected adapter remains valid, but this route cannot be published.
+  Local(ChatRouteFailure),
+  /// The target or shared native authority is no longer trustworthy.
+  Global(ChatGlobalFailure)
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum ChatRouteFailure {
+  BackendCreateNoChange,
+  BackendEnable,
+  Cancelled
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum ChatGlobalFailure {
+  InvalidTargetMetadata,
+  StaleMetadata,
+  MissingRuntime,
+  MissingPreparedHook,
+  MissingModule,
+  RuntimeContext,
+  HookContext(ContextError),
+  ModuleMismatch,
+  TargetConflict,
+  GroupContextConflict,
+  ReservationExhausted,
+  BackendCreateUncertain,
+  HandlerPublication,
+  Revalidation(ContextError),
+  UnclassifiedPanic
+}
+
+impl ChatInstallFailure {
+  pub(crate) fn is_local(&self) -> bool {
+    matches!(self, Self::Local(_))
+  }
 }
 
 /// Deactivate all generation-owned chat registrations.  The registry keeps
@@ -58,7 +194,10 @@ pub(crate) fn deactivate_chat_hooks() {
   };
   let snapshot = match registrations.lock() {
     Ok(registrations) => registrations.clone(),
-    Err(_) => return
+    Err(_) => {
+      log::error!("FFXIV chat hook registry was poisoned during deactivation; retained owners remain resident");
+      return;
+    }
   };
   // The registry guard is intentionally gone before cancellation or teardown.
   for registration in snapshot {
@@ -67,19 +206,22 @@ pub(crate) fn deactivate_chat_hooks() {
       handler.active.store(false, Ordering::Release);
     }
     if let Some(installed) = registration.installed.get() {
-      let _ = installed.teardown();
+      // Cancellation is callback-safe.  Do not disable/remove the native
+      // backend from this path: deactivation may be requested reentrantly by
+      // the original callback, and the failed-resident owner must remain live.
+      installed.cancel();
     }
   }
 }
 
-fn install_decision<F>(target: Result<VerifiedChatTarget, AnStatus>, installer: F) -> Result<bool, String>
+fn install_decision<F>(target: Result<VerifiedChatTarget, AnStatus>, installer: F) -> Result<bool, ChatInstallFailure>
 where
-  F: FnOnce(VerifiedChatTarget) -> Result<bool, String>
+  F: FnOnce(VerifiedChatTarget) -> Result<bool, ChatInstallFailure>
 {
   match target {
     Ok(target) => installer(target),
     Err(status) if status == andromeda_abi::AN_STATUS_NOT_READY => Ok(false),
-    Err(status) => Err(format!("verified FFXIV chat target unavailable: status {status}"))
+    Err(_) => Err(ChatInstallFailure::Global(ChatGlobalFailure::RuntimeContext))
   }
 }
 
@@ -88,28 +230,70 @@ unsafe fn install_target(
   ui: Arc<dyn UiRequestSink>,
   commands: Arc<CommandService>,
   group: HookGroup
-) -> Result<bool, String> {
+) -> Result<bool, ChatInstallFailure> {
+  let runtime = target
+    .runtime()
+    .ok_or(ChatInstallFailure::Global(ChatGlobalFailure::MissingRuntime))?;
+  match runtime.selected_families().implementation() {
+    crate::profiles::NativeImplementation::Pinned => unsafe {
+      install_family::<ShellCommandsTryInvokeDebugCommandBinding, _>(
+        target,
+        ui,
+        commands,
+        group,
+        chat_backend(),
+        chat_command_detour
+      )
+    },
+    crate::profiles::NativeImplementation::Recovered33 { .. } => unsafe {
+      install_family::<andromeda_ffxiv_api::native::recovered33::binding_metadata::Binding_fba0b11602ba, _>(
+        target,
+        ui,
+        commands,
+        group,
+        Arc::new(MinHookBackend::new()),
+        recovered33_detour
+      )
+    }
+  }
+}
+
+unsafe fn install_family<B, C>(
+  target: VerifiedChatTarget,
+  ui: Arc<dyn UiRequestSink>,
+  commands: Arc<CommandService>,
+  group: HookGroup,
+  backend: Arc<C>,
+  detour: B::Function
+) -> Result<bool, ChatInstallFailure>
+where
+  B: HookBinding,
+  B::Function: HookFn,
+  C: HookCreationBackend<B::Function>,
+  ChatAccess: From<HookAccess<B::Function>>,
+  ChatInstalled: From<InstalledHook<B::Function>>
+{
   if target.address() == 0 || target.base() == 0 || target.size() == 0 || target.generation() == 0 {
-    return Err(String::from("verified FFXIV chat target metadata is invalid"));
+    return Err(ChatInstallFailure::Global(ChatGlobalFailure::InvalidTargetMetadata));
   }
   target
     .revalidate()
-    .map_err(|_| String::from("verified FFXIV chat target is stale"))?;
+    .map_err(|_| ChatInstallFailure::Global(ChatGlobalFailure::StaleMetadata))?;
   let runtime = target
     .runtime()
-    .ok_or_else(|| String::from("verified FFXIV chat target has no runtime owner"))?;
+    .ok_or(ChatInstallFailure::Global(ChatGlobalFailure::MissingRuntime))?;
   let handler_runtime = runtime.clone();
   let prepared = target
     .prepared_hook()
-    .ok_or_else(|| String::from("verified FFXIV chat target has no prepared hook"))?;
+    .ok_or(ChatInstallFailure::Global(ChatGlobalFailure::MissingPreparedHook))?;
   let context = runtime
     .context()
-    .map_err(|_| String::from("FFXIV chat runtime context is inactive"))?;
+    .map_err(|_| ChatInstallFailure::Global(ChatGlobalFailure::RuntimeContext))?;
   let registrations = CHAT_REGISTRATIONS.get_or_init(|| Mutex::new(Vec::new()));
   {
     let current = registrations
       .lock()
-      .map_err(|_| String::from("FFXIV chat handler registry was poisoned"))?;
+      .map_err(|_| ChatInstallFailure::Global(ChatGlobalFailure::TargetConflict))?;
     match registration_decision(
       &current,
       target.address(),
@@ -119,7 +303,7 @@ unsafe fn install_target(
     ) {
       Ok(true) => return Ok(true),
       Ok(false) => {}
-      Err(error) => return Err(error.to_owned())
+      Err(_) => return Err(ChatInstallFailure::Global(ChatGlobalFailure::TargetConflict))
     }
   }
   let registration = Arc::new(ChatRegistration {
@@ -132,20 +316,20 @@ unsafe fn install_target(
     installed: OnceLock::new()
   });
   let registration_for_state = Arc::clone(&registration);
-  let detour: ChatCommandFn = chat_command_detour;
   let installed = unsafe {
-    install::<_, _, _, _, _, ShellCommandsTryInvokeDebugCommandBinding>(
+    install_binding::<B, _, _, _, _>(
       &group,
       &prepared,
       &context,
       target
         .module()
         .cloned()
-        .ok_or_else(|| String::from("verified FFXIV chat target has no module lease"))?,
-      Arc::new(MinHookBackend::<ChatCommandFn>::new()),
+        .ok_or(ChatInstallFailure::Global(ChatGlobalFailure::MissingModule))?,
+      backend,
       runtime.clone(),
       detour,
       move |access| {
+        let access = ChatAccess::from(access);
         let original = access
           .enter()
           .map(|lease| lease.original())
@@ -191,13 +375,13 @@ unsafe fn install_target(
     Ok(installed) => {
       registration
         .installed
-        .set(installed)
-        .map_err(|_| String::from("FFXIV chat hook owner was already published"))?;
+        .set(ChatInstalled::from(installed))
+        .map_err(|_| ChatInstallFailure::Global(ChatGlobalFailure::TargetConflict))?;
       if registration.group.is_cancelled() {
         if let Some(installed) = registration.installed.get() {
-          let _ = installed.teardown();
+          installed.cancel();
         }
-        return Err(String::from("FFXIV chat hook was cancelled during enable"));
+        return Err(ChatInstallFailure::Local(ChatRouteFailure::Cancelled));
       }
       Ok(true)
     }
@@ -206,8 +390,25 @@ unsafe fn install_target(
       if let Some(handler) = registration.handler.get() {
         handler.active.store(false, Ordering::Release);
       }
-      Err(format!("failed to install verified FFXIV chat hook: {error:?}"))
+      Err(map_install_error(error))
     }
+  }
+}
+
+fn map_install_error<BE, PE>(error: InstallError<BE, PE>) -> ChatInstallFailure {
+  match error {
+    InstallError::Context(error) => ChatInstallFailure::Global(ChatGlobalFailure::HookContext(error)),
+    InstallError::ModuleMismatch => ChatInstallFailure::Global(ChatGlobalFailure::ModuleMismatch),
+    InstallError::TargetConflict => ChatInstallFailure::Global(ChatGlobalFailure::TargetConflict),
+    InstallError::GroupContextConflict => ChatInstallFailure::Global(ChatGlobalFailure::GroupContextConflict),
+    InstallError::ReservationExhausted => ChatInstallFailure::Global(ChatGlobalFailure::ReservationExhausted),
+    InstallError::Cancelled => ChatInstallFailure::Local(ChatRouteFailure::Cancelled),
+    InstallError::CreateNoChange(_) => ChatInstallFailure::Local(ChatRouteFailure::BackendCreateNoChange),
+    InstallError::CreateUncertain(_) => ChatInstallFailure::Global(ChatGlobalFailure::BackendCreateUncertain),
+    InstallError::Publish(_) => ChatInstallFailure::Global(ChatGlobalFailure::HandlerPublication),
+    InstallError::PublishPanicked => ChatInstallFailure::Global(ChatGlobalFailure::UnclassifiedPanic),
+    InstallError::Enable(_) => ChatInstallFailure::Local(ChatRouteFailure::BackendEnable),
+    InstallError::Revalidation(error) => ChatInstallFailure::Global(ChatGlobalFailure::Revalidation(error))
   }
 }
 
@@ -237,11 +438,9 @@ fn registration_decision(
   Ok(false)
 }
 
-fn remember_original(original: ChatCommandFn) -> Result<(), &'static str> {
+fn remember_original(original: ChatOriginal) -> Result<(), &'static str> {
   match CHAT_ORIGINAL.get() {
-    Some(existing) if *existing as usize != original as usize => {
-      Err("a different chat original trampoline is already retained")
-    }
+    Some(existing) if !existing.same(original) => Err("a different chat original trampoline is already retained"),
     Some(_) => Ok(()),
     None => CHAT_ORIGINAL
       .set(original)
@@ -249,8 +448,8 @@ fn remember_original(original: ChatCommandFn) -> Result<(), &'static str> {
   }
 }
 
-unsafe fn call_original(original: ChatCommandFn, this: *mut c_void, message: *const c_void, ui: *mut c_void) -> i32 {
-  unsafe { (original)(this.cast(), message.cast_mut().cast(), ui.cast()) }
+unsafe fn call_original(original: ChatOriginal, this: *mut c_void, message: *const c_void, ui: *mut c_void) -> i32 {
+  unsafe { original.call(this, message, ui) }
 }
 
 unsafe fn call_retained_original(this: *mut c_void, message: *const c_void, ui: *mut c_void) -> i32 {
@@ -273,11 +472,11 @@ struct ChatRegistration {
   generation: u64,
   group: HookGroup,
   handler: OnceLock<Arc<ChatHandler>>,
-  installed: OnceLock<InstalledHook<ChatCommandFn>>
+  installed: OnceLock<ChatInstalled>
 }
 
 struct ChatHandler {
-  original: ChatCommandFn,
+  original: ChatOriginal,
   original_ready: bool,
   ui: Arc<dyn UiRequestSink>,
   commands: Arc<CommandService>,
@@ -285,7 +484,7 @@ struct ChatHandler {
   // The registration retains InstalledHook, whose failed-resident owner keeps
   // the trampoline alive even when HookAccess cannot produce a lease.
   registration: Option<Arc<ChatRegistration>>,
-  access: Option<HookAccess<ChatCommandFn>>,
+  access: Option<ChatAccess>,
   active: Arc<AtomicBool>,
   #[cfg(test)]
   test_access_failed: bool
@@ -316,8 +515,20 @@ unsafe extern "win64" fn chat_command_detour(
   message: *mut Utf8String,
   ui: *mut UIModule
 ) -> i32 {
+  unsafe { dispatch_selected(this.cast(), message.cast_const().cast(), ui.cast()) }
+}
+
+unsafe extern "win64" fn recovered33_detour(
+  this: *mut andromeda_ffxiv_api::native::recovered33::client::component::shell::ShellCommandsPrefix,
+  message: *mut andromeda_ffxiv_api::native::recovered33::client::client::system::string::Utf8String,
+  ui: *mut c_void
+) -> i32 {
+  unsafe { dispatch_selected(this.cast(), message.cast_const().cast(), ui) }
+}
+
+unsafe fn dispatch_selected(this: *mut c_void, message: *const c_void, ui: *mut c_void) -> i32 {
   let Some(registrations) = CHAT_REGISTRATIONS.get() else {
-    return unsafe { call_retained_original(this.cast(), message.cast_const().cast(), ui.cast()) };
+    return unsafe { call_retained_original(this, message, ui) };
   };
   let Ok(handler) = registrations.lock().map(|registrations| {
     registrations.iter().find_map(|registration| {
@@ -325,12 +536,12 @@ unsafe extern "win64" fn chat_command_detour(
       (handler.active.load(Ordering::Acquire) || registration.group.is_cancelled()).then_some(handler)
     })
   }) else {
-    return unsafe { call_retained_original(this.cast(), message.cast_const().cast(), ui.cast()) };
+    return unsafe { call_retained_original(this, message, ui) };
   };
   let Some(handler) = handler else {
-    return unsafe { call_retained_original(this.cast(), message.cast_const().cast(), ui.cast()) };
+    return unsafe { call_retained_original(this, message, ui) };
   };
-  unsafe { dispatch_chat_command(&handler, this.cast(), message.cast_const().cast(), ui.cast()) }
+  unsafe { dispatch_chat_command(&handler, this, message, ui) }
 }
 
 unsafe fn dispatch_chat_command(
@@ -720,7 +931,7 @@ mod tests {
     admission: Arc<TestRuntimeAdmission>
   ) -> ChatHandler {
     ChatHandler {
-      original: mock_original,
+      original: ChatOriginal::Pinned(mock_original),
       original_ready: true,
       ui,
       commands: test_commands(),
@@ -768,7 +979,7 @@ mod tests {
       calls: AtomicUsize::new(0)
     });
     let handler = Arc::new(ChatHandler {
-      original: mock_original,
+      original: ChatOriginal::Pinned(mock_original),
       original_ready: true,
       ui: ui.clone(),
       commands: test_commands(),
@@ -850,7 +1061,7 @@ mod tests {
     let handler = handler(sink.clone(), Arc::new(AtomicBool::new(true)));
     let access = access_slot.lock().unwrap().take().unwrap();
     let handler = ChatHandler {
-      access: Some(access),
+      access: Some(ChatAccess::from(access)),
       ..handler
     };
     let (message, _payload) = make_message(b"/andromeda");
@@ -1003,7 +1214,7 @@ mod tests {
     );
     let sink = Arc::new(TestUi(AtomicUsize::new(0)));
     let handler = ChatHandler {
-      original: mock_original,
+      original: ChatOriginal::Pinned(mock_original),
       original_ready: true,
       ui: sink,
       commands,
@@ -1245,6 +1456,30 @@ mod tests {
     });
     assert!(result.is_err());
     assert_eq!(calls.load(Ordering::Acquire), 0);
+  }
+
+  #[test]
+  fn route_local_backend_failure_is_typed_and_cancels_only_its_group() {
+    let _lock = TEST_LOCK.lock().unwrap();
+    let group = HookGroup::new().unwrap();
+    let failure = map_install_error(InstallError::<(), ()>::Enable(()));
+    assert_eq!(failure, ChatInstallFailure::Local(ChatRouteFailure::BackendEnable));
+    assert!(failure.is_local());
+    group.cancel();
+    assert!(group.is_cancelled());
+
+    let global = map_install_error(InstallError::<(), ()>::ModuleMismatch);
+    assert_eq!(global, ChatInstallFailure::Global(ChatGlobalFailure::ModuleMismatch));
+    assert!(!global.is_local());
+
+    assert_eq!(
+      map_install_error(InstallError::<(), ()>::CreateUncertain(())),
+      ChatInstallFailure::Global(ChatGlobalFailure::BackendCreateUncertain)
+    );
+    assert_eq!(
+      map_install_error(InstallError::<(), PublishError>::Publish(PublishError)),
+      ChatInstallFailure::Global(ChatGlobalFailure::HandlerPublication)
+    );
   }
 
   #[test]

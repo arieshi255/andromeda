@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "updatedAt": "2026-10-24",
+  "updatedAt": "2026-11-06",
   "dependencies": [
     {
       "name": "FFXIVClientStructs",
@@ -9,6 +9,14 @@
       "path": ".slim/clonedeps/repos/aers__FFXIVClientStructs",
       "packagePath": "FFXIVClientStructs",
       "reason": "Read-only pinned source reference for the native FFXIV API layout declarations; no wholesale C# source vendoring."
+    },
+    {
+      "name": "ida-sigmaker (source-review candidate, not installed)",
+      "repoUrl": "https://github.com/mahmoudimus/ida-sigmaker.git",
+      "ref": "608bc217bb7c8d0b5f634f28fde77862eca588c2",
+      "path": ".slim/clonedeps/repos/mahmoudimus__ida-sigmaker",
+      "packagePath": "src/sigmaker",
+      "reason": "Pinned IDA 9+ signature-maker source for security and compatibility review only; do not install or run."
     }
   ]
 }

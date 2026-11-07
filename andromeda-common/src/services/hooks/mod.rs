@@ -451,39 +451,28 @@ where
 
   if group.is_cancelled() {
     state.cancel();
-    if state.teardown() == TeardownResult::Quiescent {
-      remove_reservation(target, reservation_id);
-    }
+    // Installation may be reached from a native callback. Never disable a
+    // backend here; retain the target and trampoline for original-only fallback.
     return Err(InstallError::Cancelled);
   }
   if let Err(error) = prepared.validate_for::<B>(context) {
     state.cancel();
-    if state.teardown() == TeardownResult::Quiescent {
-      remove_reservation(target, reservation_id);
-    }
     return Err(InstallError::Revalidation(error));
   }
 
   if let Err(error) = backend.enable(target) {
     state.cancel();
-    // An enable error may be partially effective. Retain the published state
-    // and target reservation regardless of disable's outcome.
-    let _ = state.teardown();
+    // Enable may be partially effective. Retain the published original and
+    // reservation; a callback-reachable error cannot perform backend teardown.
     return Err(InstallError::Enable(error));
   }
 
   if group.is_cancelled() {
     state.cancel();
-    if state.teardown() == TeardownResult::Quiescent {
-      remove_reservation(target, reservation_id);
-    }
     return Err(InstallError::Cancelled);
   }
   if let Err(error) = prepared.validate_for::<B>(context) {
     state.cancel();
-    if state.teardown() == TeardownResult::Quiescent {
-      remove_reservation(target, reservation_id);
-    }
     return Err(InstallError::Revalidation(error));
   }
 
@@ -631,6 +620,7 @@ mod tests {
   #[derive(Clone, Copy)]
   enum CreateMode {
     Success,
+    EnableError,
     NoChange,
     Uncertain
   }
@@ -668,7 +658,7 @@ mod tests {
     ) -> Result<unsafe extern "system" fn() -> u32, CreateError<Self::Error>> {
       self.create.fetch_add(1, Ordering::SeqCst);
       match self.create_mode {
-        CreateMode::Success => Ok(original),
+        CreateMode::Success | CreateMode::EnableError => Ok(original),
         CreateMode::NoChange => Err(CreateError::NoChange("no-change")),
         CreateMode::Uncertain => Err(CreateError::Uncertain("uncertain"))
       }
@@ -678,12 +668,15 @@ mod tests {
       if let Some(group) = &self.cancel_on_enable {
         group.cancel();
       }
+      if matches!(self.create_mode, CreateMode::EnableError) {
+        return Err("enable may have partially applied");
+      }
       Ok(())
     }
   }
 
   #[test]
-  fn protocol_publishes_before_enable_and_cancel_finishes_disable() {
+  fn protocol_publishes_before_enable_and_cancel_retains_without_backend_work() {
     let services = CommonServices::new();
     let (metadata, module) = services.open_module_retained(900, "").expect("module");
     let provider = Provider {
@@ -794,7 +787,16 @@ mod tests {
     assert!(published.load(Ordering::SeqCst));
     assert_eq!(backend.create.load(Ordering::SeqCst), 1);
     assert_eq!(backend.enable.load(Ordering::SeqCst), 1);
-    assert_eq!(backend.disable.load(Ordering::SeqCst), 1);
+    assert_eq!(
+      backend.disable.load(Ordering::SeqCst),
+      0,
+      "callback-reachable cancellation must not disable backend"
+    );
+    assert_eq!(
+      backend.remove.load(Ordering::SeqCst),
+      0,
+      "failed-resident trampoline must remain owned"
+    );
 
     let provider3 = Provider {
       identity: ModuleIdentity {
@@ -920,6 +922,81 @@ mod tests {
     assert!(matches!(uncertain, Err(InstallError::CreateUncertain("uncertain"))));
     drop(owner);
     assert!(owner_weak.upgrade().is_some());
+  }
+
+  #[test]
+  fn enable_failure_keeps_original_owner_and_blocks_replacement_without_backend_work() {
+    let services = CommonServices::new();
+    let (metadata, module) = services.open_module_retained(901, "").unwrap();
+    let provider = Provider {
+      identity: ModuleIdentity {
+        profile_id: PROFILE.profile_id,
+        module_id: 700,
+        image_base: metadata.base,
+        image_size: metadata.size
+      },
+      generation: metadata.generation,
+      target: 0x1000_0000_f100,
+      admission: Admission::new()
+    };
+    let context = unsafe { NativeExecutionContext::new(&provider) };
+    let prepared = context.prepare_hook::<BindingMarker>(None).unwrap();
+    let group = HookGroup::new().unwrap();
+    let backend = Arc::new(Backend {
+      create: AtomicUsize::new(0),
+      enable: AtomicUsize::new(0),
+      disable: AtomicUsize::new(0),
+      remove: AtomicUsize::new(0),
+      cancel_on_enable: None,
+      create_mode: CreateMode::EnableError
+    });
+    let observed = Arc::new(Mutex::new(None::<HookAccess<unsafe extern "system" fn() -> u32>>));
+    let publish = observed.clone();
+    let lifetime = Arc::new(AtomicUsize::new(41));
+    let weak_owner = Arc::downgrade(&lifetime);
+    let result = unsafe {
+      install::<Backend, _, _, _, _, BindingMarker>(
+        &group,
+        &prepared,
+        &context,
+        module.clone(),
+        backend.clone(),
+        lifetime,
+        detour,
+        move |access| {
+          *publish.lock().unwrap() = Some(access.clone());
+          Arc::new(access)
+        },
+        |_| Ok(())
+      )
+    };
+    assert!(matches!(result, Err(InstallError::Enable(_))));
+    let access = observed.lock().unwrap().clone().unwrap();
+    let lease = access.enter().expect("late callback retains original");
+    assert!(!lease.policy_allowed());
+    assert_eq!(unsafe { (lease.original())() }, 41);
+    assert!(weak_owner.upgrade().is_some());
+    assert_eq!(backend.disable.load(Ordering::Acquire), 0);
+    assert_eq!(backend.remove.load(Ordering::Acquire), 0);
+    let replacement = HookGroup::new().unwrap();
+    let retry = unsafe {
+      install::<Backend, _, _, _, _, BindingMarker>(
+        &replacement,
+        &prepared,
+        &context,
+        module,
+        backend.clone(),
+        Arc::new(()),
+        detour,
+        |_| Arc::new(()),
+        |_| Ok(())
+      )
+    };
+    assert!(matches!(retry, Err(InstallError::TargetConflict)));
+    assert_eq!(backend.create.load(Ordering::Acquire), 1);
+    println!(
+      "HOOK_ENABLE_FAILURE_BODY_DONE create=1 enable=1 disable=0 remove=0 original=41 owner=retained replacement=blocked"
+    );
   }
 
   struct BindingMarker;

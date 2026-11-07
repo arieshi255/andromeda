@@ -266,17 +266,30 @@ fn install_plans(plans: &[Arc<dyn EarlyBootstrapPlan>]) -> Result<(), String> {
 
 static PRELOAD_GATE: OnceLock<PreloadGate> = OnceLock::new();
 
-pub(crate) fn ensure_preload_gate() -> Result<(), String> {
+pub(crate) fn ensure_preload_gate() -> Result<u32, String> {
   let observation = current_observation()?;
-  PRELOAD_GATE
-    .get_or_init(|| PreloadGate {
-      state: Mutex::new(GateState {
-        preparation: PreparationState::Unprepared,
-        installation: InstallationState::NotStarted
-      }),
-      changed: Condvar::new()
-    })
-    .ensure(observation, composition::factories, install_plans)
+  let gate = PRELOAD_GATE.get_or_init(|| PreloadGate {
+    state: Mutex::new(GateState {
+      preparation: PreparationState::Unprepared,
+      installation: InstallationState::NotStarted
+    }),
+    changed: Condvar::new()
+  });
+  gate.ensure(observation, composition::factories, install_plans)?;
+  let state = gate
+    .state
+    .lock()
+    .map_err(|_| "Preload gate lock poisoned".to_string())?;
+  use andromeda_common::startup::{GATE_COMPLETE, PLAN_INSTALLED, PLAN_NOT_APPLICABLE};
+  match &state.preparation {
+    PreparationState::Complete(PreloadOutcome::NotApplicable) => Ok(GATE_COMPLETE | PLAN_NOT_APPLICABLE),
+    PreparationState::Complete(PreloadOutcome::Ready { .. })
+      if matches!(state.installation, InstallationState::Succeeded) =>
+    {
+      Ok(GATE_COMPLETE | PLAN_INSTALLED)
+    }
+    _ => Err("Preload gate did not reach a successful terminal state".to_string())
+  }
 }
 
 #[cfg(test)]

@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "discriminator": "andromeda.recovered-native-input.v1",
+  "upstreamCommit": "cbc865fb8a24b434db4437daa565e024e4285f7b",
+  "executableSha256": "d818584c782bbe3cacbc2b306391e6f3246bc3065c517a3324784e49d572ba12",
+  "scope": "3.3 Win64 recovered presence, identity/config, conditions, party, housing, public-instance, lobby and chat; prefix types are bounded readable regions",
+  "apiSources": [
+    {
+      "path": "research/ffxiv-33/AgentLobby.cs",
+      "sha256": "4a3bc7b5062cc492a8cee9331a40959a3550872591bde680d35dbe7691363447"
+    },
+    {
+      "path": "research/ffxiv-33/BattleChara.cs",
+      "sha256": "e990770a923c199b4d7076b87fb2192be8d17f4a08545cdfbb2387cb8f7bc042"
+    },
+    {
+      "path": "research/ffxiv-33/ConditionFlags.cs",
+      "sha256": "fb1e19720fdadee3a4d647f2c6e44e60792657023a69614ba89653acda109b31"
+    },
+    {
+      "path": "research/ffxiv-33/ConfigBasePrefix.cs",
+      "sha256": "88e2a633c4aaa02241fc979edfada8aeec9ef9ee4cfee7c5cad60f5d9f38f5aa"
+    },
+    {
+      "path": "research/ffxiv-33/Framework.cs",
+      "sha256": "9524f054ba85768a4ad129b8e37ed6b751e3379f7c815a1b5a0b5a203cc466a7"
+    },
+    {
+      "path": "research/ffxiv-33/GameMainPrefix.cs",
+      "sha256": "1f3fc556452b02e0ac1df21986e1e5fca04de1f7a1bc007c9cf61962a6d6192c"
+    },
+    {
+      "path": "research/ffxiv-33/HousingModulePrefix.cs",
+      "sha256": "a4205ec6a81a25ddeeac43f7f421ff25a9774f8f4938fc9cebd871a35a7d9c93"
+    },
+    {
+      "path": "research/ffxiv-33/PartyPrefix.cs",
+      "sha256": "37899bac35d7ac24a78a3dfd56f0ccb358bd005195836284311cfc09ae7d98fa"
+    },
+    {
+      "path": "research/ffxiv-33/PlayerStatusPrefix.cs",
+      "sha256": "5ccf5ecbdc9838630aefac06e6c06b479ba08e8492aba45dadccdd390a6b4295"
+    },
+    {
+      "path": "research/ffxiv-33/PublicInstancePrefix.cs",
+      "sha256": "923b1140de1659aa5000106b5682732cc94c20b82d2a0080bd3a7d3b1a51cfc4"
+    },
+    {
+      "path": "research/ffxiv-33/ShellCommandsPrefix.cs",
+      "sha256": "7b98d7641c627344bad7b1fa33b5cdbd32a7ab3d7cba5a24184078978a3c122c"
+    },
+    {
+      "path": "research/ffxiv-33/UIModulePrefix.cs",
+      "sha256": "886377769c348acf6724fe29cf0c7d3df1f1565556f4df6ebd30c3938d806618"
+    },
+    {
+      "path": "research/ffxiv-33/Utf8String.cs",
+      "sha256": "9b15c04c4c8a68120cac127ffcd01e94dad9dee2ca6d6134b27ce62a56f7a8c8"
+    }
+  ]
+}

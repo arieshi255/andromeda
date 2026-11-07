@@ -65,7 +65,7 @@ impl Initialization {
   pub fn deactivate(&self) {
     self.group.cancel();
     if let Some(h) = self.installed.get() {
-      let _ = h.teardown();
+      h.cancel();
     }
   }
 }

@@ -3,6 +3,261 @@ use super::*;
 static FIXTURE_INTERFACE_AVAILABLE: AtomicBool = AtomicBool::new(true);
 static FIXTURE_INTERFACE_CALLS: AtomicU64 = AtomicU64::new(0);
 static FIXTURE_FACTORY_PREPARES: AtomicU64 = AtomicU64::new(0);
+static FIXTURE_OPTIONAL_CALLBACK_OWNER: AtomicUsize = AtomicUsize::new(0);
+
+const TEST_ADMISSION_CLOSED: usize = 1usize << (usize::BITS - 1);
+const TEST_ADMISSION_COUNT_MASK: usize = !TEST_ADMISSION_CLOSED;
+
+#[derive(Clone)]
+struct TestAdmission {
+  state: Arc<AtomicUsize>
+}
+
+struct TestAdmissionGuard {
+  state: Arc<AtomicUsize>
+}
+
+impl TestAdmission {
+  fn new() -> Self {
+    Self {
+      state: Arc::new(AtomicUsize::new(0))
+    }
+  }
+
+  fn admit(&self) -> Option<TestAdmissionGuard> {
+    let mut state = self.state.load(Ordering::Acquire);
+    loop {
+      if state & TEST_ADMISSION_CLOSED != 0 {
+        return None;
+      }
+      let count = state & TEST_ADMISSION_COUNT_MASK;
+      if count == TEST_ADMISSION_COUNT_MASK {
+        return None;
+      }
+      match self
+        .state
+        .compare_exchange_weak(state, state + 1, Ordering::Acquire, Ordering::Acquire)
+      {
+        Ok(_) => {
+          return Some(TestAdmissionGuard {
+            state: self.state.clone()
+          });
+        }
+        Err(next) => state = next
+      }
+    }
+  }
+
+  fn close(&self) {
+    self.state.fetch_or(TEST_ADMISSION_CLOSED, Ordering::AcqRel);
+  }
+
+  fn is_quiescent(&self) -> bool {
+    self.state.load(Ordering::Acquire) & TEST_ADMISSION_COUNT_MASK == 0
+  }
+}
+
+impl Drop for TestAdmissionGuard {
+  fn drop(&mut self) {
+    self.state.fetch_sub(1, Ordering::Release);
+  }
+}
+
+#[repr(C)]
+struct FixtureOptionalTable {
+  header: AnHeader,
+  cached_call: Option<unsafe extern "C" fn(*mut c_void, *mut u64) -> AnStatus>
+}
+
+unsafe extern "C" fn fixture_optional_cached_callback(context: *mut c_void, output: *mut u64) -> AnStatus {
+  if output.is_null() {
+    return AN_STATUS_INVALID_ARGUMENT;
+  }
+  let owner = FIXTURE_OPTIONAL_CALLBACK_OWNER.load(Ordering::Acquire);
+  if owner == 0 {
+    return AN_STATUS_REVOKED;
+  }
+  let attachment = unsafe { &*(owner as *const FixtureOptionalAttachment) };
+  attachment.cached_call(context, output)
+}
+
+static FIXTURE_OPTIONAL_TABLE: FixtureOptionalTable = FixtureOptionalTable {
+  header: AnHeader {
+    struct_size: size_of::<FixtureOptionalTable>() as u32,
+    major: 1,
+    minor: 0
+  },
+  cached_call: Some(fixture_optional_cached_callback)
+};
+
+struct FixtureOptionalAttachment {
+  bind_failure: Option<AnStatus>,
+  bind_panic: bool,
+  activate_status: AnStatus,
+  close_status: AnStatus,
+  close_panic: bool,
+  bound: AtomicBool,
+  active: AtomicBool,
+  quiescent: AtomicBool,
+  gate: TestAdmission,
+  held_bind_guard: std::sync::Mutex<Option<TestAdmissionGuard>>,
+  hold_admission_on_bind: AtomicBool,
+  session_id: AtomicU64,
+  bound_context: AtomicUsize,
+  bind_calls: AtomicU64,
+  activate_calls: AtomicU64,
+  close_calls: AtomicU64,
+  revoke_target: std::sync::Mutex<Option<std::sync::Weak<Session>>>
+}
+
+impl FixtureOptionalAttachment {
+  fn new(
+    bind_failure: Option<AnStatus>,
+    bind_panic: bool,
+    activate_status: AnStatus,
+    close_status: AnStatus,
+    close_panic: bool,
+    quiescent: bool
+  ) -> Arc<Self> {
+    Arc::new(Self {
+      bind_failure,
+      bind_panic,
+      activate_status,
+      close_status,
+      close_panic,
+      bound: AtomicBool::new(false),
+      active: AtomicBool::new(false),
+      quiescent: AtomicBool::new(quiescent),
+      gate: TestAdmission::new(),
+      held_bind_guard: std::sync::Mutex::new(None),
+      hold_admission_on_bind: AtomicBool::new(false),
+      session_id: AtomicU64::new(0),
+      bound_context: AtomicUsize::new(0),
+      bind_calls: AtomicU64::new(0),
+      activate_calls: AtomicU64::new(0),
+      close_calls: AtomicU64::new(0),
+      revoke_target: std::sync::Mutex::new(None)
+    })
+  }
+
+  fn successful() -> Arc<Self> {
+    Self::new(None, false, AN_OK, AN_OK, false, true)
+  }
+
+  fn cached_lookup(&self, context: *mut c_void) -> AnStatus {
+    self.cached_c_call(context).0
+  }
+
+  fn cached_call(&self, context: *mut c_void, output: *mut u64) -> AnStatus {
+    let Ok(session_id) = checked_session_id(context) else {
+      return AN_STATUS_REVOKED;
+    };
+    if session_id != self.session_id.load(Ordering::Acquire) ||
+      !self.bound.load(Ordering::Acquire) ||
+      !self.active.load(Ordering::Acquire)
+    {
+      return AN_STATUS_REVOKED;
+    }
+    let Some(_admission) = self.gate.admit() else {
+      return AN_STATUS_REVOKED;
+    };
+    unsafe {
+      *output = session_id;
+    }
+    AN_OK
+  }
+
+  fn cached_c_call(&self, context: *mut c_void) -> (AnStatus, u64) {
+    let mut output = 0;
+    let status = unsafe { (FIXTURE_OPTIONAL_TABLE.cached_call.unwrap())(context, &mut output) };
+    (status, output)
+  }
+
+  fn set_revoke_target(&self, session: &Arc<Session>) {
+    *self.revoke_target.lock().unwrap() = Some(Arc::downgrade(session));
+  }
+
+  fn hold_admission_on_bind(&self) {
+    self.hold_admission_on_bind.store(true, Ordering::Release);
+  }
+
+  fn release_held_admission(&self) {
+    self.held_bind_guard.lock().unwrap().take();
+  }
+
+  fn begin_cached_call(&self, context: *mut c_void) -> Option<TestAdmissionGuard> {
+    if self.cached_lookup(context) != AN_OK {
+      return None;
+    }
+    self.gate.admit()
+  }
+}
+
+impl OptionalSessionAttachment for FixtureOptionalAttachment {
+  fn bind_session(&self, id: u64, context: usize) -> Result<(), AnStatus> {
+    self.bind_calls.fetch_add(1, Ordering::Relaxed);
+    if self.bind_panic {
+      panic!("fixture optional bind panic");
+    }
+    if let Some(status) = self.bind_failure {
+      return Err(status);
+    }
+    if context == 0 {
+      return Err(AN_STATUS_INVALID_ARGUMENT);
+    }
+    let context_id = unsafe { (*(context as *const SessionContext))._session_id };
+    if context_id != id {
+      return Err(AN_STATUS_REVOKED);
+    }
+    self.session_id.store(id, Ordering::Release);
+    self.bound_context.store(context, Ordering::Release);
+    self.bound.store(true, Ordering::Release);
+    FIXTURE_OPTIONAL_CALLBACK_OWNER.store(self as *const Self as usize, Ordering::Release);
+    if self.hold_admission_on_bind.swap(false, Ordering::AcqRel) {
+      *self.held_bind_guard.lock().unwrap() = Some(self.gate.admit().expect("open fixture admission"));
+    }
+    Ok(())
+  }
+
+  fn activate_session(&self, _id: u64) -> AnStatus {
+    self.activate_calls.fetch_add(1, Ordering::Relaxed);
+    if self.activate_status != AN_OK {
+      return self.activate_status;
+    }
+    self.active.store(true, Ordering::Release);
+    if let Some(session) = self
+      .revoke_target
+      .lock()
+      .ok()
+      .and_then(|target| target.as_ref().and_then(std::sync::Weak::upgrade))
+    {
+      session.revoke();
+    }
+    AN_OK
+  }
+
+  fn close_session(&self, _id: u64) -> Result<(), AnStatus> {
+    self.close_calls.fetch_add(1, Ordering::Relaxed);
+    if self.close_panic {
+      panic!("fixture optional close panic");
+    }
+    self.active.store(false, Ordering::Release);
+    self.bound.store(false, Ordering::Release);
+    self.gate.close();
+    if FIXTURE_OPTIONAL_CALLBACK_OWNER.load(Ordering::Acquire) == self as *const Self as usize {
+      FIXTURE_OPTIONAL_CALLBACK_OWNER.store(0, Ordering::Release);
+    }
+    if self.close_status == AN_OK {
+      Ok(())
+    } else {
+      Err(self.close_status)
+    }
+  }
+
+  fn session_quiescent(&self, _id: u64) -> bool {
+    self.quiescent.load(Ordering::Acquire) && self.gate.is_quiescent()
+  }
+}
 
 #[derive(Clone, Copy)]
 enum HookInstall {
@@ -114,7 +369,8 @@ struct FixtureAdapter {
   race_provider: Arc<FixtureInterfaceProvider>,
   hook_install: HookInstall,
   hook_calls: Arc<AtomicU64>,
-  deactivate_calls: Arc<AtomicU64>
+  deactivate_calls: Arc<AtomicU64>,
+  optional_attachment: Option<Arc<FixtureOptionalAttachment>>
 }
 
 struct FixtureFactory {
@@ -177,6 +433,13 @@ impl ActiveAdapter for FixtureAdapter {
     ]
   }
 
+  fn optional_attachment(&self) -> Option<andromeda_common::adapters::SharedOptionalSessionAttachment> {
+    self
+      .optional_attachment
+      .as_ref()
+      .map(|attachment| attachment.clone() as andromeda_common::adapters::SharedOptionalSessionAttachment)
+  }
+
   fn deactivate(&self) {
     FIXTURE_INTERFACE_AVAILABLE.store(false, Ordering::Release);
     self.deactivate_calls.fetch_add(1, Ordering::AcqRel);
@@ -193,6 +456,13 @@ impl ActiveAdapter for FixtureAdapter {
 }
 
 fn fixture_adapter(hook_install: HookInstall) -> (Arc<FixtureAdapter>, Arc<AtomicU64>, Arc<AtomicU64>) {
+  fixture_adapter_with_optional(hook_install, None)
+}
+
+fn fixture_adapter_with_optional(
+  hook_install: HookInstall,
+  optional_attachment: Option<Arc<FixtureOptionalAttachment>>
+) -> (Arc<FixtureAdapter>, Arc<AtomicU64>, Arc<AtomicU64>) {
   let sessions = crate::plugins::session_access();
   let hook_calls = Arc::new(AtomicU64::new(0));
   let deactivate_calls = Arc::new(AtomicU64::new(0));
@@ -224,9 +494,177 @@ fn fixture_adapter(hook_install: HookInstall) -> (Arc<FixtureAdapter>, Arc<Atomi
     }),
     hook_install,
     hook_calls: hook_calls.clone(),
-    deactivate_calls: deactivate_calls.clone()
+    deactivate_calls: deactivate_calls.clone(),
+    optional_attachment
   });
   (adapter, hook_calls, deactivate_calls)
+}
+
+fn install_optional_fixture(optional: Arc<FixtureOptionalAttachment>) {
+  let (adapter, _, _) = fixture_adapter_with_optional(HookInstall::Succeed, Some(optional));
+  crate::adapters::install_test_factory(
+    Arc::new(FixtureFactory { adapter }),
+    ProcessObservation {
+      executable_name: String::from("fixture.exe"),
+      architecture: String::from("amd64"),
+      fingerprint: Some(String::from("fixture-digest")),
+      version_hint: Some(String::from("season-blue"))
+    },
+    crate::composition::adapter_services(),
+    crate::plugins::session_runtime_access()
+  );
+}
+
+#[test]
+fn optional_attachment_is_bound_before_session_lookup_and_supports_cached_lookup_after_activation() {
+  let _lock = TEST_LOCK.lock().unwrap();
+  reset_test_state();
+  let optional = FixtureOptionalAttachment::successful();
+  install_optional_fixture(optional.clone());
+
+  let session = create_session().expect("session creation");
+  assert_eq!(optional.bind_calls.load(Ordering::Acquire), 1);
+  assert!(lock_sessions().contains_key(&session.context_addr));
+  assert_eq!(optional.cached_lookup(session.context()), AN_STATUS_REVOKED);
+
+  assert_eq!(optional.activate_session(session.id), AN_OK);
+  assert_eq!(optional.cached_c_call(session.context()), (AN_OK, session.id));
+  session.revoke();
+  assert_eq!(optional.cached_lookup(session.context()), AN_STATUS_REVOKED);
+}
+
+#[test]
+fn optional_activation_failure_is_local_and_cached_calls_are_denied() {
+  let _lock = TEST_LOCK.lock().unwrap();
+  reset_test_state();
+  let optional = FixtureOptionalAttachment::new(None, false, AN_STATUS_FAULT, AN_OK, false, true);
+  install_optional_fixture(optional.clone());
+
+  let id = "fixture.optional.activation-failure";
+  activate_candidate(mock_candidate(id, 0x91));
+  let session_context = lock_manager().plugins.get(id).unwrap().session.context();
+  assert_eq!(lock_manager().plugins.get(id).unwrap().lifecycle, Lifecycle::Active);
+  assert_eq!(optional.activate_calls.load(Ordering::Acquire), 1);
+  assert!(optional.close_calls.load(Ordering::Acquire) >= 1);
+  assert_eq!(optional.cached_lookup(session_context), AN_STATUS_REVOKED);
+
+  // The optional route is failed for this session, but common services and
+  // ordinary frames remain usable. Native transport is a separate fixture.
+  let session_id = lock_manager().plugins.get(id).unwrap().session.id;
+  with_callback_scope(session_id, CallbackKind::Start, || {
+    let mut common = ptr::null();
+    assert_eq!(
+      unsafe {
+        host_query(
+          session_context,
+          an_str("common.memory"),
+          ABI_MAJOR,
+          0,
+          size_of::<AnHeader>() as u32,
+          &mut common
+        )
+      },
+      AN_OK
+    );
+    assert!(!common.is_null());
+  });
+
+  let frames_before = MOCK_FRAMES.load(Ordering::Acquire);
+  draw_real_frame(&egui::Context::default());
+  assert!(MOCK_FRAMES.load(Ordering::Acquire) > frames_before);
+}
+
+#[test]
+fn failed_optional_bind_requires_confirmed_cleanup_and_denies_publication() {
+  let _lock = TEST_LOCK.lock().unwrap();
+  for (bind_failure, bind_panic, close_panic, quiescent, expected) in [
+    (Some(AN_STATUS_FAULT), false, true, true, AN_STATUS_FAULT),
+    (None, true, false, false, AN_STATUS_NOT_READY)
+  ] {
+    reset_test_state();
+    let optional = FixtureOptionalAttachment::new(bind_failure, bind_panic, AN_OK, AN_OK, close_panic, quiescent);
+    install_optional_fixture(optional.clone());
+    let retained_before = retained_optional_attachment_count();
+    assert!(matches!(create_session(), Err(status) if status == expected));
+    assert!(lock_sessions().is_empty());
+    assert_eq!(optional.bind_calls.load(Ordering::Acquire), 1);
+    assert_eq!(optional.close_calls.load(Ordering::Acquire), 1);
+    assert!(retained_optional_attachment_count() > retained_before);
+  }
+}
+
+#[test]
+fn late_startup_failure_removes_context_and_retains_busy_optional_owner() {
+  let _lock = TEST_LOCK.lock().unwrap();
+  reset_test_state();
+  let optional = FixtureOptionalAttachment::successful();
+  optional.hold_admission_on_bind();
+  install_optional_fixture(optional.clone());
+  ui_actions::fail_next_bind_for_test();
+  let retained_before = retained_optional_attachment_count();
+
+  assert!(matches!(create_session(), Err(AN_STATUS_FAULT)));
+  let context = optional.bound_context.load(Ordering::Acquire);
+  assert_ne!(context, 0);
+  assert!(lookup_session(context as *mut c_void).is_none());
+  assert_eq!(optional.close_calls.load(Ordering::Acquire), 1);
+  assert!(!optional.session_quiescent(optional.session_id.load(Ordering::Acquire)));
+  assert!(retained_optional_attachment_count() > retained_before);
+  assert_eq!(MOCK_STOPS.load(Ordering::Acquire), 0);
+
+  optional.release_held_admission();
+  assert!(optional.session_quiescent(optional.session_id.load(Ordering::Acquire)));
+  assert!(retained_optional_attachment_count() > retained_before);
+}
+
+#[test]
+fn admitted_optional_call_delays_plugin_stop_until_quiescent() {
+  let _lock = TEST_LOCK.lock().unwrap();
+  reset_test_state();
+  let optional = FixtureOptionalAttachment::successful();
+  install_optional_fixture(optional.clone());
+
+  let id = "fixture.optional.delayed-stop";
+  let candidate = mock_candidate(id, 0x92);
+  let session_context = candidate.session.context();
+  activate_candidate(candidate);
+  {
+    let _admitted = optional
+      .begin_cached_call(session_context)
+      .expect("admitted optional callback");
+    request_disable(id);
+    stop_requested_plugins();
+    let manager = lock_manager();
+    let record = manager.plugins.get(id).expect("draining record");
+    assert_eq!(record.lifecycle, Lifecycle::Draining);
+    assert_eq!(record.stop_calls, 0);
+  }
+  assert_eq!(optional.close_calls.load(Ordering::Acquire), 1);
+
+  draw_real_frame(&egui::Context::default());
+  let manager = lock_manager();
+  let record = manager.plugins.get(id).expect("disabled record");
+  assert_eq!(record.lifecycle, Lifecycle::Disabled);
+  assert_eq!(record.stop_calls, 1);
+}
+
+#[test]
+fn activation_triggered_revoke_never_commits_active() {
+  let _lock = TEST_LOCK.lock().unwrap();
+  reset_test_state();
+  let optional = FixtureOptionalAttachment::successful();
+  install_optional_fixture(optional.clone());
+
+  let id = "fixture.optional.activation-revoke";
+  let candidate = mock_candidate(id, 0x93);
+  optional.set_revoke_target(&candidate.session);
+  activate_candidate(candidate);
+
+  let manager = lock_manager();
+  let record = manager.plugins.get(id).expect("quarantined record");
+  assert_eq!(record.lifecycle, Lifecycle::Quarantined);
+  assert_eq!(record.stop_calls, 0);
+  assert_eq!(optional.cached_lookup(record.session.context()), AN_STATUS_REVOKED);
 }
 
 #[test]
@@ -332,7 +770,10 @@ fn selected_fixture_adapter_publishes_and_revokes_a_real_plugin_interface() {
       },
       AN_STATUS_REVOKED
     );
-    assert!(race_output.is_null());
+    assert_eq!(
+      race_output, 1usize as *const c_void,
+      "unauthorized query must not write plugin output"
+    );
     let mut revoked_common = 1usize as *const c_void;
     assert_eq!(
       unsafe {
@@ -347,7 +788,10 @@ fn selected_fixture_adapter_publishes_and_revokes_a_real_plugin_interface() {
       },
       AN_STATUS_REVOKED
     );
-    assert!(revoked_common.is_null());
+    assert_eq!(
+      revoked_common, 1usize as *const c_void,
+      "unauthorized query must not write plugin output"
+    );
 
     let id = format!("fixture.plugin.{}", NEXT_SESSION_ID.load(Ordering::Relaxed));
     let candidate = LoadedCandidate {
@@ -372,6 +816,7 @@ fn selected_fixture_adapter_publishes_and_revokes_a_real_plugin_interface() {
         }]),
         fingerprint: None,
         version: None,
+        hot_update: false,
         dependencies: std::collections::BTreeMap::new()
       },
       module: LoadedModule {

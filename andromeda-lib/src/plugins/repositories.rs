@@ -10,8 +10,8 @@ use std::{
   path::{Path, PathBuf},
   sync::atomic::{AtomicU64, Ordering},
   sync::{
-    Arc, Mutex, OnceLock,
-    mpsc::{self, SyncSender}
+    mpsc::{self, SyncSender},
+    Arc, Mutex, OnceLock
   },
   time::Duration
 };
@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use super::packages::{
-  ActiveEntry, ActiveMap, CatalogRelease, PackageStore, RepositoryCatalog, ResolveRequest, resolve
+  resolve, ActiveEntry, ActiveMap, CatalogRelease, PackageStore, RepositoryCatalog, ResolveRequest
 };
 
 const MAX_URL_LENGTH: usize = 2048;
@@ -126,6 +126,14 @@ enum Command {
   Review { url: String, id: String, version: String },
   Confirm { token: String },
   Cancel
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum InstallOutcome {
+  ActivationQueued,
+  RestartRequired,
+  StagingFailed(String),
+  NoRuntimeChange
 }
 
 #[derive(Serialize, Deserialize)]
@@ -479,11 +487,7 @@ impl Worker {
     state.snapshot.busy = false;
     state.snapshot.plan = None;
     match &result {
-      Ok(()) => {
-        state.snapshot.restart_required = true;
-        state.snapshot.status = "installed; restart required".to_string();
-        state.snapshot.error = None;
-      }
+      Ok(outcome) => apply_install_outcome(&mut state.snapshot, outcome),
       Err(error) => {
         state.snapshot.status = "install failed".to_string();
         state.snapshot.error = Some(error.clone());
@@ -499,7 +503,7 @@ impl Worker {
     }
   }
 
-  fn confirm_inner(&self, pending: &PendingPlan) -> Result<(), String> {
+  fn confirm_inner(&self, pending: &PendingPlan) -> Result<InstallOutcome, String> {
     let store = PackageStore::new(&self.plugin_root);
     if store.load_active()? != pending.expected {
       return Err("active selection changed while the package transaction was prepared".to_string());
@@ -507,19 +511,7 @@ impl Worker {
     let _selected = store.discover_active_manifests()?;
     let mut final_entries = pending.expected.entries().clone();
     let mut prepared = Vec::new();
-    let changed_ids = pending
-      .resolution
-      .releases
-      .iter()
-      .filter(|release| {
-        pending
-          .expected
-          .entries()
-          .get(release.id())
-          .is_none_or(|entry| entry.version != *release.version() || entry.repository_url != release.repository_url)
-      })
-      .map(|release| release.id().to_string())
-      .collect::<BTreeSet<_>>();
+    let changed_ids = changed_release_ids(&pending.resolution.releases, &pending.expected);
     check_legacy_collisions(&self.plugin_root, &changed_ids)?;
     for release in &pending.resolution.releases {
       let same = final_entries
@@ -538,7 +530,20 @@ impl Worker {
       }
     }
     let final_map = ActiveMap::new(final_entries)?;
-    store.publish(prepared, &pending.expected, &final_map)
+    store.publish(prepared, &pending.expected, &final_map)?;
+
+    // Publishing active.json is the atomic package transaction boundary.  Only
+    // after that succeeds do we hand the newly selected IDs to the loader for
+    // runtime staging.  The loader must keep an already resident version
+    // resident until its restart/activation boundary; this path reports a
+    // queued activation, never a live activation, for a new package.
+    if changed_ids.is_empty() {
+      return Ok(InstallOutcome::NoRuntimeChange);
+    }
+    Ok(install_outcome(crate::plugins::loader::stage_installed_outcome(
+      self.plugin_root.clone(),
+      changed_ids.into_iter().collect()
+    )))
   }
 
   fn cancel(&mut self) {
@@ -632,6 +637,51 @@ fn planned(release: &CatalogRelease, previous: Option<&ActiveEntry>) -> PlannedR
     version: release.version().to_string(),
     repository_url: release.repository_url.clone(),
     from_version: previous.map(|entry| entry.version.to_string())
+  }
+}
+
+fn changed_release_ids(releases: &[CatalogRelease], expected: &ActiveMap) -> BTreeSet<String> {
+  releases
+    .iter()
+    .filter(|release| {
+      expected
+        .entries()
+        .get(release.id())
+        .is_none_or(|entry| entry.version != *release.version() || entry.repository_url != release.repository_url)
+    })
+    .map(|release| release.id().to_string())
+    .collect()
+}
+
+fn install_outcome(outcome: crate::plugins::loader::StageInstalledOutcome) -> InstallOutcome {
+  match outcome {
+    crate::plugins::loader::StageInstalledOutcome::Queued => InstallOutcome::ActivationQueued,
+    crate::plugins::loader::StageInstalledOutcome::RestartRequired => InstallOutcome::RestartRequired,
+    crate::plugins::loader::StageInstalledOutcome::Failed => {
+      InstallOutcome::StagingFailed("loader could not stage the selected package".to_string())
+    }
+  }
+}
+
+fn apply_install_outcome(snapshot: &mut RepositorySnapshot, outcome: &InstallOutcome) {
+  match outcome {
+    InstallOutcome::ActivationQueued => {
+      snapshot.status = "installed; activation queued".to_string();
+      snapshot.error = None;
+    }
+    InstallOutcome::RestartRequired => {
+      snapshot.restart_required = true;
+      snapshot.status = "installed; restart required".to_string();
+      snapshot.error = None;
+    }
+    InstallOutcome::NoRuntimeChange => {
+      snapshot.status = "installed; no runtime changes".to_string();
+      snapshot.error = None;
+    }
+    InstallOutcome::StagingFailed(error) => {
+      snapshot.status = "installed; staging failed".to_string();
+      snapshot.error = Some(error.clone());
+    }
   }
 }
 
@@ -959,10 +1009,10 @@ mod tests {
   };
 
   use sha2::{Digest, Sha256};
-  use zip::{ZipWriter, write::SimpleFileOptions};
+  use zip::{write::SimpleFileOptions, ZipWriter};
 
   use super::*;
-  use crate::plugins::packages::{PackageStore, manifest::PluginManifest};
+  use crate::plugins::packages::{manifest::PluginManifest, PackageStore};
 
   fn temporary_root() -> PathBuf {
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
@@ -1108,6 +1158,7 @@ mod tests {
       required_interfaces: Vec::new(),
       games: None,
       fingerprint: None,
+      hot_update: false,
       version: Some(semver::Version::new(1, 0, 0)),
       dependencies: BTreeMap::new()
     };
@@ -1145,12 +1196,118 @@ mod tests {
     let selected = PackageStore::new(&root).discover_active_manifests().unwrap();
     assert_eq!(selected.len(), 1);
     assert_eq!(selected[0].manifest_path, root.join("fixture.plugin/1.0.0/plugin.json"));
-    assert!(state.lock().unwrap().snapshot.restart_required);
+    let installed = state.lock().unwrap().snapshot.clone();
+    assert!(!installed.restart_required);
+    assert_eq!(installed.status, "installed; staging failed");
+    assert!(installed.error.is_some());
+    assert!(!installed.status.contains("activated"));
     worker.remove(repository_url);
     assert!(load_urls(&repository_file(&root)).unwrap().is_empty());
     assert_eq!(PackageStore::new(&root).discover_active_manifests().unwrap().len(), 1);
     assert_eq!(state.lock().unwrap().snapshot.selections.len(), 1);
     let _ = fs::remove_dir_all(root.parent().unwrap());
+  }
+
+  #[test]
+  fn changed_release_ids_include_new_and_replaced_selection_only() {
+    let unchanged = PluginManifest {
+      id: "unchanged.plugin".to_string(),
+      binary: PathBuf::from("unchanged.dll"),
+      abi_major: 1,
+      name: None,
+      description: None,
+      logo: None,
+      required_interfaces: Vec::new(),
+      games: None,
+      fingerprint: None,
+      hot_update: false,
+      version: Some(semver::Version::new(1, 0, 0)),
+      dependencies: BTreeMap::new()
+    };
+    let replaced = PluginManifest {
+      id: "replaced.plugin".to_string(),
+      binary: PathBuf::from("replaced.dll"),
+      abi_major: 1,
+      name: None,
+      description: None,
+      logo: None,
+      required_interfaces: Vec::new(),
+      games: None,
+      fingerprint: None,
+      hot_update: false,
+      version: Some(semver::Version::new(2, 0, 0)),
+      dependencies: BTreeMap::new()
+    };
+    let new_plugin = PluginManifest {
+      id: "new.plugin".to_string(),
+      binary: PathBuf::from("new.dll"),
+      abi_major: 1,
+      name: None,
+      description: None,
+      logo: None,
+      required_interfaces: Vec::new(),
+      games: None,
+      fingerprint: None,
+      hot_update: false,
+      version: Some(semver::Version::new(1, 0, 0)),
+      dependencies: BTreeMap::new()
+    };
+    let release = |manifest: PluginManifest| CatalogRelease {
+      manifest,
+      download_url: "https://example.test/plugin.zip".to_string(),
+      sha256: "a".repeat(64),
+      repository_url: "https://example.test/repository.json".to_string()
+    };
+    let releases = vec![release(unchanged), release(replaced), release(new_plugin)];
+    let mut entries = BTreeMap::new();
+    entries.insert(
+      "unchanged.plugin".to_string(),
+      ActiveEntry {
+        version: semver::Version::new(1, 0, 0),
+        repository_url: "https://example.test/repository.json".to_string()
+      }
+    );
+    entries.insert(
+      "replaced.plugin".to_string(),
+      ActiveEntry {
+        version: semver::Version::new(1, 0, 0),
+        repository_url: "https://example.test/repository.json".to_string()
+      }
+    );
+    let changed = changed_release_ids(&releases, &ActiveMap::new(entries).unwrap());
+    assert_eq!(
+      changed.into_iter().collect::<Vec<_>>(),
+      vec!["new.plugin".to_string(), "replaced.plugin".to_string()]
+    );
+  }
+
+  #[test]
+  fn stage_outcomes_have_truthful_statuses() {
+    let cases = [
+      (
+        crate::plugins::loader::StageInstalledOutcome::Queued,
+        "installed; activation queued",
+        false
+      ),
+      (
+        crate::plugins::loader::StageInstalledOutcome::RestartRequired,
+        "installed; restart required",
+        true
+      ),
+      (
+        crate::plugins::loader::StageInstalledOutcome::Failed,
+        "installed; staging failed",
+        false
+      )
+    ];
+    for (loader_outcome, status, restart_required) in cases {
+      let mut snapshot = RepositorySnapshot::default();
+      let outcome = install_outcome(loader_outcome);
+      apply_install_outcome(&mut snapshot, &outcome);
+      assert_eq!(snapshot.status, status);
+      assert_eq!(snapshot.restart_required, restart_required);
+      assert!(!snapshot.status.contains("active"));
+    }
   }
 
   #[test]
@@ -1263,6 +1420,7 @@ mod tests {
       required_interfaces: Vec::new(),
       games: None,
       fingerprint: None,
+      hot_update: false,
       version: Some(semver::Version::new(1, 0, 0)),
       dependencies: BTreeMap::new()
     };
@@ -1300,6 +1458,7 @@ mod tests {
       required_interfaces: Vec::new(),
       games: None,
       fingerprint: None,
+      hot_update: false,
       version: Some(semver::Version::new(1, 0, 0)),
       dependencies: BTreeMap::new()
     };
@@ -1357,6 +1516,7 @@ mod tests {
       required_interfaces: Vec::new(),
       games: None,
       fingerprint: None,
+      hot_update: false,
       version: None,
       dependencies: BTreeMap::new()
     };
@@ -1389,6 +1549,7 @@ mod tests {
       required_interfaces: Vec::new(),
       games: None,
       fingerprint: None,
+      hot_update: false,
       version: Some(semver::Version::new(1, 0, 0)),
       dependencies: BTreeMap::new()
     };
@@ -1444,6 +1605,7 @@ mod tests {
       required_interfaces: Vec::new(),
       games: None,
       fingerprint: None,
+      hot_update: false,
       version: Some(semver::Version::new(1, 0, 0)),
       dependencies: BTreeMap::new()
     };
@@ -1462,6 +1624,7 @@ mod tests {
       required_interfaces: Vec::new(),
       games: None,
       fingerprint: None,
+      hot_update: false,
       version: Some(semver::Version::new(1, 0, 0)),
       dependencies: requirements
     };

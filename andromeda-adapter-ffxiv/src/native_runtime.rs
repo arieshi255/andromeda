@@ -12,11 +12,11 @@ use andromeda_common::services::{
   CommonServices, NativeServicesError, NativeServicesProvider, RetainedModuleHandle, VerifiedNativeIdentity
 };
 use andromeda_native::support::{
-  Binding, BindingProfile, ContextError, ModuleIdentity, NativeExecutionContext, PreparedCall, PreparedData
+  Binding, ContextError, ModuleIdentity, NativeExecutionContext, PreparedCall, PreparedData
 };
 use andromeda_native::{GenericBuildFingerprint, HookLifecycle, TeardownResult};
 
-use crate::profiles::{self, BuildProfile, ProfileError};
+use crate::profiles::{self, BuildProfile, ProfileError, SelectedFamilies};
 
 /// An authorization capability returned only by exact catalog selection.
 ///
@@ -25,12 +25,15 @@ use crate::profiles::{self, BuildProfile, ProfileError};
 /// reviewed.  The private field prevents callers from manufacturing this
 /// capability from a public profile value.
 pub struct ReviewedProfileCapability<'profile> {
-  selected: &'profile BuildProfile
+  selected: SelectedFamilies<'profile>
 }
 
 impl<'profile> ReviewedProfileCapability<'profile> {
-  fn production(selected: &'profile BuildProfile) -> Self {
-    Self { selected }
+  fn production(selected: SelectedFamilies<'profile>) -> Result<Self, ProfileError> {
+    if !profiles::is_reviewed_production_profile(selected.profile()) {
+      return Err(ProfileError::UnknownBuild);
+    }
+    Ok(Self { selected })
   }
 
   #[cfg(test)]
@@ -39,6 +42,11 @@ impl<'profile> ReviewedProfileCapability<'profile> {
     if !selected.test_only || !selected.selectable {
       return Err(ProfileError::UnknownBuild);
     }
+    let version = selected
+      .generic
+      .and_then(|generic| generic.opaque_version.as_deref())
+      .ok_or(ProfileError::UnknownBuild)?;
+    let selected = profiles::select_families(std::slice::from_ref(selected), &selected.fingerprint, version)?;
     Ok(Self { selected })
   }
 }
@@ -77,7 +85,7 @@ impl From<ContextError> for RuntimeError {
 /// lifecycle state.  Contexts are created on demand and borrow this owner;
 /// they are never stored self-referentially.
 pub(crate) struct FfxivNativeRuntime<'profile> {
-  selected: &'profile BuildProfile,
+  selected: SelectedFamilies<'profile>,
   provider: NativeServicesProvider<'profile>,
   module: RetainedModuleHandle,
   lifecycle: HookLifecycle,
@@ -94,7 +102,8 @@ impl<'profile> FfxivNativeRuntime<'profile> {
     fingerprint: &GenericBuildFingerprint,
     authorization: ReviewedProfileCapability<'profile>
   ) -> Result<Self, RuntimeError> {
-    let selected = authorization.selected;
+    let families = authorization.selected;
+    let selected = families.profile();
     selected.validate()?;
     if !selected.selectable || selected.fingerprint != *fingerprint {
       return Err(RuntimeError::Profile(ProfileError::UnknownBuild));
@@ -120,10 +129,10 @@ impl<'profile> FfxivNativeRuntime<'profile> {
     // selection, digest equality, and retained-module validation above. The
     // only non-production capability is the cfg(test)-only fixture hook.
     let authorization = unsafe { VerifiedNativeIdentity::from_verified_build(identity) };
-    let bindings = execution_binding_profile(selected)?;
+    let bindings = families.routes();
     let provider = services.native_provider(session_id, module.clone(), authorization, bindings)?;
     Ok(Self {
-      selected,
+      selected: families,
       provider,
       module,
       lifecycle: HookLifecycle::new(),
@@ -131,12 +140,33 @@ impl<'profile> FfxivNativeRuntime<'profile> {
     })
   }
 
-  /// Selection is exact against the reviewed executable identity.
+  /// Consume the registry's exact identity/version-checked selection. Public
+  /// profile data and synthetic catalog membership cannot grant authorization.
+  pub(crate) fn authorize_selected(
+    selected: SelectedFamilies<'static>
+  ) -> Result<ReviewedProfileCapability<'static>, ProfileError> {
+    #[cfg(test)]
+    if selected.profile().test_only {
+      return Ok(ReviewedProfileCapability { selected });
+    }
+    ReviewedProfileCapability::production(selected)
+  }
+
+  /// Test convenience; production uses the version-checked registry tuple.
+  #[cfg(test)]
   pub(crate) fn select_reviewed(
     fingerprint: &GenericBuildFingerprint
   ) -> Result<ReviewedProfileCapability<'static>, ProfileError> {
     let selected = profiles::select_profile(profiles::reviewed_production_profiles(), fingerprint)?;
-    Ok(ReviewedProfileCapability::production(selected))
+    let version = selected
+      .generic
+      .and_then(|generic| generic.opaque_version.as_deref())
+      .ok_or(ProfileError::UnknownBuild)?;
+    ReviewedProfileCapability::production(profiles::select_families(
+      profiles::reviewed_production_profiles(),
+      fingerprint,
+      version
+    )?)
   }
 
   #[cfg(test)]
@@ -149,6 +179,10 @@ impl<'profile> FfxivNativeRuntime<'profile> {
   }
 
   pub fn selected_profile(&self) -> &'profile BuildProfile {
+    self.selected.profile()
+  }
+
+  pub fn selected_families(&self) -> SelectedFamilies<'profile> {
     self.selected
   }
 
@@ -171,6 +205,7 @@ impl<'profile> FfxivNativeRuntime<'profile> {
     if !self.is_active() {
       return Err(RuntimeError::Inactive);
     }
+    self.selected.native().validate_compiled()?;
     // SAFETY: `provider` is retained by `self` for the returned borrow and its
     // implementation performs bounded reads, scans, and domain checks.
     Ok(unsafe { NativeExecutionContext::new(&self.provider) })
@@ -205,18 +240,6 @@ impl<'profile> FfxivNativeRuntime<'profile> {
   }
 }
 
-/// Select the binding table used by the actual native execution provider.
-/// Test-only catalogs are allowed to supply their fixture table; the reviewed
-/// production profile uses the event-owned execution supplement, which keeps
-/// the accepted f4f PrintMessage candidate out of the canonical f155 profile.
-fn execution_binding_profile(selected: &BuildProfile) -> Result<&'static BindingProfile, ProfileError> {
-  if selected.test_only {
-    Ok(selected.generic.ok_or(ProfileError::MissingCanonicalBindings)?.bindings)
-  } else {
-    Ok(crate::events::binding_profile())
-  }
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -225,8 +248,7 @@ mod tests {
   fn reviewed_exact_selection_uses_admitted_candidate_execution_table() {
     let fingerprint = profiles::ffxiv_identity(profiles::REVIEWED_IMAGE_SHA256);
     let capability = FfxivNativeRuntime::select_reviewed(&fingerprint).expect("reviewed exact fingerprint");
-    let selected = capability.selected;
-    let bindings = execution_binding_profile(selected).expect("production execution table");
+    let bindings = capability.selected.routes();
     assert!(std::ptr::eq(bindings, crate::events::binding_profile()));
     assert!(bindings.validate().is_ok());
 

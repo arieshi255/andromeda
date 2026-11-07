@@ -52,18 +52,19 @@ def main() -> None:
     (out / 'environment.json').write_text(json.dumps(overrides, indent=2) + '\n')
     fixture = ROOT / 'scripts/ffxiv-api-fixtures/chat_producer.c'
     consumer = ROOT / 'scripts/ffxiv-api-fixtures/commands_client.c'
+    recovered = ROOT / 'scripts/ffxiv-33/adapter_fixture.c'
     runner = ROOT / 'scripts/ffxiv-api-fixtures/run-event-native.py'
     files = []
     for directory in ('andromeda-adapter-ffxiv', 'andromeda-ffxiv-api', 'andromeda-common', 'andromeda-native'):
         files.extend(p for p in (ROOT / directory).rglob('*') if p.is_file() and p.suffix in ('.rs', '.h', '.toml', '.json'))
     files += [ROOT / 'Cargo.toml', ROOT / 'Cargo.lock', ROOT / 'rust-toolchain.toml', ROOT / '.cargo/config.toml',
-              fixture, consumer, runner, Path(__file__).resolve()]
+              fixture, consumer, recovered, runner, Path(__file__).resolve()]
     before = {str(p.relative_to(ROOT)): sha(p) for p in sorted(files)}
     (out / 'inputs-before.json').write_text(json.dumps(before, indent=2) + '\n')
     ledger = []
     helper.run([
         'x86_64-w64-mingw32-gcc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-shared', '-static-libgcc',
-        '-I' + str(ROOT / 'andromeda-abi/include'), str(fixture), str(consumer), '-o', str(out / 'chat-producer.dll')
+        '-I' + str(ROOT / 'andromeda-abi/include'), str(fixture), str(consumer), str(recovered), '-o', str(out / 'chat-producer.dll')
     ], 'fixture-build', 30, env, out, ledger)
     env['ANDROMEDA_FFXIV_CHAT_PRODUCER_DLL'] = helper.run(
         ['winepath', '-w', str(out / 'chat-producer.dll')], 'fixture-path', 30, env, out, ledger
@@ -77,12 +78,18 @@ def main() -> None:
     binaries = [a['executable'] for a in artifacts if a.get('reason') == 'compiler-artifact' and a.get('executable') and a.get('profile', {}).get('test')]
     require(len(binaries) == 1, 'Expected exactly one adapter test binary')
     binary = binaries[0]
-    positive = helper.run(
-        ['wine', binary, TEST, '--ignored', '--exact', '--nocapture', '--test-threads=1'],
-        'chat-native', 90, env, out, ledger
-    )
-    require('test result: ok. 1 passed; 0 failed;' in positive and MARKER in positive and 'running 0 tests' not in positive,
-            'Installed native chat body not established')
+    for family, test in [('pinned', TEST), ('recovered33', 'chat::integration_tests::recovered33_installed_chat_hook_dispatches_c_consumer')]:
+        positive = helper.run(
+            ['wine', binary, test, '--ignored', '--exact', '--nocapture', '--test-threads=1'],
+            'chat-native-' + family, 90, env, out, ledger
+        )
+        require('test result: ok. 1 passed; 0 failed;' in positive and MARKER in positive and 'running 0 tests' not in positive,
+                family + ': installed native chat body not established')
+    tick = helper.run(
+        ['wine', binary, 'events::recovered33::tests::installed_recovered_tick_preserves_byte_result_and_presence_epochs',
+         '--ignored', '--exact', '--nocapture', '--test-threads=1'], 'recovered-tick', 90, env, out, ledger)
+    require('test result: ok. 1 passed; 0 failed;' in tick and 'RECOVERED_33_TICK_BODY_DONE' in tick,
+            'Recovered installed Framework body not established')
     negative = helper.run(
         ['wine', binary, TEST + '_absent', '--ignored', '--exact', '--nocapture'],
         'zero-test', 30, env, out, ledger
@@ -96,9 +103,9 @@ def main() -> None:
         'installedNativeHookBody': True,
         'zeroTestRejected': True,
         'inputsUnchanged': True,
-        'sourceSha256': {str(p.relative_to(ROOT)): sha(p) for p in (fixture, consumer, runner, Path(__file__).resolve())},
+        'sourceSha256': {str(p.relative_to(ROOT)): sha(p) for p in (fixture, consumer, recovered, runner, Path(__file__).resolve())},
         'outputSha256': {'fixtureDll': sha(out / 'chat-producer.dll'), 'testBinary': sha(Path(binary))},
-        'limits': ['Wine, not native Windows or live FFXIV', 'One independently compiled fixture DLL and one exact installed-hook test'],
+        'limits': ['Wine, not native Windows or live FFXIV', 'One independently compiled fixture DLL; both typed families in separate processes'],
     }
     (out / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps(result, indent=2))

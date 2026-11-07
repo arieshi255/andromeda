@@ -173,7 +173,7 @@ pub(super) fn frame(
     ..Default::default()
   };
   context.run(input, |context| {
-    draw_with_snapshots(context, &plugins(), &settings(), apply, snapshot, actions())
+    draw_with_snapshots(context, &plugins(), &settings(), apply, snapshot, actions(), None)
   })
 }
 fn settle(context: &Context, snapshot: &crate::RepositorySnapshot) -> FullOutput {
@@ -238,6 +238,41 @@ fn click(context: &Context, snapshot: &crate::RepositorySnapshot, output: &FullO
       Vec2::new(1400.0, 900.0)
     );
   }
+}
+
+#[test]
+fn discovery_error_is_a_banner_without_an_installed_plugin_or_controls() {
+  let _guard = control::test_lock();
+  let context = context();
+  let error = "Plugin discovery failed: active selection JSON is invalid";
+  let render = || {
+    context.run(
+      RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1400.0, 900.0))),
+        ..Default::default()
+      },
+      |context| {
+        draw_with_snapshots(
+          context,
+          &[],
+          &settings(),
+          apply,
+          &crate::RepositorySnapshot::default(),
+          actions(),
+          Some(error)
+        )
+      }
+    )
+  };
+  test_observer::clear();
+  let _ = render();
+  let output = render();
+  assert!(has(&output, error));
+  assert!(has(&output, "0 installed"));
+  assert!(!has(&output, "Managed plugin selection"));
+  let observed = test_observer::capture();
+  assert!(observed.visible_row_ids.is_empty());
+  assert!(observed.plugin_controls.is_empty());
 }
 
 #[test]

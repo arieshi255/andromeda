@@ -36,7 +36,11 @@ impl AdapterEventDrain for EventDrainGroup {
     }
   }
   fn session_quiescent(&self, id: u64) -> bool {
-    self.drains.iter().all(|d| d.session_quiescent(id))
+    let mut quiescent = true;
+    for drain in &self.drains {
+      quiescent &= drain.session_quiescent(id);
+    }
+    quiescent
   }
   fn session_failure(&self, id: u64) -> Option<AnStatus> {
     self.drains.iter().find_map(|d| d.session_failure(id))
@@ -93,11 +97,13 @@ mod tests {
   use super::*;
   use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering}
+    atomic::{AtomicBool, AtomicUsize, Ordering}
   };
   struct Drain {
     closed: AtomicBool,
     quiet: AtomicBool,
+    quiescent_polls: AtomicUsize,
+    cleanup_observed: AtomicBool,
     status: AnStatus
   }
   impl AdapterEventDrain for Drain {
@@ -111,7 +117,12 @@ mod tests {
       self.closed.store(true, Ordering::Release);
     }
     fn session_quiescent(&self, _: u64) -> bool {
-      self.quiet.load(Ordering::Acquire)
+      self.quiescent_polls.fetch_add(1, Ordering::Relaxed);
+      let quiet = self.quiet.load(Ordering::Acquire);
+      if self.closed.load(Ordering::Acquire) && quiet {
+        self.cleanup_observed.store(true, Ordering::Release);
+      }
+      quiet
     }
     fn session_failure(&self, _: u64) -> Option<AnStatus> {
       (self.status != AN_OK).then_some(self.status)
@@ -133,11 +144,15 @@ mod tests {
     let a = Arc::new(Drain {
       closed: AtomicBool::new(false),
       quiet: AtomicBool::new(true),
+      quiescent_polls: AtomicUsize::new(0),
+      cleanup_observed: AtomicBool::new(false),
       status: AN_OK
     });
     let b = Arc::new(Drain {
       closed: AtomicBool::new(false),
       quiet: AtomicBool::new(false),
+      quiescent_polls: AtomicUsize::new(0),
+      cleanup_observed: AtomicBool::new(false),
       status: andromeda_abi::AN_STATUS_FAULT
     });
     let group = EventDrainGroup::new(vec![a.clone(), b.clone()]);
@@ -154,5 +169,32 @@ mod tests {
     assert!(group.session_quiescent(1));
     assert!(group.begin_pass().unwrap().step().unwrap().is_none());
     println!("EVENT_GROUP_BODY_DONE partial_activation=closed all_services=quiescent empty_pass=finite");
+  }
+  #[test]
+  fn group_quiescence_polls_cleanup_after_busy_provider() {
+    let first = Arc::new(Drain {
+      closed: AtomicBool::new(false),
+      quiet: AtomicBool::new(false),
+      quiescent_polls: AtomicUsize::new(0),
+      cleanup_observed: AtomicBool::new(false),
+      status: AN_OK
+    });
+    let second = Arc::new(Drain {
+      closed: AtomicBool::new(false),
+      quiet: AtomicBool::new(true),
+      quiescent_polls: AtomicUsize::new(0),
+      cleanup_observed: AtomicBool::new(false),
+      status: AN_OK
+    });
+    let group = EventDrainGroup::new(vec![first.clone(), second.clone()]);
+
+    group.close_session(1);
+    assert!(!group.session_quiescent(1));
+    assert_eq!(first.quiescent_polls.load(Ordering::Acquire), 1);
+    assert_eq!(second.quiescent_polls.load(Ordering::Acquire), 1);
+    assert!(second.cleanup_observed.load(Ordering::Acquire));
+
+    first.quiet.store(true, Ordering::Release);
+    assert!(group.session_quiescent(1));
   }
 }

@@ -1,6 +1,6 @@
 //! Game-neutral native provider and retained typed-hook bridge.
 
-use super::{CommonServices, RetainedModuleHandle};
+use super::{CommonServices, RetainedModuleHandle, scanner::ScanScope};
 use andromeda_abi::{AN_OK, AN_STATUS_AMBIGUOUS, AN_STATUS_NOT_FOUND};
 use andromeda_native::support::{
   Admission, BindingProfile, BindingRoute, ModuleIdentity, NativeProvider, ProviderError, Signature, TargetDomain
@@ -66,6 +66,7 @@ const SIGNATURE_CACHE_CAPACITY: usize = 4096;
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct SignatureKey {
+  scope: ScanScope,
   bytes: Vec<u8>,
   mask: Vec<u8>
 }
@@ -192,17 +193,30 @@ impl<'profile> NativeServicesProvider<'profile> {
     })
   }
 
-  fn cache_key(signature: &Signature<'_>) -> SignatureKey {
+  fn cache_key(signature: &Signature<'_>, scope: ScanScope) -> SignatureKey {
     SignatureKey {
+      scope,
       bytes: signature.bytes().to_vec(),
       mask: signature.mask().iter().map(|value| u8::from(*value != 0)).collect()
     }
   }
 
-  fn validate_cached_target(&self, signature: &Signature<'_>, address: u64) -> Result<(), ProviderError> {
+  fn validate_cached_target(
+    &self,
+    signature: &Signature<'_>,
+    address: u64,
+    scope: ScanScope
+  ) -> Result<(), ProviderError> {
     let length = signature.bytes().len() as u64;
     if !self.module_range_contains(address, length) {
       return Err(ProviderError::ReadFailed);
+    }
+    if scope == ScanScope::Text {
+      let text = self.module.lease.text.ok_or(ProviderError::ScanFailed)?;
+      let start = self.module.metadata().base + text.offset;
+      if address < start || address + length > start + text.length {
+        return Err(ProviderError::ReadFailed);
+      }
     }
     let mut actual = [0u8; 256];
     self.read_exact(address, &mut actual[..length as usize])?;
@@ -213,12 +227,17 @@ impl<'profile> NativeServicesProvider<'profile> {
     }
   }
 
-  fn scan_expected(&self, signature: &Signature<'_>, expected: u32) -> Result<ScanAttempt, ProviderError> {
+  fn scan_expected(
+    &self,
+    signature: &Signature<'_>,
+    expected: u32,
+    scope: ScanScope
+  ) -> Result<ScanAttempt, ProviderError> {
     let metadata = self.module.metadata();
     // Generated signatures use the native matcher convention where every
     // non-zero mask byte means an exact match.  The public C scan ABI remains
     // deliberately strict (0 = wildcard, 1 = literal); normalize only at
-    // this typed-provider bridge before crossing that ABI.
+    // this typed-provider bridge into the shared scanner.
     let mask = signature
       .mask()
       .iter()
@@ -226,12 +245,12 @@ impl<'profile> NativeServicesProvider<'profile> {
       .collect::<Vec<_>>();
     #[cfg(test)]
     self.scan_count.fetch_add(1, Ordering::Relaxed);
-    match self.services.scan(
+    match super::scanner::scan(
+      &self.services.inner,
       self.session_id,
       metadata.handle,
       metadata.generation,
-      0,
-      metadata.size,
+      scope,
       signature.bytes(),
       &mask,
       expected
@@ -242,32 +261,83 @@ impl<'profile> NativeServicesProvider<'profile> {
         let _ = error.count;
         Ok(ScanAttempt::More)
       }
-      Err(_) => Err(ProviderError::ScanFailed)
+      Err(error) => {
+        log::warn!(
+          "Native signature scan failed: scope={scope:?} base={:#x} image_length={:#x} status={} observed_matches={}",
+          metadata.base,
+          metadata.size,
+          error.status,
+          error.count
+        );
+        Err(ProviderError::ScanFailed)
+      }
     }
   }
 
-  fn find_signature_bounded(&self, signature: &Signature<'_>) -> Result<Vec<u64>, ProviderError> {
+  fn find_signature_bounded(&self, signature: &Signature<'_>, scope: ScanScope) -> Result<Vec<u64>, ProviderError> {
     let max = 8192u32;
-    match self.scan_expected(signature, 1)? {
+    match self.scan_expected(signature, 1, scope)? {
       ScanAttempt::Exact(matches) => return Ok(matches),
       ScanAttempt::Fewer(0) => return Ok(Vec::new()),
       ScanAttempt::Fewer(_) | ScanAttempt::More => {}
     }
     let mut low = 2u32;
-    let mut high = match self.scan_expected(signature, max)? {
+    let mut high = match self.scan_expected(signature, max, scope)? {
       ScanAttempt::Exact(matches) => return Ok(matches),
       ScanAttempt::Fewer(count) => count,
       ScanAttempt::More => return Err(ProviderError::ScanFailed)
     };
     while low <= high {
       let expected = low + (high - low) / 2;
-      match self.scan_expected(signature, expected)? {
+      match self.scan_expected(signature, expected, scope)? {
         ScanAttempt::Exact(matches) => return Ok(matches),
         ScanAttempt::Fewer(count) => high = count,
         ScanAttempt::More => low = expected.saturating_add(1)
       }
     }
     Err(ProviderError::ScanFailed)
+  }
+
+  fn find_signature_in(&self, signature: &Signature<'_>, scope: ScanScope) -> Result<Vec<u64>, ProviderError> {
+    if !Self::valid_signature(signature) {
+      return Err(ProviderError::ScanFailed);
+    }
+
+    let _admission = self.admit()?;
+    self.ensure_current_membership()?;
+    if !self.profile_cache_eligible(signature) {
+      let result = self.find_signature_bounded(signature, scope);
+      self.ensure_current_membership()?;
+      return result;
+    }
+
+    let key = NativeServicesProvider::cache_key(signature, scope);
+    let mut cache = self.signature_cache.lock().map_err(|_| ProviderError::Unavailable)?;
+    self.ensure_current_membership()?;
+    if let Some(address) = cache.get(&key).copied() {
+      self.validate_cached_target(signature, address, scope)?;
+      self.ensure_current_membership()?;
+      return Ok(vec![address]);
+    }
+
+    let result = self.find_signature_bounded(signature, scope);
+    self.ensure_current_membership()?;
+    let matches = result?;
+    if matches.len() == 1 && cache.len() < SIGNATURE_CACHE_CAPACITY {
+      cache.insert(key, matches[0]);
+    }
+    Ok(matches)
+  }
+
+  /// Explicit raw whole-module scan, including every mapped byte. No readable
+  /// region filtering or fallback; its cache is separate from instruction scans.
+  pub fn find_module_signature(&self, signature: &Signature<'_>) -> Result<Vec<u64>, ProviderError> {
+    self.find_signature_in(signature, ScanScope::Module)
+  }
+
+  /// Instruction anchors for direct calls, hooks and static-address discovery.
+  pub fn find_text_signature(&self, signature: &Signature<'_>) -> Result<Vec<u64>, ProviderError> {
+    self.find_signature_in(signature, ScanScope::Text)
   }
 
   #[cfg(test)]
@@ -284,7 +354,6 @@ impl NativeProvider for NativeServicesProvider<'_> {
   fn identity(&self) -> ModuleIdentity {
     self.identity
   }
-
   fn generation(&self) -> u64 {
     self.module.generation()
   }
@@ -302,34 +371,7 @@ impl NativeProvider for NativeServicesProvider<'_> {
   }
 
   fn find_signature(&self, signature: &Signature<'_>) -> Result<Vec<u64>, ProviderError> {
-    if !Self::valid_signature(signature) {
-      return Err(ProviderError::ScanFailed);
-    }
-
-    let _admission = self.admit()?;
-    self.ensure_current_membership()?;
-    if !self.profile_cache_eligible(signature) {
-      let result = self.find_signature_bounded(signature);
-      self.ensure_current_membership()?;
-      return result;
-    }
-
-    let key = NativeServicesProvider::cache_key(signature);
-    let mut cache = self.signature_cache.lock().map_err(|_| ProviderError::Unavailable)?;
-    self.ensure_current_membership()?;
-    if let Some(address) = cache.get(&key).copied() {
-      self.validate_cached_target(signature, address)?;
-      self.ensure_current_membership()?;
-      return Ok(vec![address]);
-    }
-
-    let result = self.find_signature_bounded(signature);
-    self.ensure_current_membership()?;
-    let matches = result?;
-    if matches.len() == 1 && cache.len() < SIGNATURE_CACHE_CAPACITY {
-      cache.insert(key, matches[0]);
-    }
-    Ok(matches)
+    self.find_text_signature(signature)
   }
 
   fn is_readable(&self, address: u64, length: u64) -> bool {

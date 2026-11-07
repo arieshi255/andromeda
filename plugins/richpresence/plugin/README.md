@@ -66,7 +66,7 @@ text fields. No `UiFrame` or host pointer is retained by the worker.
 
 The worker follows the pinned original plugin's update branches: missing player
 and collection exceptions leave presence unchanged, loading is not a gate,
-territory zero/missing rows use the original fallbacks, and unchanged activity
+unavailable territory retains the previous location/image/timestamp, and unchanged activity
 is not periodically resent. There is no frame/ACK/snapshot-age presence expiry.
 Startup publishes `In Menus`; verified logout does likewise on ABI 1.3 hosts.
 AFK/cutscene hide, consent/configuration controls, revocation and stop explicitly

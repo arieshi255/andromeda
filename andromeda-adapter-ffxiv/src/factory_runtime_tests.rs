@@ -23,6 +23,55 @@ impl UiRequestSink for NoopUi {
 
 #[cfg(all(target_arch = "x86_64", target_os = "windows"))]
 #[test]
+fn recovered_factory_omits_unimplemented_capabilities() {
+  let services = CommonServices::new();
+  let (metadata, _) = services.open_module_retained(0xfeed33, "").unwrap();
+  let profile = crate::recovered33::fixture::profile(
+    profiles::ffxiv_identity(metadata.sha256),
+    &crate::recovered33::BINDINGS,
+    1
+  );
+  let catalog = Box::leak(Box::new([profile]));
+  let locator = Arc::new(|services: &CommonServices, session: u64| services.open_module_retained(session, ""));
+  let factory = factory_with_test_catalog(catalog, Some(locator));
+  let services = AdapterServices::new(services, Arc::new(NoopSession), Arc::new(NoopUi));
+  let observation = ProcessObservation {
+    executable_name: "ffxiv_dx11.exe".into(),
+    architecture: "amd64".into(),
+    fingerprint: None,
+    version_hint: None
+  };
+  let ProbeResult::Verified(adapter) =
+    factory.prepare_with_version_reader(&observation, &services, || Some("2016.07.05.0000.0001".into()))
+  else {
+    panic!("recovered fixture must compose");
+  };
+  let publications = adapter.interfaces();
+  let names: Vec<_> = publications
+    .iter()
+    .map(|publication| publication.namespace.as_str())
+    .collect();
+  assert_eq!(
+    names,
+    [
+      "ffxiv.client_state",
+      "game.framework",
+      "game.commands",
+      "ffxiv.presence_state"
+    ]
+  );
+  assert!(
+    adapter.optional_attachment().is_none(),
+    "test catalogs cannot admit installed sheets"
+  );
+  adapter.deactivate();
+  println!(
+    "RECOVERED_33_CAPABILITIES_BODY_DONE native_c=absent conditions=absent lifecycle=absent interception=absent enriched_chat=absent"
+  );
+}
+
+#[cfg(all(target_arch = "x86_64", target_os = "windows"))]
+#[test]
 fn real_factory_composes_runtime_from_injected_test_catalog_and_locator() {
   let services = CommonServices::new();
   let (metadata, _) = services.open_module_retained(0xfeed, "").expect("current module");
@@ -32,11 +81,15 @@ fn real_factory_composes_runtime_from_injected_test_catalog_and_locator() {
     bindings: &andromeda_ffxiv_api::native::bindings::PINNED_BINDING_PROFILE
   }));
   let profile: &'static BuildProfile = Box::leak(Box::new(BuildProfile {
+    implementation: profiles::NativeImplementation::Pinned,
     generic: Some(generic),
     fingerprint: generic.fingerprint.clone(),
     provenance: profiles::PROVENANCE,
     catalog: profiles::CATALOG,
     projection_contracts: &[],
+    artifacts: None,
+    execution_bindings: None,
+    sheet_schema: None,
     chat: None,
     selectable: true,
     test_only: true
@@ -59,9 +112,19 @@ fn real_factory_composes_runtime_from_injected_test_catalog_and_locator() {
   };
   assert_eq!(adapter.identity().game_id.as_str(), "game.ffxiv");
   let publications = adapter.interfaces();
-  assert_eq!(publications.len(), 6);
-  assert_eq!(publications[5].namespace, "ffxiv.condition");
-  assert_eq!(publications[5].major, 1);
+  assert_eq!(publications.len(), 10);
+  assert_eq!(publications[5].namespace, andromeda_abi::commands::COMMANDS_NAMESPACE);
+  assert_eq!(publications[6].namespace, "ffxiv.condition");
+  assert_eq!(publications[6].major, 1);
+  assert_eq!(
+    publications[7].namespace,
+    andromeda_ffxiv_api::presence_state::PRESENCE_STATE_NAMESPACE
+  );
+  assert_eq!(publications[8].namespace, andromeda_abi::chat::ENRICHED_CHAT_NAMESPACE);
+  assert_eq!(
+    publications[9].namespace,
+    andromeda_abi::notifications::NOTIFICATIONS_NAMESPACE
+  );
   assert_eq!(publications[4].namespace, "game.object_lifecycle");
   assert_eq!(publications[4].major, 1);
   assert_eq!(publications[3].namespace, "game.interception");
@@ -222,11 +285,15 @@ pub(crate) mod external_fixture {
       bindings
     }));
     Box::leak(Box::new(BuildProfile {
+      implementation: profiles::NativeImplementation::Pinned,
       generic: Some(generic),
       fingerprint: generic.fingerprint.clone(),
       provenance: profiles::PROVENANCE,
       catalog: profiles::CATALOG,
       projection_contracts: &[],
+      artifacts: None,
+      execution_bindings: None,
+      sheet_schema: None,
       chat: None,
       selectable: true,
       test_only: true
@@ -356,6 +423,21 @@ pub(crate) mod external_fixture {
     assert_eq!(catalog[0].generic.unwrap().bindings.profile_id, PROFILE_A);
     assert_eq!(catalog[1].generic.unwrap().bindings.profile_id, PROFILE_B);
 
+    let families_a = profiles::select_families(catalog, &catalog[0].fingerprint, "fixture-a").unwrap();
+    let families_b = profiles::select_families(catalog, &catalog[1].fingerprint, "fixture-b").unwrap();
+    assert_eq!(families_a.native(), families_b.native());
+    assert_ne!(families_a.binding(), families_b.binding());
+    assert_ne!(
+      families_a.routes().entries[0].route,
+      families_b.routes().entries[0].route
+    );
+    let mut cached_a: Option<(
+      Arc<crate::native_runtime::FfxivNativeRuntime<'static>>,
+      andromeda_native::support::PreparedCall,
+      andromeda_native::support::PreparedData,
+      andromeda_native::support::PreparedHook
+    )> = None;
+
     for (build, metadata, version, profile_id) in [
       (1u32, metadata_a, "fixture-a", PROFILE_A),
       (2u32, metadata_b, "fixture-b", PROFILE_B)
@@ -382,13 +464,37 @@ pub(crate) mod external_fixture {
       let message = 0x1111_0000u64 + u64::from(build);
       let ui = 0x2222_0000u64 + u64::from(build);
       let context = runtime.context().expect("active factory runtime context");
-      let direct =
-        unsafe {
-          ShellCommands::try_invoke_debug_command_6a5bf4ede9::<
-            andromeda_common::services::NativeServicesProvider<'static>
-          >(receiver, &context, message as *mut Utf8String, ui as *mut UIModule)
-        }
-        .expect("generated direct binding");
+      let prepared_call = runtime.prepare::<Binding_6a5bf4ede911>(receiver as u64).unwrap();
+      let prepared_data = runtime.prepare_data::<Binding_e061c7b55ead>().unwrap();
+      let prepared_hook = context
+        .prepare_hook::<Binding_6a5bf4ede911>(Some(receiver as u64))
+        .unwrap();
+      if let Some((_, call, data, hook)) = &cached_a {
+        assert!(matches!(
+          call.revalidate(&context),
+          Err(andromeda_native::support::ContextError::StaleGeneration)
+        ));
+        assert!(matches!(
+          data.revalidate(&context),
+          Err(andromeda_native::support::ContextError::StaleGeneration)
+        ));
+        assert!(matches!(
+          hook.validate_for::<Binding_6a5bf4ede911>(&context),
+          Err(andromeda_native::support::ContextError::StaleGeneration)
+        ));
+      }
+      if build == 1 {
+        cached_a = Some((runtime.clone(), prepared_call, prepared_data, prepared_hook));
+      }
+      let direct = unsafe {
+        ShellCommands::try_invoke_debug_command::<andromeda_common::services::NativeServicesProvider<'static>>(
+          receiver,
+          &context,
+          message as *mut Utf8String,
+          ui as *mut UIModule
+        )
+      }
+      .expect("generated direct binding");
       assert_eq!(direct, 1000 * i32::try_from(build).unwrap() + 1);
       assert_eq!(unsafe { counter() }, 1);
       assert_eq!(unsafe { last_message() }, message);
@@ -477,7 +583,7 @@ pub(crate) mod external_fixture {
       let object_ptr = object.as_mut() as *mut LobbyRequestCallback;
       let virtual_flags = 0xA0u8 + u8::try_from(build).unwrap();
       let returned = unsafe {
-        LobbyRequestCallback::dtor_d008b05ce9::<andromeda_common::services::NativeServicesProvider<'static>>(
+        LobbyRequestCallback::dtor::<andromeda_common::services::NativeServicesProvider<'static>>(
           object_ptr,
           &context,
           virtual_flags
@@ -489,7 +595,7 @@ pub(crate) mod external_fixture {
       assert_eq!(unsafe { flags() }, u32::from(virtual_flags));
 
       let data = unsafe {
-        MacroDecoder::get_macro_time_e061c7b55e::<andromeda_common::services::NativeServicesProvider<'static>>(&context)
+        MacroDecoder::get_macro_time::<andromeda_common::services::NativeServicesProvider<'static>>(&context)
       }
       .expect("generated static binding")
       .expect("fixture static record");
@@ -553,6 +659,15 @@ pub(crate) mod external_fixture {
       );
       assert_eq!(unsafe { counter() }, 2);
       drop(object);
+      println!(
+        "FAMILY_EXECUTION_BODY_DONE build={build} digest={:02x?} family={:?} binding={:?} direct={direct} c_result={} virtual_slot={} static_marker={} cached-after-close=rejected",
+        metadata.sha256,
+        runtime.selected_families().native(),
+        runtime.selected_families().binding(),
+        published_result.bits,
+        if build == 1 { 0 } else { 3 },
+        record[0]
+      );
       drop(vtable);
       adapter.deactivate();
       drop(adapter);
@@ -567,11 +682,20 @@ pub(crate) mod external_fixture {
       &[ValueCarrier::Integer(64), ValueCarrier::Pointer],
       ValueCarrier::Integer(32)
     );
+    // A physically different compiled receiver layout, not a changed hash
+    // standing in for one. Keep the schema ID equal to expose layout checks.
+    #[repr(C)]
+    struct ShiftedShellCommands {
+      prefix: u64,
+      original: ShellCommands
+    }
+    assert_ne!(size_of::<ShiftedShellCommands>(), size_of::<ShellCommands>());
+    assert_eq!(std::mem::offset_of!(ShiftedShellCommands, original), 8);
     const WRONG_LAYOUT: LayoutContract = LayoutContract::new(
-      <Binding_6a5bf4ede911 as Binding>::SPEC.layout.schema_id + 1,
-      <Binding_6a5bf4ede911 as Binding>::SPEC.layout.pointee_size,
-      <Binding_6a5bf4ede911 as Binding>::SPEC.layout.pointee_align,
-      <Binding_6a5bf4ede911 as Binding>::SPEC.layout.stride
+      <Binding_6a5bf4ede911 as Binding>::SPEC.layout.schema_id,
+      size_of::<ShiftedShellCommands>() as u32,
+      std::mem::align_of::<ShiftedShellCommands>() as u32,
+      size_of::<ShiftedShellCommands>() as u32
     )
     .with_fields(<Binding_6a5bf4ede911 as Binding>::SPEC.layout.fields);
     const WRONG_ABI_ENTRY: BindingEntry = BindingEntry::new(
@@ -645,7 +769,13 @@ pub(crate) mod external_fixture {
       let counter =
         unsafe { export::<unsafe extern "system" fn() -> i32>(metadata_a.handle, b"fixture_direct_counter\0") };
       assert_eq!(unsafe { counter() }, 0);
+      println!(
+        "FAMILY_NEGATIVE_BODY_DONE profile={profile_id} native-counter=0 generated-layout={} shifted-layout={} shifted-offset=8 rejected=true",
+        size_of::<ShellCommands>(),
+        size_of::<ShiftedShellCommands>()
+      );
       adapter.deactivate();
     }
+    println!("FAMILY_CACHE_BODY_DONE prepared-call=stale prepared-data=stale prepared-hook=stale cross-build=blocked");
   }
 }

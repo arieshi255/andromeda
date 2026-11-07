@@ -9,11 +9,11 @@
 use std::mem::size_of;
 
 use andromeda_ffxiv_api::data_abi::{
-  AN_FFXIV_NO_SUBROW, AN_FFXIV_ROW_KEY_HAS_SUBROW, AN_FFXIV_VALUE_BOOL, AN_FFXIV_VALUE_F32_BITS,
-  AN_FFXIV_VALUE_SESTRING_BYTES, AN_FFXIV_VALUE_SIGNED8, AN_FFXIV_VALUE_SIGNED16, AN_FFXIV_VALUE_SIGNED32,
-  AN_FFXIV_VALUE_SIGNED64, AN_FFXIV_VALUE_UNSIGNED8, AN_FFXIV_VALUE_UNSIGNED16, AN_FFXIV_VALUE_UNSIGNED32,
-  AN_FFXIV_VALUE_UNSIGNED64, AnFfxivFieldDescriptorV1, AnFfxivFieldValueV1, AnFfxivRowKeyV1,
-  FFXIV_DATA_MAX_OUTPUT_BYTES
+  AN_FFXIV_DERIVED_ORDINAL_BASE, AN_FFXIV_FIELD_DERIVED, AN_FFXIV_NO_SUBROW, AN_FFXIV_ROW_KEY_HAS_SUBROW,
+  AN_FFXIV_VALUE_BOOL, AN_FFXIV_VALUE_F32_BITS, AN_FFXIV_VALUE_SESTRING_BYTES, AN_FFXIV_VALUE_SIGNED8,
+  AN_FFXIV_VALUE_SIGNED16, AN_FFXIV_VALUE_SIGNED32, AN_FFXIV_VALUE_SIGNED64, AN_FFXIV_VALUE_UNSIGNED8,
+  AN_FFXIV_VALUE_UNSIGNED16, AN_FFXIV_VALUE_UNSIGNED32, AN_FFXIV_VALUE_UNSIGNED64, AnFfxivFieldDescriptorV1,
+  AnFfxivFieldValueV1, AnFfxivRowKeyV1, FFXIV_DATA_MAX_OUTPUT_BYTES
 };
 use ironworks::file::exh::{ColumnDefinition, ColumnKind, ExcelHeader, SheetKind};
 
@@ -52,29 +52,40 @@ pub(crate) struct EncodedRowValues {
 
 /// Encode the generated field names for one requested, schema-gated EXH.
 pub(crate) fn encode_field_descriptors(
+  family: crate::sheet_families::SheetFamily,
   sheet: &str,
   header: &ExcelHeader
 ) -> Result<EncodedFieldDescriptors, SheetEncodeError> {
-  validate_requested_schema(sheet, header)?;
+  validate_requested_schema(family, sheet, header)?;
   let columns = header.columns();
   let mut bytes_required = 0usize;
   for ordinal in 0..columns.len() {
-    let descriptor = descriptor_at(sheet, ordinal, columns.len())?;
+    let descriptor = descriptor_at(family, sheet, ordinal, columns.len())?;
     bytes_required = bytes_required
       .checked_add(descriptor.path.len())
       .ok_or(SheetEncodeError::TooLarge)?;
   }
-  let record_bytes = columns
+  let projections: Vec<_> = family.projections(sheet).collect();
+  for projection in &projections {
+    validate_projection(projection, header)?;
+    bytes_required = bytes_required
+      .checked_add(projection.path.len())
+      .ok_or(SheetEncodeError::TooLarge)?;
+  }
+  let field_count = columns
     .len()
+    .checked_add(projections.len())
+    .ok_or(SheetEncodeError::TooLarge)?;
+  let record_bytes = field_count
     .checked_mul(size_of::<AnFfxivFieldDescriptorV1>())
     .ok_or(SheetEncodeError::TooLarge)?;
   ensure_total_output(record_bytes, bytes_required)?;
 
-  let mut fields = Vec::with_capacity(columns.len());
+  let mut fields = Vec::with_capacity(field_count);
   let mut bytes = Vec::with_capacity(bytes_required);
   for ordinal in 0..columns.len() {
     let column = &columns[ordinal];
-    let descriptor = descriptor_at(sheet, ordinal, columns.len())?;
+    let descriptor = descriptor_at(family, sheet, ordinal, columns.len())?;
     let value_kind = abi_kind(column.kind()).ok_or_else(|| SheetEncodeError::invalid("unsupported EXH column kind"))?;
     let name_offset = bytes.len();
     bytes.extend_from_slice(descriptor.path.as_bytes());
@@ -87,6 +98,18 @@ pub(crate) fn encode_field_descriptors(
       name_len: u64::try_from(descriptor.path.len()).map_err(|_| SheetEncodeError::TooLarge)?
     });
   }
+  for projection in projections {
+    let name_offset = bytes.len() as u64;
+    bytes.extend_from_slice(projection.path.as_bytes());
+    fields.push(AnFfxivFieldDescriptorV1 {
+      ordinal: projection.ordinal,
+      value_kind: projection.value_kind,
+      flags: AN_FFXIV_FIELD_DERIVED,
+      reserved: 0,
+      name_offset,
+      name_len: projection.path.len() as u64
+    });
+  }
   Ok(EncodedFieldDescriptors { fields, bytes })
 }
 
@@ -94,6 +117,7 @@ pub(crate) fn encode_field_descriptors(
 /// at this boundary: callers may only pass a requested EXH, and a malformed
 /// field must fail before either output vector is allocated.
 pub(crate) fn encode_row_values(
+  family: crate::sheet_families::SheetFamily,
   sheet: &str,
   header: &ExcelHeader,
   row: &RowRead
@@ -101,7 +125,7 @@ pub(crate) fn encode_row_values(
   if row.sheet != sheet {
     return Err(SheetEncodeError::invalid("row sheet does not match requested EXH"));
   }
-  validate_requested_schema(sheet, header)?;
+  validate_requested_schema(family, sheet, header)?;
   sheet_schema_gate::validate_row_body(header, &row.encoded).map_err(SheetEncodeError::Invalid)?;
   let key = row_key(header.kind(), row.row, row.subrow)?;
   let columns = header.columns();
@@ -114,8 +138,15 @@ pub(crate) fn encode_row_values(
         .ok_or(SheetEncodeError::TooLarge)?;
     }
   }
-  let record_bytes = columns
+  let projections: Vec<_> = family.projections(sheet).collect();
+  for projection in &projections {
+    validate_projection(projection, header)?;
+  }
+  let field_count = columns
     .len()
+    .checked_add(projections.len())
+    .ok_or(SheetEncodeError::TooLarge)?;
+  let record_bytes = field_count
     .checked_mul(size_of::<AnFfxivFieldValueV1>())
     .ok_or(SheetEncodeError::TooLarge)?;
   let record_bytes = record_bytes
@@ -123,10 +154,10 @@ pub(crate) fn encode_row_values(
     .ok_or(SheetEncodeError::TooLarge)?;
   ensure_total_output(record_bytes, bytes_required)?;
 
-  let mut values = Vec::with_capacity(columns.len());
+  let mut values = Vec::with_capacity(field_count);
   let mut bytes = Vec::with_capacity(bytes_required);
   for (ordinal, column) in columns.iter().enumerate() {
-    let descriptor = descriptor_at(sheet, ordinal, columns.len())?;
+    let descriptor = descriptor_at(family, sheet, ordinal, columns.len())?;
     let value_kind = abi_kind(column.kind()).ok_or_else(|| SheetEncodeError::invalid("unsupported EXH column kind"))?;
     validate_descriptor_kind(descriptor.primitive, column.kind())?;
     let mut value = AnFfxivFieldValueV1 {
@@ -148,11 +179,51 @@ pub(crate) fn encode_row_values(
     }
     values.push(value);
   }
+  for projection in projections {
+    let source = scalar_value(&columns[projection.source_ordinal as usize], &row.encoded)?;
+    let value = projection
+      .cases
+      .iter()
+      .find(|(key, _)| *key == source)
+      .map_or(projection.default, |(_, value)| *value);
+    values.push(AnFfxivFieldValueV1 {
+      ordinal: projection.ordinal,
+      value_kind: projection.value_kind,
+      flags: AN_FFXIV_FIELD_DERIVED,
+      reserved: 0,
+      value_u64: value,
+      bytes_offset: 0,
+      bytes_len: 0
+    });
+  }
   Ok(EncodedRowValues { key, values, bytes })
 }
 
-fn validate_requested_schema(sheet: &str, header: &ExcelHeader) -> Result<(), SheetEncodeError> {
-  sheet_schema_gate::validate_sheet(sheet, header).map_err(SheetEncodeError::Invalid)
+fn validate_projection(
+  projection: &crate::sheet_families::ScalarProjection,
+  header: &ExcelHeader
+) -> Result<(), SheetEncodeError> {
+  let source = header
+    .columns()
+    .get(projection.source_ordinal as usize)
+    .ok_or_else(|| SheetEncodeError::invalid("projection source outside physical EXH"))?;
+  if projection.ordinal < AN_FFXIV_DERIVED_ORDINAL_BASE ||
+    abi_kind(source.kind()) != Some(projection.source_kind) ||
+    projection.value_kind != AN_FFXIV_VALUE_UNSIGNED8 ||
+    projection.default > 255 ||
+    projection.cases.iter().any(|(_, value)| *value > 255)
+  {
+    return Err(SheetEncodeError::invalid("invalid compiled scalar projection"));
+  }
+  Ok(())
+}
+
+fn validate_requested_schema(
+  family: crate::sheet_families::SheetFamily,
+  sheet: &str,
+  header: &ExcelHeader
+) -> Result<(), SheetEncodeError> {
+  sheet_schema_gate::validate_sheet_for(family, sheet, header).map_err(SheetEncodeError::Invalid)
 }
 
 fn ensure_total_output(record_bytes: usize, bytes_required: usize) -> Result<(), SheetEncodeError> {
@@ -183,24 +254,23 @@ fn validate_descriptor_kind(
 }
 
 fn descriptor_at(
+  family: crate::sheet_families::SheetFamily,
   sheet: &str,
   ordinal: usize,
   column_count: usize
 ) -> Result<&'static sheet_schema::SheetFieldDescriptor, SheetEncodeError> {
   let mut found = None;
   let mut count = 0usize;
-  for shard in sheet_schema::DESCRIPTOR_SHARDS {
-    for descriptor in shard.iter().filter(|descriptor| descriptor.sheet == sheet) {
-      count = count.checked_add(1).ok_or(SheetEncodeError::TooLarge)?;
-      let descriptor_ordinal = usize::try_from(descriptor.ordinal).map_err(|_| SheetEncodeError::TooLarge)?;
-      if descriptor_ordinal >= column_count {
-        return Err(SheetEncodeError::invalid(
-          "generated descriptor ordinal exceeds EXH columns"
-        ));
-      }
-      if descriptor_ordinal == ordinal && found.replace(descriptor).is_some() {
-        return Err(SheetEncodeError::invalid("duplicate generated descriptor ordinal"));
-      }
+  for descriptor in family.descriptors().filter(|descriptor| descriptor.sheet == sheet) {
+    count = count.checked_add(1).ok_or(SheetEncodeError::TooLarge)?;
+    let descriptor_ordinal = usize::try_from(descriptor.ordinal).map_err(|_| SheetEncodeError::TooLarge)?;
+    if descriptor_ordinal >= column_count {
+      return Err(SheetEncodeError::invalid(
+        "generated descriptor ordinal exceeds EXH columns"
+      ));
+    }
+    if descriptor_ordinal == ordinal && found.replace(descriptor).is_some() {
+      return Err(SheetEncodeError::invalid("duplicate generated descriptor ordinal"));
     }
   }
   if count != column_count {
@@ -426,7 +496,13 @@ mod tests {
 
     let world_header = reader.read_header("World").expect("World EXH");
     let world_row = reader.read_row("World", 0, 21, None).expect("World row 21");
-    let world = encode_row_values("World", &world_header, &world_row).expect("encoded World row");
+    let world = encode_row_values(
+      crate::sheet_families::SheetFamily::Pinned,
+      "World",
+      &world_header,
+      &world_row
+    )
+    .expect("encoded World row");
     let world_name = world
       .values
       .iter()
@@ -445,7 +521,13 @@ mod tests {
 
     let addon_header = reader.read_header("Addon").expect("Addon EXH");
     let addon_row = reader.read_row("Addon", 2, 1, None).expect("Addon English1 row 1");
-    let addon = encode_row_values("Addon", &addon_header, &addon_row).expect("encoded Addon row");
+    let addon = encode_row_values(
+      crate::sheet_families::SheetFamily::Pinned,
+      "Addon",
+      &addon_header,
+      &addon_row
+    )
+    .expect("encoded Addon row");
     let addon_value = addon.values.first().expect("Addon text value");
     let addon_bytes =
       &addon.bytes[addon_value.bytes_offset as usize..(addon_value.bytes_offset + addon_value.bytes_len) as usize];
@@ -465,7 +547,13 @@ mod tests {
     let map_row = reader
       .read_row("MapMarker", language, 2, Some(0))
       .expect("MapMarker subrow");
-    let map = encode_row_values("MapMarker", &map_header, &map_row).expect("encoded MapMarker subrow");
+    let map = encode_row_values(
+      crate::sheet_families::SheetFamily::Pinned,
+      "MapMarker",
+      &map_header,
+      &map_row
+    )
+    .expect("encoded MapMarker subrow");
     assert_eq!(map.key.row_id, 2);
     assert_eq!(map.key.subrow_id, 0);
     assert!(!map.values.is_empty());

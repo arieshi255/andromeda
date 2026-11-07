@@ -37,16 +37,26 @@ pub(super) fn copied_text(bytes: &[u8]) -> Option<String> {
     .map(str::to_owned)
 }
 
-/// CollectContext.GetPlayerStatus: loading is not an admission predicate.
+pub(super) struct UpstreamMappedState {
+  pub(super) snapshot: PresenceSnapshot,
+  pub(super) territory_available: bool
+}
+
+/// CollectContext.GetPlayerStatus: loading is not an admission predicate. The
+/// raw host territory may be unavailable before Dalamud's client-state territory
+/// would change; distinguish that fallback from a publishable destination.
 pub(super) fn map_upstream_state<M: MetadataProvider + ?Sized>(
   raw: &AnFfxivPresenceStateV1,
   data: &mut M,
   captured_at: i64
-) -> core::result::Result<PresenceSnapshot, MetadataFailure> {
-  struct OriginalTerritory<'a, M: ?Sized>(&'a mut M);
-  impl<M: MetadataProvider + ?Sized> MetadataProvider for OriginalTerritory<'_, M> {
+) -> core::result::Result<UpstreamMappedState, MetadataFailure> {
+  struct UpstreamMetadata<'a, M: ?Sized> {
+    data: &'a mut M,
+    territory_available: bool
+  }
+  impl<M: MetadataProvider + ?Sized> MetadataProvider for UpstreamMetadata<'_, M> {
     fn world(&mut self, id: u32) -> core::result::Result<WorldInfo, DataClientError> {
-      self.0.world(id)
+      self.data.world(id)
     }
     fn territory(&mut self, id: u32) -> core::result::Result<TerritoryInfo, DataClientError> {
       let fallback = |name: String| TerritoryInfo {
@@ -58,13 +68,17 @@ pub(super) fn map_upstream_state<M: MetadataProvider + ?Sized>(
       if id == 0 {
         return Ok(fallback(String::new()));
       }
-      match self.0.territory(id) {
+      match self.data.territory(id) {
+        Ok(info) => {
+          self.territory_available = true;
+          Ok(info)
+        }
         Err(DataClientError::MissingRow) => Ok(fallback(format!("Unknown Territory {id}"))),
         result => result
       }
     }
     fn class_job(&mut self, id: u32) -> core::result::Result<ClassJobInfo, DataClientError> {
-      let mut job = self.0.class_job(id)?;
+      let mut job = self.data.class_job(id)?;
       job.name = job
         .name
         .split(' ')
@@ -79,13 +93,19 @@ pub(super) fn map_upstream_state<M: MetadataProvider + ?Sized>(
       Ok(job)
     }
     fn online_status(&mut self, id: u32) -> core::result::Result<OnlineStatusInfo, DataClientError> {
-      self.0.online_status(id)
+      self.data.online_status(id)
     }
   }
-  let mut data = OriginalTerritory(data);
+  let mut data = UpstreamMetadata {
+    data,
+    territory_available: false
+  };
   let mut snapshot = map_state(raw, Some(&mut data), captured_at)?.snapshot;
   snapshot.mode = Field::known(SessionMode::InGame);
-  Ok(snapshot)
+  Ok(UpstreamMappedState {
+    snapshot,
+    territory_available: data.territory_available
+  })
 }
 
 pub(super) struct MappedState {
@@ -98,8 +118,10 @@ pub(super) fn map_state<M: MetadataProvider + ?Sized>(
   captured_at: i64
 ) -> core::result::Result<MappedState, MetadataFailure> {
   let unknown = UnknownReason::Unavailable;
-  let in_duty = known(raw.known, KNOWN_CONDITIONS) && raw.condition_flags[Conditions::BOUND_BY_DUTY_OFFSET] != 0;
-  let cutscene = known(raw.known, KNOWN_CONDITIONS) &&
+  let duty_known = known(raw.known, KNOWN_CONDITIONS) || known(raw.known, KNOWN_DUTY_CONDITION);
+  let cutscene_known = known(raw.known, KNOWN_CONDITIONS) || known(raw.known, KNOWN_CUTSCENE_CONDITIONS);
+  let in_duty = duty_known && raw.condition_flags[Conditions::BOUND_BY_DUTY_OFFSET] != 0;
+  let cutscene = cutscene_known &&
     (raw.condition_flags[Conditions::WATCHING_CUTSCENE_OFFSET] != 0 ||
       raw.condition_flags[Conditions::OCCUPIED_IN_CUT_SCENE_EVENT_OFFSET] != 0 ||
       raw.condition_flags[Conditions::WATCHING_CUTSCENE78_OFFSET] != 0);
@@ -123,7 +145,7 @@ pub(super) fn map_state<M: MetadataProvider + ?Sized>(
   } else if in_duty {
     Field::unknown(UnknownReason::OmittedInDuty)
   } else {
-    Field::known(None)
+    Field::unknown(unknown)
   };
   let (current_world, home_world, data_center) = match data.as_deref_mut() {
     Some(data) => {
@@ -188,9 +210,9 @@ pub(super) fn map_state<M: MetadataProvider + ?Sized>(
     } else {
       None
     };
-    status.map_or_else(|| Field::known(String::new()), |status| Field::known(status.name))
+    status.map_or_else(|| Field::unknown(unknown), |status| Field::known(status.name))
   } else {
-    Field::known(String::new())
+    Field::unknown(unknown)
   };
   if let Some(error) = territory_failure {
     return Err(error);
@@ -258,7 +280,7 @@ pub(super) fn map_state<M: MetadataProvider + ?Sized>(
       },
       status: StatusSnapshot {
         afk,
-        watching_cutscene: if known(raw.known, KNOWN_CONDITIONS) {
+        watching_cutscene: if cutscene_known {
           Field::known(cutscene)
         } else {
           Field::unknown(unknown)
@@ -267,7 +289,7 @@ pub(super) fn map_state<M: MetadataProvider + ?Sized>(
       },
       party: andromeda_richpresence_core::PartySnapshot {
         in_party: Field::unknown(unknown),
-        in_duty: if known(raw.known, KNOWN_CONDITIONS) {
+        in_duty: if duty_known {
           Field::known(in_duty)
         } else {
           Field::unknown(unknown)
@@ -283,4 +305,80 @@ pub(super) fn map_state<M: MetadataProvider + ?Sized>(
       }
     }
   })
+}
+
+#[cfg(test)]
+mod knownness_tests {
+  use super::*;
+
+  struct EmptyStatus;
+
+  impl MetadataProvider for EmptyStatus {
+    fn world(&mut self, _: u32) -> core::result::Result<WorldInfo, DataClientError> {
+      panic!("unknown world must not be looked up")
+    }
+    fn territory(&mut self, _: u32) -> core::result::Result<TerritoryInfo, DataClientError> {
+      panic!("unknown territory must not be looked up")
+    }
+    fn class_job(&mut self, _: u32) -> core::result::Result<ClassJobInfo, DataClientError> {
+      panic!("unknown job must not be looked up")
+    }
+    fn online_status(&mut self, id: u32) -> core::result::Result<OnlineStatusInfo, DataClientError> {
+      assert_eq!(id, 0);
+      Ok(OnlineStatusInfo {
+        id,
+        name: String::new()
+      })
+    }
+  }
+
+  #[test]
+  fn unknown_fields_are_not_empty_or_false_observations() {
+    let mut raw = AnFfxivPresenceStateV1::default();
+    // Stale bytes must never override missing known bits.
+    raw.free_company_tag[..3].copy_from_slice(b"OLD");
+    raw.online_status_id = 17;
+    raw.condition_flags[Conditions::BOUND_BY_DUTY_OFFSET] = 1;
+    raw.condition_flags[Conditions::WATCHING_CUTSCENE_OFFSET] = 1;
+    let snapshot = map_state::<EmptyStatus>(&raw, Some(&mut EmptyStatus), 100)
+      .unwrap()
+      .snapshot;
+    assert_eq!(snapshot.player.fc_tag, Field::unknown(UnknownReason::Unavailable));
+    assert_eq!(snapshot.status.status_name, Field::unknown(UnknownReason::Unavailable));
+    assert_eq!(snapshot.status.afk, Field::unknown(UnknownReason::Unavailable));
+    assert_eq!(
+      snapshot.status.watching_cutscene,
+      Field::unknown(UnknownReason::Unavailable)
+    );
+    assert_eq!(snapshot.party.in_duty, Field::unknown(UnknownReason::Unavailable));
+
+    raw.known = KNOWN_FREE_COMPANY_TAG | KNOWN_ONLINE_STATUS_ID | KNOWN_CONDITIONS;
+    raw.free_company_tag = [0; 64];
+    raw.online_status_id = 0;
+    raw.condition_flags = [0; 112];
+    let snapshot = map_state(&raw, Some(&mut EmptyStatus), 100).unwrap().snapshot;
+    assert_eq!(snapshot.player.fc_tag, Field::known(None));
+    assert_eq!(snapshot.status.status_name, Field::known(String::new()));
+    assert_eq!(snapshot.status.afk, Field::known(false));
+    assert_eq!(snapshot.status.watching_cutscene, Field::known(false));
+    assert_eq!(snapshot.party.in_duty, Field::known(false));
+
+    raw.known &= !KNOWN_CONDITIONS;
+    raw.known |= KNOWN_CUTSCENE_CONDITIONS;
+    raw.condition_flags[58] = 1;
+    let partial = map_state(&raw, Some(&mut EmptyStatus), 100).unwrap().snapshot;
+    assert_eq!(partial.status.watching_cutscene, Field::known(true));
+    assert_eq!(partial.party.in_duty, Field::unknown(UnknownReason::Unavailable));
+    raw.known |= KNOWN_DUTY_CONDITION;
+    raw.condition_flags[34] = 1;
+    let partial = map_state(&raw, Some(&mut EmptyStatus), 100).unwrap().snapshot;
+    assert_eq!(partial.party.in_duty, Field::known(true));
+
+    let without_metadata = map_state::<EmptyStatus>(&raw, None, 100).unwrap().snapshot;
+    assert_eq!(
+      without_metadata.status.status_name,
+      Field::unknown(UnknownReason::Unavailable)
+    );
+    println!("RICHPRESENCE_KNOWNNESS_BODY_DONE unknown_preserved=true known_empty_preserved=true");
+  }
 }

@@ -116,7 +116,7 @@ impl ArchiveHandle {
     Self::from_owned_handle_with_metadata(handle, metadata)
   }
 
-  #[cfg(test)]
+  #[cfg(any(test, feature = "host-test-seam"))]
   pub(crate) fn from_owned_handle_for_wine_fixture(handle: HANDLE) -> Result<Self, ArchiveIdentityError> {
     let metadata = match metadata_for_wine_fixture_handle(handle) {
       Ok(metadata) => metadata,
@@ -231,7 +231,7 @@ pub(crate) fn metadata_for_handle(handle: HANDLE) -> Result<HandleMetadata, Arch
   Ok(metadata)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "host-test-seam"))]
 pub(crate) fn metadata_for_wine_fixture_handle(handle: HANDLE) -> Result<HandleMetadata, ArchiveIdentityError> {
   let metadata = query_metadata_for_handle(handle)?;
   if metadata.identity.file_id == [0; 16] {

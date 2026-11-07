@@ -15,6 +15,10 @@ static uintptr_t LAST_CALLER_THIS, LAST_ORIGINAL_THIS;
 static uintptr_t LAST_CALLER_MESSAGE, LAST_ORIGINAL_MESSAGE;
 static uintptr_t LAST_CALLER_UI, LAST_ORIGINAL_UI;
 static DWORD ORIGINAL_THREAD;
+static uint8_t NEST;
+static int32_t NEST_RESULT;
+static void (*ON_ORIGINAL)(void);
+static int32_t fixture_chat_caller(void *self, void *message, void *ui);
 
 static __attribute__((used, noinline)) int32_t fixture_chat_original(
     void *self, void *message, void *ui) {
@@ -23,6 +27,8 @@ static __attribute__((used, noinline)) int32_t fixture_chat_original(
     LAST_ORIGINAL_MESSAGE = (uintptr_t)message;
     LAST_ORIGINAL_UI = (uintptr_t)ui;
     ORIGINAL_THREAD = GetCurrentThreadId();
+    if (NEST) { NEST = 0; NEST_RESULT = fixture_chat_caller(self, message, ui); }
+    if (ON_ORIGINAL) { void (*callback)(void) = ON_ORIGINAL; ON_ORIGINAL = 0; callback(); }
     return ORIGINAL_RESULT;
 }
 
@@ -55,7 +61,12 @@ __declspec(dllexport) void producer_chat_reset(void) {
     LAST_CALLER_MESSAGE = LAST_ORIGINAL_MESSAGE = 0;
     LAST_CALLER_UI = LAST_ORIGINAL_UI = 0;
     ORIGINAL_THREAD = 0;
+    NEST = 0; NEST_RESULT = 0; ON_ORIGINAL = 0;
 }
+
+__declspec(dllexport) void producer_chat_nest(void) { NEST = 1; }
+__declspec(dllexport) int32_t producer_chat_nested_result(void) { return NEST_RESULT; }
+__declspec(dllexport) void producer_chat_on_original(void (*callback)(void)) { ON_ORIGINAL = callback; }
 
 __declspec(dllexport) void producer_chat_result(int32_t result) {
     ORIGINAL_RESULT = result;

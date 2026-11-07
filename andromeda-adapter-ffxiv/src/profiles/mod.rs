@@ -2,35 +2,44 @@
 //!
 //! Binding IDs, ABI carriers, routes, layout contracts, and exact identity
 //! selection are the canonical `andromeda-native` types.  This module owns only
-//! FFXIV provenance, projections, and the normalized catalog dependency.  The
-//! the generated 2,831-entry `BindingProfile` and immutable reviewed build
-//! catalog.
+//! FFXIV profile contracts and immutable reviewed build catalog. Executable
+//! versions live in build records; compiled source/schema identities are separate.
 
 use andromeda_ffxiv_api::native::binding_metadata::PINNED_MODULE_ID;
 use andromeda_ffxiv_api::native::bindings::{
   SHELL_COMMANDS_TRY_INVOKE_DEBUG_COMMAND_ENTRY, SHELL_COMMANDS_TRY_INVOKE_DEBUG_COMMAND_SOURCE_MEMBER
 };
-use andromeda_native::support::{BindingEntry, BindingError, BindingSpec, LayoutContract, Signature};
+use andromeda_native::support::{BindingEntry, BindingError, BindingProfile, BindingSpec, LayoutContract, Signature};
 use andromeda_native::{GameId, GenericBuildFingerprint, GenericBuildProfile, TargetIdentity};
 use std::sync::LazyLock;
 
+pub(crate) mod compiled;
+mod families;
+pub(crate) mod recovered33;
+pub use families::{
+  BindingFamilyId, COMPILED_NATIVE_FAMILY, NativeFamily, NativeImplementation, SelectedFamilies, SheetSchemaFamilyId,
+  select_families
+};
 mod reviewed;
+pub(crate) mod sheets;
+
+#[cfg(test)]
+pub(crate) mod fixtures;
 
 pub use reviewed::{REVIEWED_IMAGE_SHA256, reviewed_production_profiles};
+// Compatibility names describe the original compiled source, never the active
+// executable. Runtime selection uses each reviewed build's opaque version.
+pub use compiled::{
+  CALLABLE_BINDING_COUNT, CATALOG, GENERATED_SOURCE_SHA256, IR_SCHEMA, IR_SHA256, PROFILE_MANIFEST_PATH, PROVENANCE,
+  SOURCE_COMMIT, SOURCE_MANIFEST_SHA256, SOURCE_VERSION
+};
+pub use reviewed::REVIEWED_SHEET_SCHEMA;
 
 pub use andromeda_native::support::{BindingId, BindingKind, BindingRoute, CallingConvention, HiddenReturn};
 
 pub const FFXIV_GAME_ID: &str = "game.ffxiv";
 pub const FFXIV_EXE: &str = "ffxiv_dx11.exe";
 pub const FFXIV_ARCHITECTURE: &str = "x86_64-windows";
-pub const SOURCE_COMMIT: &str = "cbc865fb8a24b434db4437daa565e024e4285f7b";
-pub const SOURCE_VERSION: &str = "2026.10.16.0000.0000";
-pub const IR_SCHEMA: u16 = 2;
-pub const IR_SHA256: &str = "f155531ec31eed5df5244ed9f607c857405d688276241ef6d07b2c4d8cebaf1f";
-pub const SOURCE_MANIFEST_SHA256: &str = "884405af626ccfe7f9749ed6dfdcfbb042ebef28024b86306729f4e61caa5581";
-pub const GENERATED_SOURCE_SHA256: &str = "cb49665956596a3a706a10ac12fee7ccea5df63fbe1f883c19ecb43c33065296";
-pub const PROFILE_MANIFEST_PATH: &str = "src/profiles/profile_manifest.json";
-pub const CALLABLE_BINDING_COUNT: usize = 2_831;
 /// Stable logical module identity used by every generated FFXIV route.
 ///
 /// This is deliberately not an OS loader handle.  Handles are process-local
@@ -66,40 +75,71 @@ pub struct CatalogDependency {
   pub sha256: &'static str
 }
 
+/// The generated sheet reader is a separately reviewed compatibility surface.
+///
+/// This identity is intentionally not derived from the executable version or
+/// native binding profile.  Several executable profiles may opt into this
+/// exact compiled reader, while a profile with a different schema must leave
+/// the sheet surface unavailable until a matching reader is compiled and
+/// reviewed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SheetSchemaCompatibility {
+  pub schema_input_manifest_sha256: &'static str,
+  pub marker_revision: &'static str,
+  pub api_major: u16,
+  pub api_minor: u16
+}
+
+impl SheetSchemaCompatibility {
+  pub fn family(self) -> SheetSchemaFamilyId {
+    SheetSchemaFamilyId(self.schema_input_manifest_sha256)
+  }
+
+  /// Compiled reader identity excludes the installation's per-build marker.
+  pub fn uses_compiled_reader(self) -> bool {
+    sheets::SheetImplementation::select(self.schema_input_manifest_sha256).is_some() &&
+      self.api_major == sheets::API_MAJOR &&
+      self.api_minor == sheets::API_MINOR
+  }
+}
+
+/// Immutable promotion evidence paired with one actual canonical route table.
+/// These facts are reviewed against source/artifact hashes before catalog entry;
+/// structural validation alone never grants production authorization.
+#[derive(Debug)]
+pub struct ProfileArtifacts {
+  pub native_family: NativeFamily,
+  pub binding_family: BindingFamilyId,
+  pub provenance: ProfileProvenance,
+  pub catalog: CatalogDependency,
+  pub bindings: &'static BindingProfile,
+  /// Explicit compatibility with compiled field projections, independent of the
+  /// candidate's source commit/IR. A different compiled family is unsupported.
+  pub compiled_native_source_sha256: &'static str
+}
+
 /// One immutable adapter profile.  The canonical generic profile is optional
 /// only for the pinned metadata record: it is not selectable and has no route
 /// or executable-session entry.  An accepted production profile must carry a
 /// validated canonical `BindingProfile`.
 #[derive(Clone, Debug)]
 pub struct BuildProfile {
+  /// Compiled consumer plus executable-owned projection parameters.
+  pub implementation: NativeImplementation,
+  pub artifacts: Option<&'static ProfileArtifacts>,
   pub generic: Option<&'static GenericBuildProfile>,
   pub fingerprint: GenericBuildFingerprint,
   pub provenance: ProfileProvenance,
   pub catalog: CatalogDependency,
   pub projection_contracts: &'static [LayoutContract],
+  /// Complete callable table for this profile, including adapter-owned
+  /// supplements.  `None` means the canonical generated table is sufficient.
+  pub execution_bindings: Option<&'static BindingProfile>,
+  pub sheet_schema: Option<SheetSchemaCompatibility>,
   pub chat: Option<ChatProjection>,
   pub selectable: bool,
   pub test_only: bool
 }
-
-pub const PROVENANCE: ProfileProvenance = ProfileProvenance {
-  source_commit: SOURCE_COMMIT,
-  source_version: SOURCE_VERSION,
-  ir_schema: IR_SCHEMA,
-  ir_sha256: IR_SHA256,
-  source_manifest_sha256: SOURCE_MANIFEST_SHA256,
-  generated_source_sha256: GENERATED_SOURCE_SHA256,
-  profile_manifest_sha256: "2214d3296f0bc1aa9857c2b89e5d1d060e53d8a01e232575c2cda1d6a03106a6"
-};
-
-pub const CATALOG: CatalogDependency = CatalogDependency {
-  path: PROFILE_MANIFEST_PATH,
-  binding_count: CALLABLE_BINDING_COUNT,
-  direct_count: 1_808,
-  virtual_count: 906,
-  static_count: 117,
-  sha256: PROVENANCE.profile_manifest_sha256
-};
 
 pub fn ffxiv_identity(digest: [u8; 32]) -> GenericBuildFingerprint {
   GenericBuildFingerprint {
@@ -110,11 +150,15 @@ pub fn ffxiv_identity(digest: [u8; 32]) -> GenericBuildFingerprint {
 }
 
 pub static PINNED_METADATA_PROFILE: LazyLock<BuildProfile> = LazyLock::new(|| BuildProfile {
+  implementation: NativeImplementation::Pinned,
+  artifacts: None,
   generic: None,
   fingerprint: ffxiv_identity([0; 32]),
   provenance: PROVENANCE,
   catalog: CATALOG,
   projection_contracts: &[],
+  execution_bindings: None,
+  sheet_schema: None,
   chat: Some(canonical_chat_projection()),
   selectable: false,
   test_only: false
@@ -124,6 +168,15 @@ pub static PINNED_METADATA_PROFILE: LazyLock<BuildProfile> = LazyLock::new(|| Bu
 /// profile owns a version `String`. It remains immutable after initialization.
 pub static REVIEWED_PRODUCTION_PROFILES: LazyLock<&'static [BuildProfile]> =
   LazyLock::new(|| reviewed_production_profiles());
+
+/// Test membership by identity, not by a mutable collection of flags.  The
+/// caller may use this only for data-surface authorization; native selection
+/// remains exact fingerprint selection followed by runtime identity checks.
+pub fn is_reviewed_production_profile(profile: &BuildProfile) -> bool {
+  REVIEWED_PRODUCTION_PROFILES
+    .iter()
+    .any(|candidate| std::ptr::eq(candidate, profile))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProfileError {
@@ -163,8 +216,52 @@ impl BuildProfile {
   }
 
   pub fn validate(&self) -> Result<(), ProfileError> {
-    if self.provenance != PROVENANCE || self.catalog != CATALOG || self.catalog.binding_count != CALLABLE_BINDING_COUNT
+    self.implementation.validate()?;
+    // Provenance is validated per record.  Only the generator/source contract
+    // is shared; source_version and manifest identity belong to this profile.
+    // Do not compare the whole record with the original singleton constants.
+    if !valid_hex(self.provenance.source_commit, 40) ||
+      self.provenance.ir_schema != IR_SCHEMA ||
+      !valid_hex(self.provenance.ir_sha256, 64) ||
+      !valid_hex(self.provenance.source_manifest_sha256, 64) ||
+      !valid_hex(self.provenance.generated_source_sha256, 64) ||
+      self.provenance.source_version.is_empty() ||
+      !valid_hex(self.provenance.profile_manifest_sha256, 64) ||
+      self.catalog.path.is_empty() ||
+      self.catalog.sha256 != self.provenance.profile_manifest_sha256 ||
+      self.catalog.binding_count == 0 ||
+      self
+        .catalog
+        .direct_count
+        .checked_add(self.catalog.virtual_count)
+        .and_then(|count| count.checked_add(self.catalog.static_count)) !=
+        Some(self.catalog.binding_count)
     {
+      return Err(ProfileError::InvalidProvenance);
+    }
+    if let Some(artifacts) = self.artifacts {
+      artifacts.native_family.validate_compiled()?;
+      if self.implementation.family() != artifacts.native_family {
+        return Err(ProfileError::SchemaMismatch);
+      }
+      if artifacts.binding_family.manifest_sha256 != self.catalog.sha256 ||
+        artifacts.binding_family.profile_id != artifacts.bindings.profile_id
+      {
+        return Err(ProfileError::InvalidProvenance);
+      }
+      if artifacts.provenance != self.provenance || artifacts.catalog != self.catalog {
+        return Err(ProfileError::InvalidProvenance);
+      }
+      if artifacts.compiled_native_source_sha256 != artifacts.native_family.layout.0 {
+        return Err(ProfileError::SchemaMismatch);
+      }
+      if self
+        .generic
+        .is_none_or(|generic| !std::ptr::eq(artifacts.bindings, generic.bindings))
+      {
+        return Err(ProfileError::InvalidProvenance);
+      }
+    } else if self.implementation != NativeImplementation::Pinned || (self.selectable && !self.test_only) {
       return Err(ProfileError::InvalidProvenance);
     }
     if self.fingerprint.game_id.as_str() != FFXIV_GAME_ID ||
@@ -183,7 +280,7 @@ impl BuildProfile {
         if profile.fingerprint != self.fingerprint {
           return Err(ProfileError::InvalidIdentity);
         }
-        if !self.test_only && profile.opaque_version.as_deref() != Some(SOURCE_VERSION) {
+        if !self.test_only && profile.opaque_version.as_deref().is_none_or(str::is_empty) {
           return Err(ProfileError::InvalidIdentity);
         }
         profile.bindings.validate().map_err(ProfileError::CanonicalBinding)?;
@@ -191,9 +288,37 @@ impl BuildProfile {
         if !self.test_only && module_id != REVIEWED_LOGICAL_MODULE_ID {
           return Err(ProfileError::InvalidIdentity);
         }
+        if !self.test_only && self.catalog.binding_count != profile.bindings.entries.len() {
+          return Err(ProfileError::InvalidProvenance);
+        }
+        if let Some(execution) = self.execution_bindings {
+          execution.validate().map_err(ProfileError::CanonicalBinding)?;
+          if execution.profile_id != profile.bindings.profile_id {
+            return Err(ProfileError::InvalidIdentity);
+          }
+          // A supplement may add entries, never replace/omit the canonical
+          // manifest's route, ABI or layout under the same binding identity.
+          for canonical in profile.bindings.entries {
+            if execution.entry(canonical.id).ok() != Some(canonical) {
+              return Err(ProfileError::ContractMismatch);
+            }
+          }
+          if execution
+            .entries
+            .iter()
+            .any(|entry| entry.route.module_id() != module_id)
+          {
+            return Err(ProfileError::MixedModuleRoutes);
+          }
+        }
       }
       None if self.selectable => return Err(ProfileError::MissingCanonicalBindings),
       None => {}
+    }
+    if let Some(sheet) = self.sheet_schema {
+      if sheet.schema_input_manifest_sha256.is_empty() || sheet.marker_revision.is_empty() || sheet.api_major == 0 {
+        return Err(ProfileError::SchemaMismatch);
+      }
     }
     for layout in self.projection_contracts {
       if layout.schema_id == 0 || layout.pointee_size == 0 || layout.pointee_align == 0 || layout.stride == 0 {
@@ -221,6 +346,10 @@ impl BuildProfile {
     }
     Ok(())
   }
+}
+
+fn valid_hex(value: &str, len: usize) -> bool {
+  value.len() == len && value.bytes().all(|byte| byte.is_ascii_hexdigit()) && value.bytes().any(|byte| byte != b'0')
 }
 
 /// Exact selection delegates identity shape to the generic canonical types and
@@ -367,6 +496,15 @@ mod tests {
     opaque_version: Some("fixture-b".to_owned()),
     bindings: &B_BINDINGS
   });
+  static DUPLICATE_GENERIC: LazyLock<GenericBuildProfile> = LazyLock::new(|| GenericBuildProfile {
+    fingerprint: GenericBuildFingerprint {
+      game_id: GameId::new("game.ffxiv").unwrap(),
+      target: TargetIdentity::new("fixture.exe", "x86_64-windows"),
+      digest: [0x11; 32]
+    },
+    opaque_version: Some("fixture-duplicate".to_owned()),
+    bindings: &B_BINDINGS
+  });
   static TEST_PROJECTIONS: &[LayoutContract] = &[TEST_LAYOUT];
   const A_CHAT_BYTES: [u8; 3] = [0xe8, 0x11, 0x22];
   const B_CHAT_BYTES: [u8; 3] = [0xe8, 0x33, 0x44];
@@ -377,12 +515,20 @@ mod tests {
   // canonical manual specs without adding a production binding entry.
   fn fixture_profile(generic: &'static GenericBuildProfile) -> BuildProfile {
     let second = generic.fingerprint.digest == [0x22; 32];
+    let provenance = ProfileProvenance {
+      source_version: if second { "fixture-b" } else { "fixture-a" },
+      ..PROVENANCE
+    };
     BuildProfile {
+      implementation: NativeImplementation::Pinned,
+      artifacts: None,
       generic: Some(generic),
       fingerprint: generic.fingerprint.clone(),
-      provenance: PROVENANCE,
+      provenance,
       catalog: CATALOG,
       projection_contracts: TEST_PROJECTIONS,
+      execution_bindings: None,
+      sheet_schema: None,
       chat: Some(ChatProjection {
         signature: Signature::new(if second { &B_CHAT_BYTES } else { &A_CHAT_BYTES }, &CHAT_MASK),
         source_member: "fixture.chat"
@@ -394,7 +540,7 @@ mod tests {
 
   #[test]
   fn production_catalog_is_reviewed_and_metadata_is_not_selectable() {
-    assert_eq!(reviewed_production_profiles().len(), 1);
+    assert_eq!(reviewed_production_profiles().len(), 2);
     assert!(!PINNED_METADATA_PROFILE.selectable);
     assert!(PINNED_METADATA_PROFILE.validate().is_ok());
   }
@@ -493,6 +639,36 @@ mod tests {
   }
 
   #[test]
+  fn per_profile_provenance_is_not_a_singleton_and_malformed_records_fail_closed() {
+    let profiles = [fixture_profile(&A_GENERIC), fixture_profile(&B_GENERIC)];
+    assert_ne!(
+      profiles[0].provenance.source_version,
+      profiles[1].provenance.source_version
+    );
+    assert!(profiles[0].validate().is_ok());
+    assert!(profiles[1].validate().is_ok());
+
+    let mut malformed = profiles[1].clone();
+    malformed.provenance.source_commit = "not-reviewed";
+    assert_eq!(malformed.validate(), Err(ProfileError::InvalidProvenance));
+    malformed = profiles[1].clone();
+    malformed.catalog.sha256 = "different-manifest";
+    assert_eq!(malformed.validate(), Err(ProfileError::InvalidProvenance));
+  }
+
+  #[test]
+  fn duplicate_exact_identity_is_ambiguous_even_with_distinct_binding_profiles() {
+    let mut duplicate = fixture_profile(&A_GENERIC);
+    duplicate.generic = Some(&DUPLICATE_GENERIC);
+    duplicate.fingerprint = A_GENERIC.fingerprint.clone();
+    let catalog = [fixture_profile(&A_GENERIC), duplicate];
+    assert!(matches!(
+      select_profile(&catalog, &A_GENERIC.fingerprint),
+      Err(ProfileError::AmbiguousBuild)
+    ));
+  }
+
+  #[test]
   fn canonical_binding_abi_and_schema_breaks_fail_before_invocation() {
     let broken = BindingSpec::new(
       DIRECT_ID,
@@ -533,5 +709,60 @@ mod tests {
       select_profile(&[], &A_GENERIC.fingerprint),
       Err(ProfileError::UnknownBuild)
     ));
+  }
+
+  #[test]
+  fn supplements_extend_but_never_override_canonical_bindings() {
+    fn with_execution(entries: Vec<BindingEntry>, id: u64) -> BuildProfile {
+      let mut profile = fixture_profile(&A_GENERIC);
+      profile.execution_bindings = Some(Box::leak(Box::new(BindingProfile::new(
+        id,
+        Box::leak(entries.into_boxed_slice())
+      ))));
+      profile
+    }
+    let mut extended = A_ENTRIES.to_vec();
+    let mut extra = A_ENTRIES[0];
+    extra.id = BindingId::new("fixture", "Supplement", "extra", "(u32) -> u32");
+    extended.push(extra);
+    assert!(with_execution(extended, A_BINDINGS.profile_id).validate().is_ok());
+    assert_eq!(
+      with_execution(A_ENTRIES[1..].to_vec(), A_BINDINGS.profile_id).validate(),
+      Err(ProfileError::ContractMismatch)
+    );
+    for replacement in [
+      B_ENTRIES[0],
+      BindingEntry {
+        abi: B_ENTRIES[1].abi,
+        ..A_ENTRIES[0]
+      },
+      BindingEntry {
+        layout: LayoutContract::new(9, 32, 8, 32),
+        ..A_ENTRIES[0]
+      }
+    ] {
+      let mut entries = A_ENTRIES.to_vec();
+      entries[0] = replacement;
+      assert_eq!(
+        with_execution(entries, A_BINDINGS.profile_id).validate(),
+        Err(ProfileError::ContractMismatch)
+      );
+    }
+    assert_eq!(
+      with_execution(A_ENTRIES.to_vec(), 999).validate(),
+      Err(ProfileError::InvalidIdentity)
+    );
+    let mut entries = A_ENTRIES.to_vec();
+    let BindingRoute::Direct(mut route) = extra.route else {
+      unreachable!()
+    };
+    route.module_id = 999;
+    extra.route = BindingRoute::Direct(route);
+    entries.push(extra);
+    assert_eq!(
+      with_execution(entries, A_BINDINGS.profile_id).validate(),
+      Err(ProfileError::MixedModuleRoutes)
+    );
+    assert!(reviewed_production_profiles()[0].validate().is_ok());
   }
 }

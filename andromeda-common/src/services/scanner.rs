@@ -13,13 +13,22 @@ use andromeda_abi::{
 };
 use std::sync::Arc;
 
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(super) enum ScanScope {
+  /// An explicitly requested range is strict: every byte must be readable.
+  Range { start_offset: u64, length: u64 },
+  /// Every byte in the retained image, without page-readability filtering.
+  Module,
+  /// The named PE .text section's VirtualAddress and VirtualSize.
+  Text
+}
+
 pub(super) fn scan(
   inner: &Arc<Inner>,
   session_id: u64,
   handle: u64,
   generation: u64,
-  start_offset: u64,
-  length: u64,
+  scope: ScanScope,
   pattern: &[u8],
   mask: &[u8],
   expected_count: u32
@@ -30,8 +39,7 @@ pub(super) fn scan(
     mask.iter().any(|value| *value > 1) ||
     expected_count == 0 ||
     expected_count > 8192 ||
-    length == 0 ||
-    length > MAX_SCAN_RANGE
+    matches!(scope, ScanScope::Range { length, .. } if length == 0 || length > MAX_SCAN_RANGE)
   {
     return Err(ScanError {
       status: AN_STATUS_INVALID_ARGUMENT,
@@ -60,11 +68,22 @@ pub(super) fn scan(
       count: 0
     })?
   };
+  let (start_offset, length) = match scope {
+    ScanScope::Range { start_offset, length } => (start_offset, length),
+    ScanScope::Module => (0, lease.info.size),
+    ScanScope::Text => {
+      let text = lease.text.ok_or(ScanError {
+        status: AN_STATUS_FAULT,
+        count: 0
+      })?;
+      (text.offset, text.length)
+    }
+  };
   let end = start_offset.checked_add(length).ok_or(ScanError {
     status: AN_STATUS_INVALID_ARGUMENT,
     count: 0
   })?;
-  if end > lease.info.size {
+  if length == 0 || length > MAX_SCAN_RANGE || end > lease.info.size {
     return Err(ScanError {
       status: AN_STATUS_INVALID_ARGUMENT,
       count: 0
@@ -90,21 +109,17 @@ pub(super) fn scan(
 fn scan_memory(base: u64, length: u64, pattern: &[u8], mask: &[u8], expected: u32) -> Result<Vec<u64>, ScanError> {
   let search = ScanPattern::new(pattern, mask);
   let mut matches = Vec::new();
-  let mut offset = 0u64;
-  let mut previous_end = base;
+  let mut address = base;
   let mut tail = Vec::new();
-  while offset < length {
-    let chunk_len = (length - offset).min(SCAN_CHUNK as u64) as usize;
+  while address < base + length {
+    let chunk_len = (base + length - address).min(SCAN_CHUNK as u64) as usize;
     let mut bytes = vec![0u8; chunk_len];
-    let (status, actual) = unsafe { transfer(base + offset, bytes.as_mut_ptr(), chunk_len as u64, false) };
+    let (status, actual) = unsafe { transfer(address, bytes.as_mut_ptr(), chunk_len as u64, false) };
     if status != AN_OK || actual != chunk_len as u64 {
       return Err(ScanError {
         status: if actual == 0 { AN_STATUS_FAULT } else { AN_STATUS_PARTIAL },
         count: matches.len() as u32
       });
-    }
-    if base + offset != previous_end {
-      tail.clear();
     }
     let tail_len = tail.len();
     let mut combined = tail;
@@ -113,11 +128,11 @@ fn scan_memory(base: u64, length: u64, pattern: &[u8], mask: &[u8], expected: u3
       let mut next = 0;
       while let Some(index) = search.find(&combined, next) {
         next = index + 1;
-        let address = base + offset - tail_len as u64 + index as u64;
-        if address + pattern.len() as u64 <= base + offset {
+        let found = address - tail_len as u64 + index as u64;
+        if found + pattern.len() as u64 <= address {
           continue;
         }
-        matches.push(address);
+        matches.push(found);
         if matches.len() as u32 > expected {
           return Err(ScanError {
             status: AN_STATUS_AMBIGUOUS,
@@ -128,8 +143,7 @@ fn scan_memory(base: u64, length: u64, pattern: &[u8], mask: &[u8], expected: u3
     }
     let keep = pattern.len().saturating_sub(1).min(combined.len());
     tail = combined[combined.len() - keep..].to_vec();
-    offset += chunk_len as u64;
-    previous_end = base + offset;
+    address += chunk_len as u64;
   }
   match matches.len() as u32 {
     count if count == expected => Ok(matches),

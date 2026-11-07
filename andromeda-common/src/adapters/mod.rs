@@ -140,6 +140,27 @@ pub trait InterfaceProvider: Send + Sync {
   fn resolve(&self, session_context: *mut c_void) -> Result<InterfaceTable, AnStatus>;
 }
 
+/// A host-owned lifecycle attachment for a capability which does not deliver
+/// events.  This is deliberately narrower than [`AdapterEventDrain`]: the
+/// attachment is only bound, activated, closed, and polled for quiescence by
+/// the host.  Implementations must not invoke plugin callbacks or require a
+/// render/game owner thread.  `bind_session` may partially attach resources;
+/// on failure it must make a best-effort local rollback, while the host still
+/// requires a successful close and a quiet result before publishing a session.
+/// Cached calls remain authorized by the provider's own admission gate; this
+/// contract does not add a second session or generation authority.
+pub trait OptionalSessionAttachment: Send + Sync {
+  fn bind_session(&self, id: u64, context: usize) -> Result<(), AnStatus>;
+  fn activate_session(&self, id: u64) -> AnStatus;
+  fn close_session(&self, id: u64) -> Result<(), AnStatus>;
+
+  /// Returns whether callbacks admitted before `close_session` have drained.
+  /// Implementations must not wait for those callbacks here.
+  fn session_quiescent(&self, id: u64) -> bool;
+}
+
+pub type SharedOptionalSessionAttachment = Arc<dyn OptionalSessionAttachment>;
+
 /// A registry publication. `major` belongs to this namespace and is independent
 /// of the base ABI version; namespace validation and compatibility are registry
 /// responsibilities.
@@ -154,6 +175,14 @@ pub trait ActiveAdapter: Send + Sync {
   fn identity(&self) -> &BuildIdentity;
   fn matches_requirement(&self, requirement: &GameRequirement) -> bool;
   fn interfaces(&self) -> Vec<InterfacePublication>;
+
+  /// Returns an optional, no-event capability attachment owned by the host
+  /// session.  The host binds it after mandatory services and before exposing
+  /// the session to plugin code.  Adapters without such a capability return
+  /// `None`.
+  fn optional_attachment(&self) -> Option<SharedOptionalSessionAttachment> {
+    None
+  }
 
   fn event_drain(&self) -> Option<SharedEventDrain> {
     None

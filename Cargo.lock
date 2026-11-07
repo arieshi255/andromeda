@@ -140,6 +140,7 @@ dependencies = [
 name = "andromeda-ffxiv-sdk"
 version = "0.1.0"
 dependencies = [
+ "andromeda-abi",
  "andromeda-ffxiv-api",
 ]
 

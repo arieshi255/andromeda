@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "sourceRevision": "2016.07.05.0000.0001",
+  "semantics": "Physical fields corroborated by independent EXH/EXDF decoding; derived loading_image follows the exact client region switch and filename normalization",
+  "loadingImageEvidenceSha256": "9b2deb42c97f6756c0a32fa82f43b75008324b07c05c706f391d88c3834db865",
+  "sheets": {
+    "ClassJob": {
+      "exhSha256": "07cff907291413280c0f798e2745d4709658a7b9391bb82e58d312c6c1362b50",
+      "fields": {"0": "name", "1": "abbreviation"}
+    },
+    "OnlineStatus": {
+      "exhSha256": "1cb59e96ce04c8ede20dd5d6c698c996575adf71b4f7e64aa8c1d71348da090e",
+      "fields": {"2": "name"}
+    },
+    "PlaceName": {
+      "exhSha256": "7fd5d7d507539442c9b2db108c6066786aebee1509d589000dcc41ecd9adab11",
+      "fields": {"0": "name"}
+    },
+    "TerritoryType": {
+      "exhSha256": "e4bbc9eddd66294f051182db78fcd2a701ac1a658770d65511ae78eb3a1b54e0",
+      "fields": {"0": "name", "3": "region", "5": "place_name", "6": "map"},
+      "projections": [
+        {"path": "loading_image", "sourceOrdinal": 3, "primitive": "U8", "default": 1,
+         "cases": {"22": 2, "23": 3, "24": 4, "25": 5, "26": 6, "497": 7, "498": 8}}
+      ]
+    },
+    "World": {
+      "exhSha256": "313d96079e82f14c8688d365bda1ca011f1e77730534f2d24d6ca249dea1dc78",
+      "fields": {"0": "name", "2": "data_center"}
+    },
+    "WorldDCGroupType": {
+      "exhSha256": "6d4ad7569c587056f279fc12d6ae373a76ce614a67bcedc6836656df414a3006",
+      "fields": {"0": "name"}
+    }
+  }
+}

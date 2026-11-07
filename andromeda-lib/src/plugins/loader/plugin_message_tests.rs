@@ -10,10 +10,10 @@ use super::*;
 use andromeda_abi::plugin_messages::{
   AnPluginMessageV1, AnPluginMessagesV1, PLUGIN_MESSAGES_ABI_MAJOR, PLUGIN_MESSAGES_NAMESPACE
 };
-use andromeda_abi::{AN_OK, AN_STATUS_NOT_FOUND, AN_STATUS_REVOKED, AnStr};
+use andromeda_abi::{AnStr, AN_OK, AN_STATUS_NOT_FOUND, AN_STATUS_REVOKED};
 use andromeda_common::config::AndromedaConfig;
 use std::{fs, mem::size_of, path::PathBuf, ptr, sync::Arc, time::Duration};
-use windows::{Win32::System::LibraryLoader::GetProcAddress, core::PCSTR};
+use windows::{core::PCSTR, Win32::System::LibraryLoader::GetProcAddress};
 
 const FIXTURE_ENV: &str = "ANDROMEDA_PLUGIN_MESSAGES_PLUGIN_DIR";
 const PUBLISHER_ID_ENV: &str = "ANDROMEDA_PLUGIN_MESSAGES_PUBLISHER_ID";
@@ -438,11 +438,9 @@ fn real_normal_stop_retries_after_broker_state_lock_contention() {
   };
   release_lock.send(()).expect("release broker state lock");
   lock_holder.join().expect("broker lock holder");
-  assert!(
-    !draining_session
-      .message_closed
-      .load(std::sync::atomic::Ordering::Acquire)
-  );
+  assert!(!draining_session
+    .message_closed
+    .load(std::sync::atomic::Ordering::Acquire));
 
   draw_lifecycle_frame(&context);
   let (stop_calls, message_closed, stop_count, stop_status) = {

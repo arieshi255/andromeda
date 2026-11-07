@@ -329,7 +329,7 @@ fn opacity(harness: &Harness) -> f32 {
 }
 
 #[test]
-fn splash_fades_in_then_expires_after_ten_idle_seconds_without_leaving_input_regions() {
+fn splash_fades_in_then_expires_after_idle_deadline_without_leaving_input_regions() {
   let _guard = control::test_lock();
   let mut harness = Harness::new();
   let (_, input) = harness.frame(Vec::new());
@@ -341,10 +341,10 @@ fn splash_fades_in_then_expires_after_ten_idle_seconds_without_leaving_input_reg
   harness.time = 1.0;
   harness.frame(Vec::new());
   assert_eq!(opacity(&harness), 1.0);
-  harness.time = 10.15;
+  harness.time = IDLE_SECONDS + 0.15;
   harness.frame(Vec::new());
   assert!(opacity(&harness) > 0.0 && opacity(&harness) < 1.0);
-  harness.time = 10.5;
+  harness.time = IDLE_SECONDS + 0.5;
   let (expired, input) = harness.frame(Vec::new());
   assert!(expired.shapes.is_empty());
   assert!(input.regions.is_empty());
@@ -367,10 +367,10 @@ fn hovering_resets_the_idle_deadline_and_reverses_an_in_progress_fade() {
   harness.frame(Vec::new());
   assert_eq!(opacity(&harness), 1.0, "continued hover outlives the startup deadline");
   harness.frame(vec![Event::PointerMoved(egui::pos2(1200.0, 650.0))]);
-  harness.time = 29.9;
+  harness.time = 20.0 + IDLE_SECONDS - 0.1;
   harness.frame(Vec::new());
   assert_eq!(opacity(&harness), 1.0);
-  harness.time = 30.15;
+  harness.time = 20.0 + IDLE_SECONDS + 0.15;
   harness.frame(Vec::new());
   let fading = opacity(&harness);
   assert!(fading > 0.0 && fading < 1.0);
@@ -380,7 +380,7 @@ fn hovering_resets_the_idle_deadline_and_reverses_an_in_progress_fade() {
   harness.settle(harness.layout().logo.center());
   assert_eq!(opacity(&harness), 1.0);
   harness.frame(vec![Event::PointerMoved(egui::pos2(1200.0, 650.0))]);
-  harness.time += 9.0;
+  harness.time += IDLE_SECONDS - 1.0;
   harness.frame(Vec::new());
   assert_eq!(opacity(&harness), 1.0, "hover started a fresh idle countdown");
   harness.time += 2.0;

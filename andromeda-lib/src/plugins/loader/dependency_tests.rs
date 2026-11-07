@@ -1,4 +1,4 @@
-use super::super::discovery::{PreparedManifest, discover_manifests, preflight_manifests, resolve_binary};
+use super::super::discovery::{discover_manifests, preflight_manifests, resolve_binary, PreparedManifest};
 use super::*;
 use crate::plugins::packages::{ActiveEntry, ActiveMap, InstallReceipt};
 use semver::{Version, VersionReq};
@@ -460,6 +460,7 @@ fn manifest(id: &str, version: Option<&str>, dependencies: &[(&str, &str)]) -> P
     games: None,
     fingerprint: None,
     version: version.map(|value| Version::parse(value).unwrap()),
+    hot_update: false,
     dependencies: dependencies
       .iter()
       .map(|(id, requirement)| (id.to_string(), VersionReq::parse(requirement).unwrap()))
@@ -664,13 +665,11 @@ fn failed_dependency_start_blocks_dependent_entry_and_start() {
     .find(|view| view.id == "a.dependent")
     .unwrap();
   assert_eq!(dependent_view.state, PluginState::Failed);
-  assert!(
-    dependent_view
-      .detail
-      .as_deref()
-      .unwrap_or_default()
-      .contains("dependency z.dependency")
-  );
+  assert!(dependent_view
+    .detail
+    .as_deref()
+    .unwrap_or_default()
+    .contains("dependency z.dependency"));
 }
 
 #[test]
@@ -781,13 +780,11 @@ fn disabling_dependency_stops_dependent_before_its_next_frame() {
 
   assert_eq!(DEPENDENT_FRAMES.load(Ordering::SeqCst), frames_before_disable);
   assert_eq!(lock_manager().plugins["a.dependent"].lifecycle, Lifecycle::Disabled);
-  assert!(
-    lock_manager().plugins["a.dependent"]
-      .detail
-      .as_deref()
-      .unwrap_or_default()
-      .contains("dependency z.dependency")
-  );
+  assert!(lock_manager().plugins["a.dependent"]
+    .detail
+    .as_deref()
+    .unwrap_or_default()
+    .contains("dependency z.dependency"));
 }
 
 #[test]
@@ -809,13 +806,11 @@ fn revoked_dependency_stops_dependent_before_its_next_frame() {
 
   assert_eq!(DEPENDENT_FRAMES.load(Ordering::SeqCst), frames_before_revoke);
   assert_eq!(lock_manager().plugins["a.dependent"].lifecycle, Lifecycle::Disabled);
-  assert!(
-    lock_manager().plugins["a.dependent"]
-      .detail
-      .as_deref()
-      .unwrap_or_default()
-      .contains("dependency z.dependency")
-  );
+  assert!(lock_manager().plugins["a.dependent"]
+    .detail
+    .as_deref()
+    .unwrap_or_default()
+    .contains("dependency z.dependency"));
 }
 
 #[test]
@@ -830,18 +825,14 @@ fn pending_dependency_defers_dependent_without_marking_it_failed() {
   activate_candidate(dependent);
 
   assert_eq!(DEPENDENT_ENTRY_ORDER.load(Ordering::SeqCst), 0);
-  assert!(
-    lock_manager()
-      .pending
-      .iter()
-      .any(|candidate| candidate.manifest.id == "a.dependent")
-  );
+  assert!(lock_manager()
+    .pending
+    .iter()
+    .any(|candidate| candidate.manifest.id == "a.dependent"));
   assert!(!lock_manager().blocked_plugins.contains_key("a.dependent"));
-  assert!(
-    !installed_plugins()
-      .into_iter()
-      .any(|view| view.id == "a.dependent" && view.state.needs_attention())
-  );
+  assert!(!installed_plugins()
+    .into_iter()
+    .any(|view| view.id == "a.dependent" && view.state.needs_attention()));
 }
 
 fn write_test_pe(path: &Path) {
@@ -938,16 +929,12 @@ fn managed_discovery_uses_only_active_version_and_selected_version_root() {
   let logo = super::super::presentation::load_logo(&managed.root, managed.manifest.as_ref().unwrap().logo.as_deref())
     .expect("selected version directory roots nested logo");
   assert_eq!(logo.size, [2, 1]);
-  assert!(
-    !inputs
-      .iter()
-      .any(|input| input.path.to_string_lossy().contains("2.0.0"))
-  );
-  assert!(
-    !inputs
-      .iter()
-      .any(|input| input.path.to_string_lossy().contains(".staging"))
-  );
+  assert!(!inputs
+    .iter()
+    .any(|input| input.path.to_string_lossy().contains("2.0.0")));
+  assert!(!inputs
+    .iter()
+    .any(|input| input.path.to_string_lossy().contains(".staging")));
   fs::remove_dir_all(root).unwrap();
 }
 
@@ -1021,6 +1008,13 @@ fn malformed_active_selection_blocks_legacy_before_native_load() {
     .find(|view| view.id == "legacy.duplicate")
     .expect("blocked legacy inventory row");
   assert_eq!(legacy_view.state, PluginState::Failed);
+  assert_eq!(installed_plugins().len(), 1, "discovery errors are not plugins");
+  assert!(super::super::catalog::discovery_error()
+    .unwrap()
+    .contains("active selection JSON"));
+  fs::write(root.join("active.json"), b"{}").unwrap();
+  discover_manifests(&root);
+  assert!(super::super::catalog::discovery_error().is_none());
   fs::remove_dir_all(root).unwrap();
 }
 
@@ -1048,6 +1042,8 @@ fn unreadable_active_selection_blocks_legacy_before_native_load() {
     .find(|view| view.id == "legacy.unreadable")
     .expect("blocked legacy inventory row");
   assert_eq!(legacy_view.state, PluginState::Failed);
+  assert_eq!(installed_plugins().len(), 1, "discovery errors are not plugins");
+  assert!(super::super::catalog::discovery_error().is_some());
   fs::remove_dir_all(root).unwrap();
 }
 
@@ -1074,4 +1070,44 @@ fn absent_and_valid_empty_active_selection_keep_legacy_compatibility() {
   assert!(empty_blocked.is_empty());
   assert!(empty.iter().any(|input| !input.managed && input.manifest.is_ok()));
   fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "read-only discovery in the installed Proton profile; no native plugin loading"]
+fn proton_profile_discovers_installed_plugins_without_synthetic_entries() {
+  use std::os::windows::ffi::OsStrExt;
+  #[link(name = "kernel32")]
+  unsafe extern "system" {
+    fn GetFileAttributesW(path: *const u16) -> u32;
+  }
+  let _lock = TEST_LOCK.lock().unwrap();
+  reset_test_state();
+  NATIVE_LOAD_ATTEMPTS.store(0, Ordering::SeqCst);
+  let profile = PathBuf::from(std::env::var("ANDROMEDA_PROTON_PROFILE").expect("installed steamuser alias"));
+  // Use the path-based query that rejected this alias in production. Wine's
+  // handle-based Rust metadata can describe its resolved target instead.
+  let wide = profile.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();
+  let attributes = unsafe { GetFileAttributesW(wide.as_ptr()) };
+  assert_ne!(attributes, u32::MAX, "profile attributes must be available");
+  assert_ne!(
+    attributes & 0x400,
+    0,
+    "profile must be a reparse point: {attributes:#x}"
+  );
+  let root = profile.join("AppData/Roaming/Andromeda/plugins");
+  let (inputs, blocked) = discover_manifests(&root);
+  assert!(blocked.is_empty(), "profile aliases must not block local plugins");
+  assert!(super::super::catalog::discovery_error().is_none());
+  assert!(inputs.iter().any(|input| {
+    input
+      .manifest
+      .as_ref()
+      .is_ok_and(|manifest| manifest.id == "andromeda.richpresence")
+  }));
+  assert!(
+    installed_plugins().is_empty(),
+    "discovery creates no synthetic plugin rows"
+  );
+  assert_eq!(NATIVE_LOAD_ATTEMPTS.load(Ordering::SeqCst), 0);
+  println!("PROTON_PROFILE_DISCOVERY_BODY_DONE richpresence=discovered blocked=0 synthetic_plugins=0 native_loads=0");
 }

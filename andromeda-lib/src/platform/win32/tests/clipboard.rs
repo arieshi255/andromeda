@@ -33,13 +33,16 @@ fn keyboard_paste_copy_cut_become_egui_events() {
   let _guard = test_lock();
   let hwnd = test_binding_hwnd();
   set_capture(true);
-  assert!(unsafe { clipboard_write(HWND(std::ptr::null_mut()), "paste ✓") });
-  record_message(hwnd, WM_KEYDOWN, 0x11, 0);
-  record_message(hwnd, WM_KEYDOWN, VK_V as usize, 0);
-  record_message(hwnd, WM_KEYDOWN, VK_C as usize, 0);
-  record_message(hwnd, WM_KEYDOWN, VK_X as usize, 0);
-  record_message(hwnd, WM_KEYUP, 0x11, 0);
-  let input = take_input(hwnd);
+  // The Unicode round-trip test covers the OS clipboard. Keep the key-routing
+  // fixture independent of other processes changing Wine's clipboard.
+  let input = with_test_clipboard("paste ✓", || {
+    record_message(hwnd, WM_KEYDOWN, 0x11, 0);
+    record_message(hwnd, WM_KEYDOWN, VK_V as usize, 0);
+    record_message(hwnd, WM_KEYDOWN, VK_C as usize, 0);
+    record_message(hwnd, WM_KEYDOWN, VK_X as usize, 0);
+    record_message(hwnd, WM_KEYUP, 0x11, 0);
+    take_input(hwnd)
+  });
   assert!(
     input
       .events

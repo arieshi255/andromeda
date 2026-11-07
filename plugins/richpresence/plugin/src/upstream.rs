@@ -293,7 +293,8 @@ pub(super) fn run(
           }
           if let Some(metadata) = data.as_deref_mut() {
             match mapping::map_upstream_state(&owned.value, metadata, owned.captured_at) {
-              Ok(snapshot) => {
+              Ok(mapped) => {
+                let snapshot = mapped.snapshot;
                 let disk_unchanged = path.as_deref().and_then(file_stamp) == stamp;
                 if mailbox.stopped.load(Ordering::Acquire) ||
                   !disk_unchanged ||
@@ -307,7 +308,20 @@ pub(super) fn run(
                 // Explicit stop/config/lifecycle checks and transport admission
                 // remain authoritative publication fences.
                 let policy = policy_with_optional_fields_omitted(&config, &snapshot);
-                match runtime.reducer.reduce_upstream(&policy, &snapshot, unix_seconds()) {
+                let decision = if mapped.territory_available {
+                  runtime.reducer.reduce_upstream(&policy, &snapshot, unix_seconds())
+                } else {
+                  // Still evaluate AFK/cutscene hiding, but do not commit a
+                  // transient empty destination or its zone/timestamp changes.
+                  runtime
+                    .reducer
+                    .clone()
+                    .reduce_upstream(&policy, &snapshot, unix_seconds())
+                };
+                match decision {
+                  Policy::Activity(_) if !mapped.territory_available => {
+                    status = "upstream: territory unavailable; last presence unchanged".to_owned();
+                  }
                   Policy::Activity(mut activity) => {
                     if let Some(assets) = activity.assets.as_mut() {
                       if let Some(key) = &config.assets.large_image {

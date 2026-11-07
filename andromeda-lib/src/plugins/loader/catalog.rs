@@ -12,6 +12,11 @@ pub fn installed_plugins() -> Vec<PluginView> {
   views
 }
 
+/// Directory/selection failures describe discovery, not an installed plugin.
+pub(crate) fn discovery_error() -> Option<String> {
+  lock_manager().discovery_error.clone()
+}
+
 pub(super) fn add_inventory(key: String, view: PluginView) {
   lock_manager().inventory.insert(key, view);
 }
@@ -106,12 +111,22 @@ pub(super) fn apply_pending_render_owner_changes() -> bool {
 }
 
 fn rebind_lifecycle_owner(previous: ThreadId, replacement: ThreadId) -> andromeda_abi::AnStatus {
-  let lifecycle_is_in_use = lock_manager().plugins.values().any(|record| {
-    matches!(
-      record.lifecycle,
-      Lifecycle::Active | Lifecycle::Negotiated | Lifecycle::Draining
-    ) && (record.session.lifecycle_interest() || record.session.event_drain.is_some())
-  });
+  let lifecycle_is_in_use = {
+    let manager = lock_manager();
+    manager.plugins.values().any(|record| {
+      matches!(
+        record.lifecycle,
+        Lifecycle::Active | Lifecycle::Negotiated | Lifecycle::Draining
+      ) && (record.session.lifecycle_interest() || record.session.event_drain.is_some())
+    }) || manager.hot_updates.values().any(|transition| {
+      transition.old.as_ref().is_some_and(|record| {
+        matches!(
+          record.lifecycle,
+          Lifecycle::Active | Lifecycle::Negotiated | Lifecycle::Draining
+        ) && (record.session.lifecycle_interest() || record.session.event_drain.is_some())
+      })
+    })
+  };
   if !lifecycle_is_in_use {
     return andromeda_abi::AN_OK;
   }
@@ -180,6 +195,19 @@ pub(super) fn complete_render_owner_change(previous: ThreadId, replacement: Thre
           // and invoke stop exactly once on the replacement owner.
           resident_sessions.push(record.session.clone());
           resident_ids.insert(record.session.id);
+        }
+      }
+      for transition in manager.hot_updates.values() {
+        if let Some(record) = &transition.old {
+          if !record.session.is_revoked() &&
+            matches!(
+              record.lifecycle,
+              Lifecycle::Active | Lifecycle::Negotiated | Lifecycle::Draining
+            )
+          {
+            resident_ids.insert(record.session.id);
+            resident_sessions.push(record.session.clone());
+          }
         }
       }
       let sessions = lock_sessions();

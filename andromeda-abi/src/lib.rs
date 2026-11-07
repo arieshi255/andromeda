@@ -488,6 +488,13 @@ mod tests {
 
   #[test]
   fn layout_is_natural_x64_c_layout() {
+    println!(
+      "RUST_ABI_LAYOUT_BODY_DONE os={} arch={} AnUiV1.size={} input_text.offset={}",
+      std::env::consts::OS,
+      std::env::consts::ARCH,
+      size_of::<AnUiV1>(),
+      offset_of!(AnUiV1, input_text)
+    );
     assert_eq!(size_of::<AnHeader>(), 12);
     assert_eq!(align_of::<AnHeader>(), 4);
     assert_eq!(size_of::<AnStr>(), 16);

@@ -6,35 +6,42 @@
 
 use ironworks::file::exh::{ColumnDefinition, ColumnKind, ExcelHeader, SheetKind};
 
+use crate::sheet_families::SheetFamily;
 use crate::sheet_schema::{self, PrimitiveFamily, SheetFieldDescriptor};
 
 /// The generated catalog identity used by the data-local admission record.
 pub(crate) const GENERATED_SCHEMA_INPUT_MANIFEST_SHA256: &str = sheet_schema::INPUT_MANIFEST_SHA256;
 
+#[cfg(test)]
 pub(crate) fn validate_sheet(sheet: &str, header: &ExcelHeader) -> Result<(), String> {
-  validate_manifest_binding()?;
+  validate_sheet_for(SheetFamily::Pinned, sheet, header)
+}
+
+pub(crate) fn validate_sheet_for(family: SheetFamily, sheet: &str, header: &ExcelHeader) -> Result<(), String> {
+  if family == SheetFamily::Pinned {
+    validate_manifest_binding()?;
+  }
+  family.validate_physical(sheet, header)?;
 
   let columns = header.columns();
   let mut descriptors: Vec<Option<&SheetFieldDescriptor>> = vec![None; columns.len()];
   let mut descriptor_count = 0usize;
-  for shard in sheet_schema::DESCRIPTOR_SHARDS {
-    for descriptor in shard.iter().filter(|descriptor| descriptor.sheet == sheet) {
-      let ordinal = usize::try_from(descriptor.ordinal).map_err(|_| "descriptor ordinal overflow".to_owned())?;
-      let Some(slot) = descriptors.get_mut(ordinal) else {
-        return Err(format!(
-          "{sheet}: schema incompatible: descriptor ordinal {ordinal} exceeds EXH column count {}",
-          columns.len()
-        ));
-      };
-      if slot.replace(descriptor).is_some() {
-        return Err(format!(
-          "{sheet}: schema incompatible: duplicate generated descriptor ordinal {ordinal}"
-        ));
-      }
-      descriptor_count = descriptor_count
-        .checked_add(1)
-        .ok_or_else(|| "descriptor count overflow".to_owned())?;
+  for descriptor in family.descriptors().filter(|descriptor| descriptor.sheet == sheet) {
+    let ordinal = usize::try_from(descriptor.ordinal).map_err(|_| "descriptor ordinal overflow".to_owned())?;
+    let Some(slot) = descriptors.get_mut(ordinal) else {
+      return Err(format!(
+        "{sheet}: schema incompatible: descriptor ordinal {ordinal} exceeds EXH column count {}",
+        columns.len()
+      ));
+    };
+    if slot.replace(descriptor).is_some() {
+      return Err(format!(
+        "{sheet}: schema incompatible: duplicate generated descriptor ordinal {ordinal}"
+      ));
     }
+    descriptor_count = descriptor_count
+      .checked_add(1)
+      .ok_or_else(|| "descriptor count overflow".to_owned())?;
   }
 
   if descriptor_count == 0 {

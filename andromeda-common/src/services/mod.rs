@@ -5,7 +5,7 @@
 //! Retained module leases also keep the exact native module path captured
 //! during identity inspection for adapter-local process-tied discovery.
 
-use andromeda_abi::{AN_STATUS_NOT_READY, AnMemoryRegionV1, AnModuleV1, AnStatus};
+use andromeda_abi::{AN_STATUS_FAULT, AN_STATUS_NOT_READY, AnMemoryRegionV1, AnModuleV1, AnStatus};
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 
@@ -29,6 +29,8 @@ mod pe;
 mod scan_pattern;
 mod scanner;
 mod state;
+#[cfg(test)]
+mod text_scan_tests;
 pub mod virtual_tables;
 
 const ABI_MAJOR: u32 = 1;
@@ -122,8 +124,7 @@ impl CommonServices {
       session_id,
       handle,
       generation,
-      start_offset,
-      length,
+      scanner::ScanScope::Range { start_offset, length },
       pattern,
       mask,
       expected_count
@@ -134,13 +135,66 @@ impl CommonServices {
     modules::revoke_session(&self.inner, session_id);
   }
 
+  /// Scan the retained image's named PE .text section (VirtualSize). The range
+  /// is strict: unreadable bytes fail the scan; no regions are skipped or made
+  /// readable. Module ownership, budgets and expected-count semantics match scan.
+  pub fn scan_text(
+    &self,
+    session_id: u64,
+    handle: u64,
+    generation: u64,
+    pattern: &[u8],
+    mask: &[u8],
+    expected_count: u32
+  ) -> Result<Vec<u64>, ScanError> {
+    scanner::scan(
+      &self.inner,
+      session_id,
+      handle,
+      generation,
+      scanner::ScanScope::Text,
+      pattern,
+      mask,
+      expected_count
+    )
+  }
+
+  /// Close this session's generic callback admission without waiting for
+  /// already-admitted work.  Creating the gate here is intentional: a
+  /// session which never used a generic service must still have a closed,
+  /// observable barrier before plugin stop begins.
+  pub fn close_session_admission(&self, session_id: u64) -> Result<(), AnStatus> {
+    let mut state = self.inner.state.try_lock().map_err(|error| match error {
+      std::sync::TryLockError::WouldBlock => AN_STATUS_NOT_READY,
+      std::sync::TryLockError::Poisoned(_) => AN_STATUS_FAULT
+    })?;
+    state.session_gates.entry(session_id).or_default().close();
+    Ok(())
+  }
+
+  /// Poll-only session quiescence for the generic callback barrier.  A gate
+  /// which is absent, open, or backed by a poisoned state lock is not
+  /// quiescent; callers must fail closed and retry later rather than wait.
+  pub fn session_quiescent(&self, session_id: u64) -> bool {
+    let Ok(state) = self.inner.state.try_lock() else {
+      return false;
+    };
+    state
+      .session_gates
+      .get(&session_id)
+      .is_some_and(|gate| gate.is_closed() && gate.is_quiescent())
+  }
+
   /// Atomically joins a validated host session to the revocation gate used by
   /// native callbacks.  The lock is released before the atomic admission, so
   /// revocation and callbacks never wait on one another and an already
   /// admitted callback retains its owner until return.
-  pub(crate) fn admit_session(&self, session_id: u64) -> Result<andromeda_native::support::AdmissionGuard, AnStatus> {
+  pub fn admit_session(&self, session_id: u64) -> Result<andromeda_native::support::AdmissionGuard, AnStatus> {
     let gate = {
-      let mut state = self.inner.state.lock().map_err(|_| AN_STATUS_NOT_READY)?;
+      let mut state = self.inner.state.try_lock().map_err(|error| match error {
+        std::sync::TryLockError::WouldBlock => AN_STATUS_NOT_READY,
+        std::sync::TryLockError::Poisoned(_) => AN_STATUS_FAULT
+      })?;
       if state.revoked.contains(&session_id) {
         return Err(andromeda_abi::AN_STATUS_REVOKED);
       }
@@ -169,3 +223,51 @@ impl Default for CommonServices {
 #[cfg(test)]
 #[path = "native_tests.rs"]
 mod native_tests;
+
+#[cfg(test)]
+mod admission_tests {
+  use super::*;
+
+  #[test]
+  fn contended_close_and_poll_return_without_waiting_and_poison_is_fault() {
+    let services = CommonServices::new();
+    let held = services.inner.state.lock().unwrap();
+    assert_eq!(services.close_session_admission(43), Err(AN_STATUS_NOT_READY));
+    assert!(!services.session_quiescent(43));
+    assert!(matches!(services.admit_session(43), Err(AN_STATUS_NOT_READY)));
+    drop(held);
+    services.close_session_admission(43).unwrap();
+    assert!(services.session_quiescent(43));
+    let copy = services.clone();
+    assert!(
+      std::thread::spawn(move || {
+        let _held = copy.inner.state.lock().unwrap();
+        panic!("fixture state poison");
+      })
+      .join()
+      .is_err()
+    );
+    assert_eq!(services.close_session_admission(43), Err(AN_STATUS_FAULT));
+    assert!(!services.session_quiescent(43));
+    println!("SESSION_ADMISSION_BODY_DONE contention=pending poison=fault poll=nonblocking");
+  }
+
+  #[test]
+  fn close_creates_a_closed_gate_and_quiescence_is_poll_only() {
+    let services = CommonServices::new();
+    assert!(!services.session_quiescent(41), "an absent gate must fail closed");
+    services.close_session_admission(41).expect("close admission");
+    assert!(services.session_quiescent(41));
+    assert!(services.admit_session(41).is_err());
+  }
+
+  #[test]
+  fn quiescence_waits_for_an_admitted_guard_without_waiting() {
+    let services = CommonServices::new();
+    let guard = services.admit_session(42).expect("admit session");
+    services.close_session_admission(42).expect("close admission");
+    assert!(!services.session_quiescent(42));
+    drop(guard);
+    assert!(services.session_quiescent(42));
+  }
+}

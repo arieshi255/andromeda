@@ -59,7 +59,7 @@ pub(crate) struct UiFrameState {
 impl UiFrameState {
   pub(crate) fn new() -> Self {
     let egui = Context::default();
-    theme::install_fonts(&egui);
+    theme::install(&egui);
     egui.options_mut(|options| options.max_passes = NonZeroUsize::new(1).unwrap());
     Self {
       egui,

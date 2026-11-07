@@ -207,7 +207,7 @@ impl Lifecycle {
     self.initialization.deactivate();
     self.group.cancel();
     if let Some(h) = self.refresh.get() {
-      let _ = h.teardown();
+      h.cancel();
     }
   }
   pub fn install_initialization(&self) -> Result<(), String> {

@@ -1,0 +1,18 @@
+#![allow(
+  non_camel_case_types,
+  non_snake_case,
+  non_upper_case_globals,
+  dead_code,
+  unsafe_op_in_unsafe_fn,
+  unused_attributes
+)]
+include!("bit_field_attribute.rs");
+include!("fixed_size_array_attribute.rs");
+include!("generate_interop_attribute.rs");
+include!("generate_string_overloads_attribute.rs");
+include!("inherits_attribute.rs");
+include!("member_function_attribute.rs");
+include!("static_address_attribute.rs");
+include!("string_ignore_attribute.rs");
+include!("virtual_function_attribute.rs");
+include!("virtual_table_attribute.rs");

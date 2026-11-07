@@ -901,7 +901,10 @@ fn real_candidate_print_message_detour_publishes_owned_raw_event() {
   let original: Binding_bbac454dc957Fn = unsafe { std::mem::transmute(address as usize) };
   let _ = min_hook_rs::initialize();
   // The hook must be installed before invoking the generated candidate target.
-  assert!(incoming_chat::try_install(Ok(target), service.clone(), group).unwrap());
+  assert_eq!(
+    incoming_chat::try_install(crate::registry::TargetResolution::Ready(target), service.clone(), group),
+    incoming_chat::InstallOutcome::Installed
+  );
   interface.mark_installed();
   let result = unsafe {
     original(

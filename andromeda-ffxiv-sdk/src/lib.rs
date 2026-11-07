@@ -13,5 +13,9 @@ pub use andromeda_ffxiv_api::native::{
   NativeAddress, SOURCE_ASSEMBLY_VERSION, SOURCE_BUILD, SOURCE_COMMIT, SOURCE_REPOSITORY
 };
 
+/// Schema-independent helpers for safely decoding bounded data returned by
+/// native capabilities.
+pub mod safety;
+
 #[cfg(test)]
 mod tests;

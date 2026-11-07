@@ -10,7 +10,7 @@ use andromeda_abi::{
 };
 use andromeda_common::adapters::{
   ActiveAdapter, AdapterFactory, AdapterServices, BuildIdentity, GameId, GameRequirement, InterfaceProvider,
-  InterfaceTable, ProbeResult, ProcessObservation, SessionAccess
+  InterfaceTable, ProbeResult, ProcessObservation, SessionAccess, SharedOptionalSessionAttachment
 };
 use andromeda_common::lifecycle::LifecycleRuntime;
 
@@ -24,7 +24,21 @@ struct InterfaceKey {
 
 #[derive(Clone)]
 struct Published {
-  provider: Arc<dyn InterfaceProvider>
+  provider: Arc<dyn InterfaceProvider>,
+  // Lifetime/provenance only. Provider/session gates remain the only admission
+  // authority; generation and module leases remain reachable through the owner.
+  owner: Option<Arc<dyn ActiveAdapter>>,
+  identity: Option<BuildIdentity>
+}
+
+impl Published {
+  fn common(provider: Arc<dyn InterfaceProvider>) -> Self {
+    Self {
+      provider,
+      owner: None,
+      identity: None
+    }
+  }
 }
 
 #[derive(Clone)]
@@ -170,9 +184,9 @@ impl AdapterRegistry {
   }
 
   fn publish(&self, adapter: Arc<dyn ActiveAdapter>) -> Result<(), String> {
-    let adapter_id = adapter_identity(&adapter)
-      .map_err(|()| "selected adapter panicked while publishing its identity".to_string())?
-      .game_id;
+    let identity =
+      adapter_identity(&adapter).map_err(|()| "selected adapter panicked while publishing its identity".to_string())?;
+    let adapter_id = &identity.game_id;
     let publications = catch_unwind(AssertUnwindSafe(|| adapter.interfaces()))
       .map_err(|_| "selected adapter panicked while publishing interfaces".to_string())?;
     let returned = publications
@@ -197,7 +211,9 @@ impl AdapterRegistry {
       additions.insert(
         key,
         Published {
-          provider: provider.clone()
+          provider: provider.clone(),
+          owner: Some(adapter.clone()),
+          identity: Some(identity.clone())
         }
       );
     }
@@ -225,12 +241,7 @@ impl AdapterRegistry {
           key.namespace, key.major
         ));
       }
-      merged.insert(
-        key.clone(),
-        Published {
-          provider: publication.provider.clone()
-        }
-      );
+      merged.insert(key.clone(), publication.clone());
     }
     state.interfaces = merged;
     state.selected = Some(adapter);
@@ -285,25 +296,34 @@ impl AdapterRegistry {
     if name == "ui.immediate" && crate::plugins::lifecycle_event_active() {
       return Err(andromeda_abi::AN_STATUS_NOT_READY);
     }
-    let provider = {
+    let publication = {
       let state = self.state.lock().map_err(|_| andromeda_abi::AN_STATUS_NOT_READY)?;
       if let Some(publication) = state.interfaces.get(&InterfaceKey {
         namespace: name.to_string(),
         major: requested_major
       }) {
-        publication.provider.clone()
+        publication.clone()
       } else if state.interfaces.keys().any(|key| key.namespace == name) {
         return Err(AN_STATUS_VERSION);
       } else {
         return Err(AN_STATUS_NOT_FOUND);
       }
     };
-    let table = match catch_unwind(AssertUnwindSafe(|| provider.resolve(context))) {
+    // Keep the publication's adapter owner alive across a lookup racing
+    // withdrawal. The immutable identity is diagnostic, never authorization.
+    let _owner = &publication.owner;
+    let table = match catch_unwind(AssertUnwindSafe(|| publication.provider.resolve(context))) {
       Ok(Ok(table)) => table,
       Ok(Err(status)) if status == andromeda_abi::AN_STATUS_VERSION => return Err(AN_STATUS_VERSION),
       Ok(Err(andromeda_abi::AN_STATUS_INVALID_ARGUMENT)) => return Err(AN_STATUS_VERSION),
       Ok(Err(andromeda_abi::AN_STATUS_REVOKED)) => return Err(andromeda_abi::AN_STATUS_REVOKED),
-      Ok(Err(_)) | Err(_) => return Err(AN_STATUS_NOT_FOUND)
+      Ok(Err(_)) | Err(_) => {
+        log::debug!(
+          "capability {name}/{requested_major} unavailable; selected identity={:?}",
+          publication.identity
+        );
+        return Err(AN_STATUS_NOT_FOUND);
+      }
     };
     let header = table.header();
     if header.major != requested_major || header.struct_size < min_size || header.minor < min_minor {
@@ -336,6 +356,16 @@ impl AdapterRegistry {
 
   fn selected(&self) -> Option<Arc<dyn ActiveAdapter>> {
     self.state.lock().ok().and_then(|state| state.selected.clone())
+  }
+
+  fn optional_attachment(&self) -> Option<SharedOptionalSessionAttachment> {
+    // Clone the adapter while holding the registry lock, then call the
+    // adapter accessor after the lock has been released.  The accessor is a
+    // retained owner snapshot, not a provider lifecycle call.
+    let adapter = self.selected()?;
+    catch_unwind(AssertUnwindSafe(|| adapter.optional_attachment()))
+      .ok()
+      .flatten()
   }
 
   fn install_selected_hooks_inner(&self) -> Result<(), AnStatus> {
@@ -437,9 +467,7 @@ fn common_publications(sessions: Arc<dyn SessionRuntimeAccess>) -> HashMap<Inter
         namespace: publication.namespace,
         major: publication.major
       },
-      Published {
-        provider: publication.provider
-      }
+      Published::common(publication.provider)
     );
   }
   let publication = crate::plugins::ui_actions_interface_publication();
@@ -448,68 +476,56 @@ fn common_publications(sessions: Arc<dyn SessionRuntimeAccess>) -> HashMap<Inter
       namespace: publication.namespace,
       major: publication.major
     },
-    Published {
-      provider: publication.provider
-    }
+    Published::common(publication.provider)
   );
   common.insert(
     InterfaceKey {
       namespace: "common.runtime".to_string(),
       major: ABI_MAJOR
     },
-    Published {
-      provider: Arc::new(RuntimeProvider {
-        sessions: sessions.clone()
-      })
-    }
+    Published::common(Arc::new(RuntimeProvider {
+      sessions: sessions.clone()
+    }))
   );
   common.insert(
     InterfaceKey {
       namespace: "common.memory".to_string(),
       major: ABI_MAJOR
     },
-    Published {
-      provider: Arc::new(StaticProvider {
-        sessions: common_sessions.clone(),
-        pointer: (&crate::plugins::common_api::MEMORY_TABLE as *const AnMemoryV1) as usize
-      })
-    }
+    Published::common(Arc::new(StaticProvider {
+      sessions: common_sessions.clone(),
+      pointer: (&crate::plugins::common_api::MEMORY_TABLE as *const AnMemoryV1) as usize
+    }))
   );
   common.insert(
     InterfaceKey {
       namespace: "common.scan".to_string(),
       major: ABI_MAJOR
     },
-    Published {
-      provider: Arc::new(StaticProvider {
-        sessions: common_sessions.clone(),
-        pointer: (&crate::plugins::common_api::SCAN_TABLE as *const AnScanV1) as usize
-      })
-    }
+    Published::common(Arc::new(StaticProvider {
+      sessions: common_sessions.clone(),
+      pointer: (&crate::plugins::common_api::SCAN_TABLE as *const AnScanV1) as usize
+    }))
   );
   common.insert(
     InterfaceKey {
       namespace: "common.lifecycle".to_string(),
       major: andromeda_abi::lifecycle::LIFECYCLE_ABI_MAJOR
     },
-    Published {
-      provider: Arc::new(StaticProvider {
-        sessions: common_sessions.clone(),
-        pointer: LifecycleRuntime::new().bridge().table() as *const _ as usize
-      })
-    }
+    Published::common(Arc::new(StaticProvider {
+      sessions: common_sessions.clone(),
+      pointer: LifecycleRuntime::new().bridge().table() as *const _ as usize
+    }))
   );
   common.insert(
     InterfaceKey {
       namespace: "ui.immediate".to_string(),
       major: ABI_MAJOR
     },
-    Published {
-      provider: Arc::new(StaticProvider {
-        sessions: common_sessions,
-        pointer: (&crate::ui::plugin_api::TABLE as *const AnUiV1) as usize
-      })
-    }
+    Published::common(Arc::new(StaticProvider {
+      sessions: common_sessions,
+      pointer: (&crate::ui::plugin_api::TABLE as *const AnUiV1) as usize
+    }))
   );
   common
 }
@@ -603,6 +619,10 @@ pub(crate) fn event_drain() -> Option<andromeda_common::adapters::SharedEventDra
     .get()
     .and_then(|registry| registry.selected())
     .and_then(|adapter| adapter.event_drain())
+}
+
+pub(crate) fn optional_attachment() -> Option<SharedOptionalSessionAttachment> {
+  GLOBAL.get().and_then(|registry| registry.optional_attachment())
 }
 
 pub(crate) fn matches_requirements(fingerprint: Option<&str>, requirements: Option<&[GameRequirement]>) -> bool {

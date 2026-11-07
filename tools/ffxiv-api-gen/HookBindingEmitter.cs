@@ -11,7 +11,7 @@ namespace Andromeda.FfxivApiGen;
 /// deliberately separate from the C transport: hook targets use the exact raw
 /// Win64 ABI extracted from the existing generated wrapper source and never
 /// expose the wrapper's fallible Result return type.
-internal static class HookBindingEmitter
+internal static partial class HookBindingEmitter
 {
     private const string WindowsCfg = "#[cfg(all(target_arch = \"x86_64\", target_os = \"windows\"))]";
 
@@ -132,7 +132,7 @@ internal static class HookBindingEmitter
     /// Candidate-only hook associations. This intentionally does not touch the
     /// frozen hook tree or its count guards; the returned source is written only
     /// below the isolated candidate metadata output root.
-    internal static string EmitCandidateOnly(IReadOnlyList<CandidateBindingRecord> records)
+    internal static string EmitCandidateOnly(IReadOnlyList<CandidateBindingRecord> records, string metadataModule = "candidate_metadata")
     {
         var builder = new StringBuilder("//! Isolated candidate hook associations; not registered in the frozen profile.\n#![allow(non_camel_case_types, dead_code)]\n\n");
         foreach (CandidateBindingRecord record in records.Where(record => record.BindingKind != "static-address"))
@@ -141,7 +141,7 @@ internal static class HookBindingEmitter
             string parameters = string.Join(", ", new[] { "*mut " + record.OwnerRustPath }.Concat(record.Abi.Arguments.Select(CandidateCarrier)));
             string raw = $"unsafe extern \"win64\" fn({parameters}) -> {CandidateResult(record.Abi.Result)}";
             builder.AppendLine($"pub type {record.Marker}Fn = {raw};");
-            builder.AppendLine($"unsafe impl andromeda_native::support::HookBinding for crate::native::candidate_metadata::{record.Marker} {{ type Function = {record.Marker}Fn; }}");
+            builder.AppendLine($"unsafe impl andromeda_native::support::HookBinding for crate::native::{metadataModule}::{record.Marker} {{ type Function = {record.Marker}Fn; }}");
             builder.AppendLine($"pub const {record.Marker}_SOURCE_ID: &str = \"{record.Id.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal)}\";");
             builder.AppendLine($"pub const {record.Marker}_SPEC_MARKER: &str = \"{record.Marker}\";");
             builder.AppendLine();
@@ -324,7 +324,7 @@ internal static class HookBindingEmitter
                     paramsOpen = body.IndexOf('(', paramsOpen);
                     int paramsClose = FindMatching(body, paramsOpen, '(', ')');
                     if (paramsOpen < 0 || paramsClose < 0) continue;
-                    Match resultMatch = Regex.Match(body[(paramsClose + 1)..], @"->\s*Result\s*<");
+                    Match resultMatch = Regex.Match(body[(paramsClose + 1)..], @"->\s*(?:core::result::)?Result\s*<");
                     if (!resultMatch.Success) continue;
                     int resultOpen = paramsClose + 1 + resultMatch.Index + resultMatch.Value.LastIndexOf('<');
                     int resultClose = FindMatching(body, resultOpen, '<', '>');

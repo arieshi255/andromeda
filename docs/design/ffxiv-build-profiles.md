@@ -1,5 +1,17 @@
 # FFXIV build profile promotion
 
+For the current developer workflow, see [adding game and version support](../game-support.md).
+This page records the original reviewed build and subsequent historical evidence.
+Adding another version must preserve older catalog records and independently
+declare native binding and sheet-schema compatibility; these are not one shared
+global version switch. Multiple executable versions can share reviewed sheet
+structs without sharing executable authorization or observed data revision.
+
+Current status: the user confirmed live-game execution working after the
+Phase 2 lifecycle work (2026-11-06). The historical observations below retain
+their original scope. Phase 3 carries exact identity/version selection through
+one immutable family tuple; see the architecture plan and `profiles/families.rs`.
+
 ## Reviewed identity
 
 The promoted profile is selected only for this exact installed-image identity:

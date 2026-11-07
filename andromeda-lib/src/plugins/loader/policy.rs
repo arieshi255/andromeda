@@ -189,6 +189,7 @@ mod tests {
       games: None,
       fingerprint: None,
       version: None,
+      hot_update: false,
       dependencies: std::collections::BTreeMap::new()
     }
   }

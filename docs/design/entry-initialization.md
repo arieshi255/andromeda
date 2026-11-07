@@ -20,7 +20,9 @@ part of Step 1.
 ## Step 1 contract
 
 This extends `docs/design/startup-policy.md`; the existing pre-payload gate,
-native-owner retention, and payload `StartupConfig` ABI remain unchanged.
+native-owner retention, and legacy payload `StartupConfig` ABI remain unchanged.
+New bootstraps use the separately exported [versioned handshake](startup-handshake.md)
+and require its acknowledgement before reporting readiness.
 
 The Windows x64 C ABI exports are:
 

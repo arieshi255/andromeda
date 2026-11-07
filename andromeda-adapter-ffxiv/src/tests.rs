@@ -87,11 +87,15 @@ fn constructor_profile() -> &'static crate::profiles::BuildProfile {
     bindings: &andromeda_ffxiv_api::native::bindings::PINNED_BINDING_PROFILE
   }));
   Box::leak(Box::new(crate::profiles::BuildProfile {
+    implementation: crate::profiles::NativeImplementation::Pinned,
     generic: Some(generic),
     fingerprint: generic.fingerprint.clone(),
     provenance: crate::profiles::PROVENANCE,
     catalog: crate::profiles::CATALOG,
     projection_contracts: &[],
+    artifacts: None,
+    execution_bindings: None,
+    sheet_schema: None,
     chat: None,
     selectable: true,
     test_only: true

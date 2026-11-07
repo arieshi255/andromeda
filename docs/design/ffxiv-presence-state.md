@@ -22,9 +22,12 @@ coverage, not production behavior or evidence of current upstream parity.
 - There is no loading predicate, input-age expiry, ACK-qualified hold, or
   silence/absence renewal requirement. Desired presence persists until replaced,
   explicitly cleared or stopped; reconnect replays the current intent.
-- Territory zero skips lookup and yields an empty location plus `li_1`. A missing
-  nonzero TerritoryType row yields `Unknown Territory N` plus `li_1`. Other
-  metadata faults are exceptions/no-ops, not fabricated rows or automatic clears.
+- A zero/unknown territory or absent TerritoryType row preserves the previous
+  activity, including its location text, image and zone timestamp. Once a real
+  nonzero destination resolves, updates resume normally. Initial login stays in
+  menus until then. AFK/cutscene hiding still applies; no cleared activity is
+  republished solely from retained territory. Other metadata faults remain
+  exceptions/no-ops, not fabricated rows or automatic clears.
 - Equality follows upstream's compared fields, not a one-second resend timer.
   AFK/cutscene rules can clear visible player presence. Nonempty FC tags cache
   before metadata collection and clear on logout.
@@ -40,7 +43,7 @@ and Waitingway queue/ETA remain unavailable; no service signals are invented and
 complete Dalamud service parity is not claimed. Menu/queue strings currently use
 the English reference.
 
-## ABI 1.2 baseline / 1.3 logout contract
+## ABI 1.2 baseline / 1.3 logout / 1.4 condition subsets
 
 The plugin requests the versioned `ffxiv.presence_state` interface, major 1,
 minor 2. Its snapshot operation copies `AnFfxivPresenceStateV1`, a fixed
@@ -53,6 +56,13 @@ character continuity. Field-level known bits cover character name, FC tag,
 current/home world, job, level, online state, conditions, territory/loading,
 party count, content ID, housing ward, public instance, and online-status ID.
 The plugin never treats a zero value as meaningful unless its known bit is set.
+
+ABI 1.4 adds `KNOWN_DUTY_CONDITION` (canonical ordinal 34) and
+`KNOWN_CUTSCENE_CONDITIONS` (35/58/78) without changing the 336-byte layout.
+`KNOWN_CONDITIONS` continues to mean the complete 112-byte semantic set.
+Recovered 3.3 maps only its four independently established meanings; other
+zero bytes remain unknown. Richpresence accepts either complete or relevant
+subset knownness and requires known cutscene state even when hiding is disabled.
 
 `owner_generation`, `sample_sequence`, `continuity_epoch`, and
 `sample_age_millis` are copied with every sample. Native sampling owns
@@ -144,6 +154,23 @@ a plugin starvation bug. On 2026-11-04, the user confirmed that the updated plug
 resolves the reported symptom. This is user-observed validation, not agent-side
 game execution or a claim of universal operational parity.
 
+### Territory availability during transitions
+
+The pinned collector contains empty/unknown territory fallbacks, but reads
+Dalamud's client-state territory, not our raw `GameMain` projection. On
+2026-11-05 the user reported the original keeps the prior territory during zone
+transitions while this port published an empty key. The consumer now distinguishes
+a resolved territory row from the raw zero/unknown or missing-row fallback and
+does not commit an activity or reducer clock/zone mutation for that fallback.
+It still evaluates hiding rules, so unavailable territory cannot bypass AFK or
+cutscene privacy. There is no extra metadata cache or timer/lease for retention.
+
+Worker/IPC tests cover A -> zero/unknown/missing-row -> A recovery -> B, exact
+prior activity/assets/time retention, initial menus, hiding, logout and consent
+revocation. The original failure was reproduced before the correction as an
+extra empty-location/`li_1` SET and a reset timestamp. These are controlled tests,
+not a new live-game validation claim.
+
 ## Configuration and assets
 
 The plugin config path is `%APPDATA%/Andromeda/RichPresence/config.json` on
@@ -177,7 +204,7 @@ configure the optional large/small asset overrides to keys they uploaded.
 | AFK/cutscene behavior | Implemented. AFK can publish status with `away` or clear entirely; cutscene can clear when configured. |
 | FC behavior | Upstream nonempty-tag cache until logout, including collection before a later metadata exception; no content ID is used as a party ID. |
 | Timestamps | Upstream plugin clock and optional reset on observed zone identity changes; no presence-age expiry. |
-| EXD data | Bounded copied metadata through the shared data service, with upstream territory-zero/missing-row behavior. The plugin does not open game files. |
+| EXD data | Bounded copied metadata through the shared data service; unavailable territory preserves prior activity until a resolved destination. The plugin does not open game files. |
 | Settings UI | Implemented, including `/prp`, consent/save controls, template previews, asset overrides, and the `input_text` unsupported fallback. |
 
 ## Deliberately unavailable or unproven parity

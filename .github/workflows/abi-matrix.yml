@@ -1,0 +1,31 @@
+name: abi-matrix
+
+on:
+  pull_request:
+  push:
+
+jobs:
+  wire-layout:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux, windows-gnu]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare x64 compilers and Wine
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc g++ gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 wine
+          rustup toolchain install nightly --profile minimal
+          rustup target add --toolchain nightly x86_64-unknown-linux-gnu x86_64-pc-windows-gnu
+      - name: Execute C11 C++17 Rust and compiled-family schema gates
+        env:
+          WINEDEBUG: -all
+        run: python3 scripts/check-abi-matrix.py --platform ${{ matrix.platform }} --out target/abi-matrix-${{ matrix.platform }}
+      - name: Archive commands diagnostics and hashes
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: abi-matrix-${{ matrix.platform }}
+          path: target/abi-matrix-${{ matrix.platform }}

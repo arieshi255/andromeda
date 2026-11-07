@@ -107,10 +107,11 @@ pub(crate) struct EnumeratedPage {
 /// Calls are serialized by `operation`.  B1 has no logical-file byte cache,
 /// eviction policy, or request queue; those are B2 service concerns.
 pub(crate) struct OnDemandSheetReader {
+  schema: crate::sheet_families::SheetFamily,
   generation: u64,
   ironworks: Arc<Ironworks>,
   operation: Mutex<()>,
-  #[cfg(test)]
+  #[cfg(any(test, feature = "host-test-seam"))]
   marker_observation_override: Arc<Mutex<Option<String>>>
 }
 
@@ -127,7 +128,14 @@ impl OnDemandSheetReader {
 
     let root = AnchoredArchive::open_root(game_root).map_err(SheetReaderOpenError::Anchor)?;
     let marker = root.open_file("ffxivgame.ver").map_err(SheetReaderOpenError::Anchor)?;
-    Self::open_from_root(root, marker, generation, version.into(), false)
+    Self::open_from_root(
+      root,
+      marker,
+      generation,
+      version.into(),
+      false,
+      crate::sheet_families::SheetFamily::Pinned
+    )
   }
 
   /// Construct from an already admitted root.  The admission marker and all
@@ -138,7 +146,8 @@ impl OnDemandSheetReader {
     marker: ArchiveHandle,
     generation: u64,
     version: String,
-    wine_fixture: bool
+    wine_fixture: bool,
+    schema: crate::sheet_families::SheetFamily
   ) -> Result<Self, SheetReaderOpenError> {
     let sqpack = root
       .open_directory(SQPACK_DIRECTORY)
@@ -160,10 +169,11 @@ impl OnDemandSheetReader {
     ironworks.add_resource(LimitedResource::new(sqpack::SqPack::new(resource)));
 
     Ok(Self {
+      schema,
       generation,
       ironworks: Arc::new(ironworks),
       operation: Mutex::new(()),
-      #[cfg(test)]
+      #[cfg(any(test, feature = "host-test-seam"))]
       marker_observation_override
     })
   }
@@ -184,7 +194,7 @@ impl OnDemandSheetReader {
     Self::open_from_root_for_wine_fixture(root, marker, generation, version.into())
   }
 
-  #[cfg(test)]
+  #[cfg(any(test, feature = "host-test-seam"))]
   pub(crate) fn open_from_root_for_wine_fixture(
     root: AnchoredArchive,
     marker: ArchiveHandle,
@@ -210,15 +220,16 @@ impl OnDemandSheetReader {
     let mut ironworks = Ironworks::new();
     ironworks.add_resource(LimitedResource::new(sqpack::SqPack::new(resource)));
     Ok(Self {
+      schema: crate::sheet_families::SheetFamily::Pinned,
       generation,
       ironworks: Arc::new(ironworks),
       operation: Mutex::new(()),
-      #[cfg(test)]
+      #[cfg(any(test, feature = "host-test-seam"))]
       marker_observation_override
     })
   }
 
-  #[cfg(test)]
+  #[cfg(any(test, feature = "host-test-seam"))]
   pub(crate) fn set_marker_observation_for_test(&self, revision: &str) {
     *self
       .marker_observation_override
@@ -228,6 +239,10 @@ impl OnDemandSheetReader {
 
   pub(crate) fn generation(&self) -> u64 {
     self.generation
+  }
+
+  pub(crate) fn schema(&self) -> crate::sheet_families::SheetFamily {
+    self.schema
   }
 
   /// Read one approved logical path.  Only `exd/root.exl`, EXH, and EXD paths
@@ -241,7 +256,7 @@ impl OnDemandSheetReader {
     self.read_logical_file_unlocked(path)
   }
 
-  /// Return the authoritative root.exl names in deterministic order.  The
+  /// Return root.exl names supported by the selected family, in deterministic order. The
   /// output budget is charged from scalar counts and string lengths before
   /// any returned `String` or output vector is allocated.
   pub(crate) fn sheet_names(&self) -> Result<Box<[String]>, SheetReaderError> {
@@ -250,7 +265,9 @@ impl OnDemandSheetReader {
       .lock()
       .map_err(|_| SheetReaderError::Unsupported("reader operation lock poisoned".into()))?;
     let bytes = self.read_logical_file_unlocked("exd/root.exl")?;
-    parse_sheet_names(&bytes)
+    let mut names = parse_sheet_names(&bytes)?.into_vec();
+    names.retain(|name| self.schema.includes(name));
+    Ok(names.into_boxed_slice())
   }
 
   /// Read one EXH page's metadata and validate the requested language before
@@ -387,7 +404,7 @@ impl OnDemandSheetReader {
     let path = format!("exd/{sheet}.exh");
     let bytes = self.read_logical_file_unlocked(&path)?;
     let header = parse_without_unwind::<ironworks::file::exh::ExcelHeader>(&bytes)?;
-    sheet_schema_gate::validate_sheet(sheet, &header).map_err(SheetReaderError::Unsupported)?;
+    sheet_schema_gate::validate_sheet_for(self.schema, sheet, &header).map_err(SheetReaderError::Unsupported)?;
     Ok(header)
   }
 
@@ -631,7 +648,7 @@ impl RetainedSqPackResource {
   }
 
   fn open_leaf_handle(&self, name: &str) -> Result<ArchiveHandle, AnchoredArchiveError> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "host-test-seam"))]
     if self.wine_fixture {
       return self.repository.open_leaf_for_wine_fixture(name);
     }

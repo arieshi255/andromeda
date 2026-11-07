@@ -40,11 +40,15 @@ mod windows {
       bindings: &andromeda_ffxiv_api::native::bindings::PINNED_BINDING_PROFILE
     }));
     let profile: &'static BuildProfile = Box::leak(Box::new(BuildProfile {
+      implementation: profiles::NativeImplementation::Pinned,
       generic: Some(generic),
       fingerprint: generic.fingerprint.clone(),
       provenance: profiles::PROVENANCE,
       catalog: profiles::CATALOG,
       projection_contracts: &[],
+      artifacts: None,
+      execution_bindings: None,
+      sheet_schema: None,
       chat: None,
       selectable: true,
       test_only: true
@@ -107,6 +111,32 @@ mod windows {
     assert_eq!(actual.reason, expected.reason);
     assert_eq!(actual.marshal_status, expected.marshal_status);
     assert_eq!(actual.reserved, expected.reserved);
+  }
+
+  #[test]
+  fn promoted_schema_rejects_pre_layout_manifest_clients() {
+    let (adapter, _) = fixture_adapter();
+    let api = table(&adapter);
+    let old_schema = AnNativeHash {
+      bytes: [
+        0x57, 0xfc, 0x91, 0x00, 0x90, 0x7c, 0x63, 0xad, 0xdc, 0x9b, 0xdf, 0x7b, 0x07, 0x5b, 0x90, 0x39, 0xd0, 0xd7,
+        0x45, 0xcb, 0x37, 0xa6, 0x30, 0x8c, 0x01, 0xbc, 0x57, 0xdf, 0x19, 0xe4, 0xfc, 0x34
+      ]
+    };
+    assert_ne!(api.schema, old_schema);
+    let mut context = 0;
+    let status = unsafe {
+      (api.open.expect("open callback"))(std::ptr::null_mut(), api.interface_token, &old_schema, &mut context)
+    };
+    assert_eq!(status, andromeda_abi::AN_STATUS_VERSION);
+    assert_eq!(context, 0);
+    let accepted = open(api);
+    unsafe { (api.close.expect("close callback"))(std::ptr::null_mut(), api.interface_token, accepted) };
+    println!(
+      "SCHEMA_PROMOTION_BODY_DONE old-schema=rejected current-schema=accepted count={}",
+      api.binding_count
+    );
+    adapter.deactivate();
   }
 
   #[test]

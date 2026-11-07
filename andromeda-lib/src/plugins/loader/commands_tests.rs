@@ -325,6 +325,7 @@ fn other_engine_commands_bind_activate_dispatch_and_defer_stop_until_quiescent()
 
   let running_commands = commands.clone();
   let running = std::thread::spawn(move || running_commands.dispatch("blocked-token", "payload"));
+  let native_thread = running.thread().id();
   block_state.entered.wait();
   crate::plugins::request_disable("commands-blocked");
   draw_lifecycle_frame(&context);
@@ -363,6 +364,10 @@ fn other_engine_commands_bind_activate_dispatch_and_defer_stop_until_quiescent()
     "another active consumer remains serviceable after peer stop"
   );
   assert_eq!(positive_state.calls.load(Ordering::Acquire), 2);
+  println!(
+    "NATIVE_THREAD_TRACE native={native_thread:?} render={:?} held-stop=0 drained-stop=1",
+    lifecycle_render_thread_id()
+  );
 
   println!(
     "COMMANDS_HOST_BODY_DONE other_engine=verified published=bound_active positive=observed token=lowercase args=exact blocked=deferred quiet=proven"

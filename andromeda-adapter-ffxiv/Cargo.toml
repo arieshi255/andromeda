@@ -5,6 +5,10 @@ edition = "2024"
 description = "Optional native FFXIV adapter for Andromeda"
 license = "MIT"
 
+[features]
+# Explicit test-host composition only; never used by the production factory.
+host-test-seam = []
+
 [dependencies]
 andromeda-abi = { path = "../andromeda-abi" }
 andromeda-common = { path = "../andromeda-common" }

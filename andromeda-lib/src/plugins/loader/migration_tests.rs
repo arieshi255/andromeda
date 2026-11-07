@@ -190,7 +190,10 @@ fn render_owner_handoff_rebinds_checked_out_plugin_without_overlap() {
     },
     AN_STATUS_REVOKED
   );
-  assert!(output.is_null());
+  assert_eq!(
+    output, 1usize as *const c_void,
+    "revoked query must not write plugin output"
+  );
 }
 
 #[test]

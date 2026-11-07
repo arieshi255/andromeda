@@ -31,6 +31,10 @@ pub struct PluginManifest {
   pub(crate) id: String,
   pub(crate) binary: PathBuf,
   pub(crate) abi_major: u32,
+  /// Request the conservative native hot-replacement path when supported.
+  /// Missing fields retain the safe restart-only behavior.
+  #[serde(default)]
+  pub(crate) hot_update: bool,
   #[serde(default)]
   pub(crate) name: Option<String>,
   #[serde(default)]
@@ -169,6 +173,7 @@ mod tests {
       id: id.to_string(),
       binary: PathBuf::from("bin/plugin.dll"),
       abi_major: 1,
+      hot_update: false,
       name: None,
       description: None,
       logo: None,
@@ -189,5 +194,12 @@ mod tests {
     assert!(validate_local_path(Path::new("bin\\plugin.dll"), "binary").is_err());
     assert!(validate_local_path(Path::new("../plugin.dll"), "binary").is_err());
     assert!(manifest("sample").validate_managed().is_ok());
+  }
+
+  #[test]
+  fn omitted_hot_update_defaults_to_restart_only() {
+    let manifest: PluginManifest =
+      serde_json::from_str(r#"{"id":"sample","binary":"plugin.dll","abi_major":1}"#).unwrap();
+    assert!(!manifest.hot_update);
   }
 }

@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "executableSha256": "d818584c782bbe3cacbc2b306391e6f3246bc3065c517a3324784e49d572ba12",
+  "sourceRevision": "2016.07.05.0000.0001",
+  "selectionFunction": "0x140051650",
+  "territoryGetter": "0x1405c3380",
+  "textureLoader": "0x140172dd0",
+  "sourceSheet": "TerritoryType",
+  "sourceOrdinal": 3,
+  "sourceOffset": 28,
+  "sourceKind": "UInt16",
+  "sourceMeaning": "Region (PlaceName row ID)",
+  "defaultNativeIndex": 5,
+  "regionToNativeIndex": {"22": 1, "23": 0, "24": 2, "25": 3, "26": 4, "497": 6, "498": 7},
+  "images": [
+    {"nativeIndex": 0, "fileName": "-nowloading_base", "loadingImageId": 3},
+    {"nativeIndex": 1, "fileName": "-nowloading_base01", "loadingImageId": 2},
+    {"nativeIndex": 2, "fileName": "-nowloading_base02", "loadingImageId": 4},
+    {"nativeIndex": 3, "fileName": "-nowloading_base03", "loadingImageId": 5},
+    {"nativeIndex": 4, "fileName": "-nowloading_base04", "loadingImageId": 6},
+    {"nativeIndex": 5, "fileName": "-nowloading_base05", "loadingImageId": 1},
+    {"nativeIndex": 6, "fileName": "-nowloading_base06", "loadingImageId": 7},
+    {"nativeIndex": 7, "fileName": "-nowloading_base07", "loadingImageId": 8}
+  ],
+  "normalization": "LoadingImage row IDs are matched by exact FileName; they are not stored in the 3.3 archive",
+  "modernNameWitness": {
+    "url": "https://v2.xivapi.com/api/sheet/LoadingImage?rows=1,2,3,4,5,6,7,8&fields=FileName",
+    "schema": "exdschema@2:rev:e773c41a90aed788cf4c1c48469fa85618ef01fb",
+    "version": "0874aee069e1e7c4"
+  }
+}

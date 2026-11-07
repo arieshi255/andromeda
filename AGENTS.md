@@ -18,7 +18,7 @@
 - `andromeda-runner` is a Windows Sokol D3D11 test host, not an injector. Its standalone mode is the controlled early-loader rendering target; fixture scripts explicitly stage Cargo's DLLs and plugins.
 - Loader Rust code and targets belong to the existing `andromeda-entry` package; do not create additional Rust/Cargo projects for loaders. Its optional `loader` feature adds the Windows x64 `andromeda-loader` target alongside the bootstrap DLL. See `docs/design/early-launch-loader.md` for the staged review gates and controlled checks; live XLCore/FFXIV/ReShade coexistence is not established by those fixtures.
 - `andromeda-entry` performs no startup work from `DllMain`; `AndromedaInitialize` pins the entry module, initializes generic logging/configuration, selects the optional early plan, and must complete that one-shot plan before payload loading. A partial native failure is permanently failed-resident: owners/trampolines remain retained, payload loading is blocked, and no retry or unload occurs. See `docs/design/entry-initialization.md`, `docs/design/startup-policy.md`, and `.slim/deepwork/bootstrap-patch-restoration/native-patches.md`.
-- Bootstrap and payload must deploy matching `StartupConfig` ABI versions: startup strings are borrowed UTF-8 pointer/length spans copied by the payload during the entrypoint call.
+- New bootstraps require the pointer/capacity-based `andromeda_startup_v1` export and validate its acknowledgement before marking the payload loaded. The legacy by-value `StartupConfig` export remains for old callers; new bootstraps never downgrade. Startup strings are borrowed UTF-8 spans copied before payload initialization. See `docs/design/startup-handshake.md`.
 - Config is outside the checkout: `dirs::config_dir()/Andromeda/andromeda_config.json`; logs are under `Andromeda/logs`. Payload lookup uses `Andromeda/loader/dev/andromeda.dll` when `devBuild` is true (the default), otherwise `Andromeda/loader/<latestVersion>/andromeda.dll`. See `andromeda-common/src/config/andromeda_config.rs`.
 - `AndromedaInitialize` coordinates the single production payload attempt and marks the payload loaded only after a successful export call; a loaded payload remains resident because it may own installed hooks.
 
@@ -30,4 +30,7 @@
 
 ## Cloned Dependency Source
 
+- To resume FFXIV 3.3 recovery, read `docs/research/ffxiv-33-data-recovery.md` first. It indexes the mutable IDA/source copies, exact native and sheet evidence, accepted generator inputs, runtime gates and historical notes superseded by the thirteen-source/six-sheet integration.
+
 - `.slim/clonedeps/repos/aers__FFXIVClientStructs` is a read-only, detached clone of `https://github.com/aers/FFXIVClientStructs.git` at `cbc865fb8a24b434db4437daa565e024e4285f7b`; see `.slim/clonedeps.json` for the manifest. Use it only to inspect and verify source provenance for the FFXIV API layout declarations. Do not modify, build, or wholesale-vendor its C# source into Andromeda.
+- `.slim/clonedeps/repos/mahmoudimus__ida-sigmaker` is pinned source at `608bc217bb7c8d0b5f634f28fde77862eca588c2` for IDA 9+ plugin review only; it is not installed and must not be executed or used to modify an IDA database.

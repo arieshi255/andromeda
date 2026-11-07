@@ -29,7 +29,8 @@ const MAX_SESSION_MODULES: usize = 64;
 pub(super) struct ImageInfo {
   pub(super) size: u64,
   pub(super) timestamp: u32,
-  pub(super) machine: u32
+  pub(super) machine: u32,
+  pub(super) text: Option<super::pe::SectionRange>
 }
 
 pub(super) fn open_module(inner: &Arc<Inner>, session_id: u64, name: &str) -> Result<AnModuleV1, AnStatus> {
@@ -152,6 +153,7 @@ pub(super) fn resolve_module(name: &str, generation: u64) -> Result<ModuleLease,
   let module = guard.into_inner();
   Ok(ModuleLease {
     module,
+    text: image.text,
     info: AnModuleV1 {
       header: AnHeader {
         struct_size: size_of::<AnModuleV1>() as u32,

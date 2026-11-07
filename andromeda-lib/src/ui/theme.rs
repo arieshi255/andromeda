@@ -1,4 +1,4 @@
-//! Presentation tokens for the host window; plugin windows keep their own style.
+//! Shared presentation defaults for Andromeda and plugin UI.
 
 use egui::{Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Stroke};
 
@@ -26,6 +26,14 @@ pub(super) const ERROR: Color32 = Color32::from_rgb(244, 148, 157);
 pub(super) const CONTROL_RADIUS: u8 = 4;
 pub(super) const PANEL_RADIUS: u8 = 6;
 pub(super) const WINDOW_RADIUS: u8 = 10;
+
+pub(super) fn install(context: &Context) {
+  install_fonts(context);
+  // The overlay follows Andromeda's palette, including when the OS uses light
+  // mode. Install before any plugin window or popup can resolve its style.
+  context.set_theme(egui::Theme::Dark);
+  context.style_mut_of(egui::Theme::Dark, apply);
+}
 
 pub(super) fn install_fonts(context: &Context) {
   let mut fonts = FontDefinitions::default();
@@ -56,15 +64,16 @@ pub(super) fn install_fonts(context: &Context) {
     family.extend(fallback.iter().cloned());
     fonts.families.insert(FontFamily::Name(name.into()), family);
   }
-  // Preserve plugin and diagnostic primary fonts, but let their missing glyphs
-  // fall back to the same bundled coverage as host labels and text inputs.
-  for family in [FontFamily::Proportional, FontFamily::Monospace] {
-    fonts
-      .families
-      .get_mut(&family)
-      .unwrap()
-      .extend(["andromeda.regular".into(), "andromeda.cjk".into()]);
-  }
+  // Explicit proportional text uses the same Noto face as ordinary UI labels.
+  let proportional = fonts.families.get_mut(&FontFamily::Proportional).unwrap();
+  proportional.insert(0, "andromeda.regular".into());
+  proportional.push("andromeda.cjk".into());
+  // Diagnostics retain their monospace primary face and multilingual fallback.
+  fonts
+    .families
+    .get_mut(&FontFamily::Monospace)
+    .unwrap()
+    .extend(["andromeda.regular".into(), "andromeda.cjk".into()]);
   context.set_fonts(fonts);
 }
 

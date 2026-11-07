@@ -15,6 +15,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "andromeda-ffxiv-sdk"
+version = "0.1.0"
+dependencies = [
+ "andromeda-abi",
+ "andromeda-ffxiv-api",
+]
+
+[[package]]
 name = "andromeda-native"
 version = "0.1.0"
 
@@ -33,6 +41,7 @@ version = "0.1.0"
 dependencies = [
  "andromeda-abi",
  "andromeda-ffxiv-api",
+ "andromeda-ffxiv-sdk",
  "andromeda-richpresence-core",
  "andromeda-richpresence-transport",
  "andromeda-sdk",

@@ -11,6 +11,15 @@ public static class Program
     {
         try
         {
+            string? recoveredManifest = Value(args, "--recovered-source-manifest");
+            if (args.Contains("--recovered-source-manifest", StringComparer.Ordinal))
+            {
+                if (string.IsNullOrWhiteSpace(recoveredManifest) || recoveredManifest.StartsWith("--", StringComparison.Ordinal))
+                    throw new ArgumentException("--recovered-source-manifest requires a path");
+                string[] incompatible = ["--ir", "--emit-c-api", "--emit-hook-bindings", "--emit-frozen-routing", "--emit-candidate-metadata", "--emit-legacy-layout-candidate", "--selected-callables", "--selected-binding-module", "--self-test", "--self-test-cached-integration", "--framework-layout-witnesses", "--emit-readable-bindings"];
+                if (incompatible.Any(option => args.Contains(option, StringComparer.Ordinal)))
+                    throw new ArgumentException("recovered source capture cannot be combined with replay, selection, or other emission modes");
+            }
             if (args.Contains("--self-test", StringComparer.Ordinal) || args.Contains("--self-test-cached-integration", StringComparer.Ordinal))
             {
                 RegressionTests.Run(args.Contains("--self-test-cached-integration", StringComparer.Ordinal));
@@ -20,6 +29,16 @@ public static class Program
             if (args.Contains("--framework-layout-witnesses", StringComparer.Ordinal))
             {
                 FrameworkLayoutWitness.Emit(Value(args, "--output") ?? throw new ArgumentException("framework witness requires --output"));
+                return 0;
+            }
+            if (args.Contains("--emit-readable-bindings", StringComparer.Ordinal))
+            {
+                string? selection = Value(args, "--selected-callables");
+                ReadableBindings.Emit(
+                    Value(args, "--readable-inventory") ?? throw new ArgumentException("--readable-inventory is required"),
+                    Value(args, "--rust-source") ?? throw new ArgumentException("--rust-source is required"),
+                    Value(args, "--output") ?? throw new ArgumentException("--output is required"),
+                    selection is null ? null : ReadSelectedCallables(selection));
                 return 0;
             }
             string clone = Value(args, "--clone") ?? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../.slim/clonedeps/repos/aers__FFXIVClientStructs"));
@@ -66,6 +85,11 @@ public static class Program
                 diagnostics?.End("ir-deserialization", ir is null ? null : new { types = ir.Types.Count, members = ir.Members.Count, unsupported = ir.Unsupported.Count });
                 if (ir is null || ir.SchemaVersion != IrDocument.CurrentSchema) throw new InvalidOperationException("--ir must contain the current schema");
                 if (!emit) throw new ArgumentException("--ir requires --emit");
+                if (args.Contains("--emit-layout-manifest", StringComparer.Ordinal))
+                {
+                    LayoutSchema.Write(ir, [], Path.Combine(output, "layout.v2.json"));
+                    return 0;
+                }
                 if (Value(args, "--verify-default-constructors") is string constructorSource)
                     SourceDefaultConstructorEmitter.Verify(ir, constructorSource);
                 if (Value(args, "--verify-value-math") is string valueSource)
@@ -158,15 +182,19 @@ public static class Program
             }
             if (emitCApi || emitHookBindings)
                 throw new ArgumentException("--emit-c-api/--emit-hook-bindings require --ir and --emit");
-            var inventory = Repository.Verify(clone);
+            RecoveredSourceInput? recovered = recoveredManifest is null ? null : RecoveredSourceInput.Verify(clone, recoveredManifest);
+            var inventory = recovered?.Inventory ?? Repository.Verify(clone);
             string shadow = Path.Combine(output, "shadow");
-            var shadowBuild = new ShadowBuild(clone, shadow); shadowBuild.BuildAll();
-            ExtractionResult result = Extractor.Run(clone, shadow, inventory, shadowBuild);
+            var shadowBuild = new ShadowBuild(clone, shadow, recovered?.ApiSources); shadowBuild.BuildAll();
+            ExtractionResult result = Extractor.Run(clone, shadow, inventory, shadowBuild, recovered?.ApiSources);
+            recovered?.VerifyUnchanged();
+            recovered?.WriteEvidence(output);
             var options = new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.Never };
             string irPath = Path.Combine(output, $"ir.v{IrDocument.CurrentSchema}.json"); File.WriteAllText(irPath, JsonSerializer.Serialize(result.Ir, options) + "\n");
             if (emit)
             {
                 EmissionResult candidate = RustEmitter.Emit(result.Ir, output, helperMap, supportPath);
+                if (recovered is not null) CandidateBindingMetadataEmitter.EmitRecovered(result.Ir, candidate, output, irPath);
                 WriteCoverageProvenance(output, irPath, result.Ir);
                 bool rustPassed = skipRustCheck || VerifyRust(candidate.RustRoot, output);
                 File.WriteAllText(Path.Combine(output, "emission-summary.json"), JsonSerializer.Serialize(new { emittedTypes = candidate.EmittedTypes, rejectedTypes = candidate.RejectedTypes, emittedMembers = candidate.EmittedMembers, unsupportedMembers = candidate.Coverage.UnsupportedMembers, rustCompile = skipRustCheck ? (bool?)null : rustPassed }, options) + "\n");

@@ -13,6 +13,13 @@ use windows::Win32::{
 
 pub(super) const AMD64_MACHINE: u32 = 0x8664;
 
+/// A section's loaded-image RVA and VirtualSize, never its on-disk raw extent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct SectionRange {
+  pub(super) offset: u64,
+  pub(super) length: u64
+}
+
 pub(super) fn parse_image(module: HMODULE) -> Option<ImageInfo> {
   let base = module.0 as u64;
   let mut mbi = unsafe { std::mem::zeroed::<MEMORY_BASIC_INFORMATION>() };
@@ -74,9 +81,56 @@ pub(super) fn parse_image(module: HMODULE) -> Option<ImageInfo> {
   Some(ImageInfo {
     size,
     timestamp,
-    machine
+    machine,
+    text: read_text_section(base, size, mbi.RegionSize as u64, nt_offset as u64, &nt)
   })
 }
+
+fn read_text_section(
+  base: u64,
+  image_size: u64,
+  header_region_size: u64,
+  nt_offset: u64,
+  nt: &[u8]
+) -> Option<SectionRange> {
+  let count = u16::from_le_bytes(nt[6..8].try_into().ok()?) as u64;
+  let optional_size = u16::from_le_bytes(nt[20..22].try_into().ok()?) as u64;
+  let header_size = u32::from_le_bytes(nt[84..88].try_into().ok()?) as u64;
+  if count == 0 || count > 96 || optional_size < 112 || header_size > image_size || header_size > header_region_size {
+    return None;
+  }
+  let table = nt_offset.checked_add(24)?.checked_add(optional_size)?;
+  let table_length = count.checked_mul(40)?;
+  if table.checked_add(table_length)? > header_size {
+    return None;
+  }
+  let mut sections = vec![0; table_length as usize];
+  read_loaded(base.checked_add(table)?, &mut sections)?;
+  text_section(&sections, header_size, image_size)
+}
+
+fn text_section(sections: &[u8], header_size: u64, image_size: u64) -> Option<SectionRange> {
+  if sections.len() % 40 != 0 {
+    return None;
+  }
+  let mut text = None;
+  for section in sections.chunks_exact(40) {
+    if &section[..8] != b".text\0\0\0" {
+      continue;
+    }
+    let length = u32::from_le_bytes(section[8..12].try_into().ok()?) as u64;
+    let offset = u32::from_le_bytes(section[12..16].try_into().ok()?) as u64;
+    if text.is_some() || length == 0 || offset < header_size || offset.checked_add(length)? > image_size {
+      return None;
+    }
+    text = Some(SectionRange { offset, length });
+  }
+  text
+}
+
+#[cfg(test)]
+#[path = "pe_tests.rs"]
+mod tests;
 
 pub(super) fn read_loaded(address: u64, output: &mut [u8]) -> Option<()> {
   let mut read = 0usize;

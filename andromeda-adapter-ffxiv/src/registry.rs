@@ -23,10 +23,7 @@ use std::sync::{Arc, OnceLock};
 
 use crate::native_runtime::{FfxivNativeRuntime, RuntimeError};
 use crate::profiles::{BuildProfile, IR_SCHEMA, IR_SHA256, PROFILE_MANIFEST_PATH};
-use andromeda_ffxiv_api::native::{
-  bindings::{PINNED_PROFILE_ID, ShellCommandsTryInvokeDebugCommandBinding},
-  chat_candidate
-};
+use andromeda_ffxiv_api::native::{bindings::ShellCommandsTryInvokeDebugCommandBinding, chat_candidate};
 use andromeda_native::support::{Binding, BindingId, ContextError};
 
 pub const FFXIV_EXE: &str = "ffxiv_dx11.exe";
@@ -70,7 +67,10 @@ static HOOK_DIAGNOSTIC_WARNED: OnceLock<()> = OnceLock::new();
 pub(crate) fn hook_diagnostic_context(runtime: &FfxivNativeRuntime<'_>, target: Option<u64>) -> HookDiagnosticContext {
   let metadata = runtime.module().metadata();
   HookDiagnosticContext {
-    profile_id: PINNED_PROFILE_ID,
+    profile_id: runtime
+      .selected_profile()
+      .generic
+      .map_or(0, |profile| profile.bindings.profile_id),
     module_base: Some(metadata.base),
     module_size: Some(metadata.size),
     generation: Some(runtime.module().generation()),
@@ -80,7 +80,7 @@ pub(crate) fn hook_diagnostic_context(runtime: &FfxivNativeRuntime<'_>, target: 
 
 fn unavailable_hook_diagnostic_context(target: Option<u64>) -> HookDiagnosticContext {
   HookDiagnosticContext {
-    profile_id: PINNED_PROFILE_ID,
+    profile_id: 0,
     module_base: None,
     module_size: None,
     generation: None,
@@ -164,10 +164,21 @@ pub const FFXIV_SOURCE_PROFILE: SourceProfile = SourceProfile {
   profile_manifest_sha256: "2214d3296f0bc1aa9857c2b89e5d1d060e53d8a01e232575c2cda1d6a03106a6"
 };
 
+fn source_profile_for(profile: &BuildProfile) -> SourceProfile {
+  SourceProfile {
+    version: profile.provenance.source_version,
+    source_commit: profile.provenance.source_commit,
+    ir_schema: profile.provenance.ir_schema,
+    ir_sha256: profile.provenance.ir_sha256,
+    profile_manifest_path: profile.catalog.path,
+    profile_manifest_sha256: profile.provenance.profile_manifest_sha256
+  }
+}
+
 /// Production remains empty until an executable digest and generated profile
 /// are reviewed together. The profile catalog is the sole review authority.
 
-#[derive(Default, Debug, PartialEq, Eq)]
+#[derive(Default, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FfxivGameVersion {
   pub year: u32,
   pub month: u32,
@@ -512,6 +523,7 @@ trait ChatProvider: Send + Sync {
     &self,
     runtime: Arc<FfxivNativeRuntime<'static>>
   ) -> Result<VerifiedChatTarget, AnStatus>;
+  fn incoming_chat_target(&self, runtime: Arc<FfxivNativeRuntime<'static>>) -> TargetResolution;
 }
 
 struct FfxivProvider<R> {
@@ -529,7 +541,7 @@ impl<R: MemoryReader> FfxivProvider<R> {
     &self,
     runtime: Arc<FfxivNativeRuntime<'static>>,
     binding: BindingId
-  ) -> Result<VerifiedChatTarget, AnStatus> {
+  ) -> Result<VerifiedChatTarget, TargetResolutionError> {
     let context = match runtime.context() {
       Ok(context) => context,
       Err(error) => {
@@ -540,29 +552,36 @@ impl<R: MemoryReader> FfxivProvider<R> {
           hook_diagnostic_context(&runtime, None),
           runtime_diagnostic_reason(error)
         );
-        return Err(status);
+        return Err(TargetResolutionError::Global(status));
       }
     };
     let hook = match context.prepare_hook::<B>(None) {
       Ok(hook) => hook,
       Err(error) => {
-        return Err(report_hook_failure_for(
-          binding,
-          "prepare_hook",
-          hook_diagnostic_context(&runtime, None),
-          HookDiagnosticReason::Context(error)
-        ));
+        let resolution = target_resolution_error(error);
+        if !matches!(resolution, TargetResolutionError::Absent) {
+          report_hook_failure_for(
+            binding,
+            "prepare_hook",
+            hook_diagnostic_context(&runtime, None),
+            HookDiagnosticReason::Context(error)
+          );
+        }
+        return Err(resolution);
       }
     };
     let target = match hook.revalidate(&context) {
       Ok(target) => target,
       Err(error) => {
-        return Err(report_hook_failure_for(
+        report_hook_failure_for(
           binding,
           "prepare_hook_revalidate",
           hook_diagnostic_context(&runtime, None),
           HookDiagnosticReason::Context(error)
-        ));
+        );
+        return Err(TargetResolutionError::Global(runtime_status(RuntimeError::Context(
+          error
+        ))));
       }
     };
     Ok(VerifiedChatTarget {
@@ -577,14 +596,62 @@ impl<R: MemoryReader> FfxivProvider<R> {
   }
 
   fn resolve_chat_target(&self, runtime: Arc<FfxivNativeRuntime<'static>>) -> Result<VerifiedChatTarget, AnStatus> {
-    self.resolve_hook_target::<ShellCommandsTryInvokeDebugCommandBinding>(runtime, FFXIV_CHAT_BINDING_ID)
+    let result = match runtime.selected_families().implementation() {
+      crate::profiles::NativeImplementation::Pinned => {
+        self.resolve_hook_target::<ShellCommandsTryInvokeDebugCommandBinding>(runtime, FFXIV_CHAT_BINDING_ID)
+      }
+      crate::profiles::NativeImplementation::Recovered33 { .. } => {
+        use andromeda_ffxiv_api::native::recovered33::binding_metadata::Binding_fba0b11602ba;
+        self.resolve_hook_target::<Binding_fba0b11602ba>(runtime, Binding_fba0b11602ba::SPEC.id)
+      }
+    };
+    result.map_err(TargetResolutionError::status)
   }
 
-  fn resolve_incoming_chat_target(
+  fn resolve_incoming_chat_target_status(
     &self,
     runtime: Arc<FfxivNativeRuntime<'static>>
   ) -> Result<VerifiedChatTarget, AnStatus> {
-    self.resolve_hook_target::<chat_candidate::Binding_bbac454dc957>(runtime, FFXIV_INCOMING_CHAT_BINDING_ID)
+    self
+      .resolve_hook_target::<chat_candidate::Binding_bbac454dc957>(runtime, FFXIV_INCOMING_CHAT_BINDING_ID)
+      .map_err(TargetResolutionError::status)
+  }
+
+  fn resolve_incoming_chat_target(&self, runtime: Arc<FfxivNativeRuntime<'static>>) -> TargetResolution {
+    match self.resolve_hook_target::<chat_candidate::Binding_bbac454dc957>(runtime, FFXIV_INCOMING_CHAT_BINDING_ID) {
+      Ok(target) => TargetResolution::Ready(target),
+      Err(TargetResolutionError::Absent) => TargetResolution::Absent,
+      Err(TargetResolutionError::Global(status)) => TargetResolution::Global(status)
+    }
+  }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TargetResolutionError {
+  Absent,
+  Global(AnStatus)
+}
+
+impl TargetResolutionError {
+  fn status(self) -> AnStatus {
+    match self {
+      Self::Absent => AN_STATUS_NOT_READY,
+      Self::Global(status) => status
+    }
+  }
+}
+
+fn target_resolution_error(error: ContextError) -> TargetResolutionError {
+  match error {
+    // These errors prove that this optional binding is not present in the
+    // selected preparation profile. Provider NotReady is deliberately not in
+    // this arm: it means authority/preparation is unavailable, not absent.
+    ContextError::Binding(
+      andromeda_native::support::BindingError::MissingProfileEntry |
+      andromeda_native::support::BindingError::MissingEntry
+    ) |
+    ContextError::SignatureNotFound => TargetResolutionError::Absent,
+    _ => TargetResolutionError::Global(runtime_status(RuntimeError::Context(error)))
   }
 }
 
@@ -597,6 +664,10 @@ impl<R: MemoryReader> ChatProvider for FfxivProvider<R> {
     &self,
     runtime: Arc<FfxivNativeRuntime<'static>>
   ) -> Result<VerifiedChatTarget, AnStatus> {
+    self.resolve_incoming_chat_target_status(runtime)
+  }
+
+  fn incoming_chat_target(&self, runtime: Arc<FfxivNativeRuntime<'static>>) -> TargetResolution {
     self.resolve_incoming_chat_target(runtime)
   }
 }
@@ -607,11 +678,17 @@ pub enum Availability {
   Ready
 }
 
+pub(crate) enum TargetResolution {
+  Absent,
+  Ready(VerifiedChatTarget),
+  Global(AnStatus)
+}
+
 pub struct GameRegistry {
   identity: Option<ObservedIdentity>,
   availability: Availability,
   source_profile: SourceProfile,
-  selected_profile: Option<&'static BuildProfile>,
+  selected_profile: Option<crate::profiles::SelectedFamilies<'static>>,
   game_paths: Option<FfxivGamePaths>,
   module: Option<RetainedModuleHandle>,
   provider: Option<Box<dyn ChatProvider>>
@@ -641,6 +718,10 @@ impl GameRegistry {
   }
 
   pub(crate) fn selected_profile(&self) -> Option<&'static BuildProfile> {
+    self.selected_profile.map(|selected| selected.profile())
+  }
+
+  pub(crate) fn selected_families(&self) -> Option<crate::profiles::SelectedFamilies<'static>> {
     self.selected_profile
   }
 
@@ -685,6 +766,18 @@ impl GameRegistry {
         Availability::Ready => AN_STATUS_NOT_READY
       })?
       .verified_incoming_chat_target(runtime)
+  }
+
+  pub(crate) fn incoming_chat_target(&self, runtime: Arc<FfxivNativeRuntime<'static>>) -> TargetResolution {
+    let Some(provider) = self.provider.as_ref() else {
+      return match self.availability {
+        // The registry has explicitly not selected a usable provider yet.
+        Availability::Unavailable(AN_STATUS_NOT_READY) => TargetResolution::Absent,
+        Availability::Unavailable(status) => TargetResolution::Global(status),
+        Availability::Ready => TargetResolution::Global(AN_STATUS_FAULT)
+      };
+    };
+    provider.incoming_chat_target(runtime)
   }
 
   pub fn from_services(services: CommonServices, session_id: u64, version: &str) -> Result<Self, AnStatus> {
@@ -766,19 +859,17 @@ impl GameRegistry {
     if identity.machine != module.machine || identity.sha256 != module.sha256 {
       return Err(AN_STATUS_FAULT);
     }
+    if identity.machine != AMD64_MACHINE {
+      return Err(AN_STATUS_NOT_READY);
+    }
     let fingerprint = crate::profiles::ffxiv_identity(identity.sha256);
-    let selected = crate::profiles::select_profile(catalog, &fingerprint).map_err(profile_status)?;
-    if selected.fingerprint != fingerprint || selected.fingerprint.target.module != FFXIV_EXE {
+    let families =
+      crate::profiles::select_families(catalog, &fingerprint, &identity.version).map_err(profile_status)?;
+    let selected = families.profile();
+    if selected.fingerprint != fingerprint || !selected.fingerprint.target.module.eq_ignore_ascii_case(FFXIV_EXE) {
       return Err(AN_STATUS_NOT_READY);
     }
     if !identity.executable_name.eq_ignore_ascii_case(FFXIV_EXE) {
-      return Err(AN_STATUS_NOT_READY);
-    }
-    if selected
-      .generic
-      .and_then(|generic| generic.opaque_version.as_deref())
-      .is_some_and(|expected| expected != identity.version)
-    {
       return Err(AN_STATUS_NOT_READY);
     }
     let retained = reader.retained_module();
@@ -789,12 +880,16 @@ impl GameRegistry {
     } else {
       None
     };
-    let provider = FfxivProvider::resolve(reader, module)?;
+    let provider = match families.implementation() {
+      crate::profiles::NativeImplementation::Pinned | crate::profiles::NativeImplementation::Recovered33 { .. } => {
+        FfxivProvider::resolve(reader, module)?
+      }
+    };
     Ok(Self {
       identity: Some(identity),
       availability: Availability::Ready,
-      source_profile: FFXIV_SOURCE_PROFILE,
-      selected_profile: Some(selected),
+      source_profile: source_profile_for(selected),
+      selected_profile: Some(families),
       game_paths,
       module: retained,
       provider: Some(Box::new(provider))
@@ -1115,11 +1210,15 @@ mod tests {
       bindings: &andromeda_ffxiv_api::native::bindings::PINNED_BINDING_PROFILE
     }));
     Box::leak(Box::new(BuildProfile {
+      implementation: crate::profiles::NativeImplementation::Pinned,
       generic: Some(generic),
       fingerprint: generic.fingerprint.clone(),
       provenance: crate::profiles::PROVENANCE,
       catalog: crate::profiles::CATALOG,
       projection_contracts: &[],
+      artifacts: None,
+      execution_bindings: None,
+      sheet_schema: None,
       chat: None,
       selectable: true,
       test_only: true
@@ -1132,7 +1231,7 @@ mod tests {
       GameRegistry::new().availability(),
       Availability::Unavailable(AN_STATUS_NOT_READY)
     );
-    assert_eq!(crate::profiles::reviewed_production_profiles().len(), 1);
+    assert_eq!(crate::profiles::reviewed_production_profiles().len(), 2);
   }
   #[test]
   fn provider_validates_fixture_pe_before_runtime_hook_resolution() {
@@ -1217,6 +1316,142 @@ mod tests {
       ),
       Err(AN_STATUS_NOT_READY)
     ));
+  }
+
+  #[test]
+  fn registry_requires_exact_version_module_name_machine_and_digest_before_reads() {
+    struct NoRead;
+    impl MemoryReader for NoRead {
+      fn read_exact(&self, _: u64, _: &mut [u8]) -> Result<(), AnStatus> {
+        panic!("identity mismatch reached memory reader")
+      }
+      fn query(&self, _: u64) -> Result<AnMemoryRegionV1, AnStatus> {
+        panic!("identity mismatch reached memory query")
+      }
+      fn scan_exact(&self, _: u64, _: u64, _: &[u8], _: &[u8], _: u32) -> Result<u64, AnStatus> {
+        panic!("identity mismatch reached signature scan")
+      }
+    }
+
+    let catalog: &'static [BuildProfile] = Box::leak(Box::new([profile().clone()]));
+    let mut base = identity(7);
+    base.version = "fixture".into();
+    let base_module = module();
+    assert!(GameRegistry::from_reader(base.clone(), base_module, fixture(), catalog).is_ok());
+    assert!(matches!(
+      GameRegistry::from_reader(
+        ObservedIdentity {
+          version: "wrong-version".to_owned(),
+          ..base.clone()
+        },
+        base_module,
+        NoRead,
+        catalog
+      ),
+      Err(AN_STATUS_NOT_READY)
+    ));
+    assert!(matches!(
+      GameRegistry::from_reader(
+        ObservedIdentity {
+          executable_name: "other.exe".to_owned(),
+          ..base.clone()
+        },
+        base_module,
+        NoRead,
+        catalog
+      ),
+      Err(AN_STATUS_NOT_READY)
+    ));
+    let mut wrong_machine = module();
+    wrong_machine.machine = 0x014c;
+    assert!(matches!(
+      GameRegistry::from_reader(base.clone(), wrong_machine, NoRead, catalog),
+      Err(AN_STATUS_FAULT)
+    ));
+    let mut wrong_arch = base.clone();
+    wrong_arch.machine = wrong_machine.machine;
+    assert!(matches!(
+      GameRegistry::from_reader(wrong_arch, wrong_machine, NoRead, catalog),
+      Err(AN_STATUS_NOT_READY)
+    ));
+    assert!(matches!(
+      GameRegistry::from_reader(
+        ObservedIdentity {
+          sha256: [8; 32],
+          ..base
+        },
+        module(),
+        NoRead,
+        catalog
+      ),
+      Err(AN_STATUS_FAULT)
+    ));
+  }
+
+  #[test]
+  fn registry_retains_each_selected_records_version_and_artifacts() {
+    let catalog = crate::profiles::fixtures::catalog();
+    for profile in catalog {
+      let mut observed = identity(profile.fingerprint.digest[0]);
+      observed.version = profile.provenance.source_version.into();
+      let mut module = module();
+      module.sha256 = observed.sha256;
+      let registry = GameRegistry::from_reader(observed, module, fixture(), catalog).unwrap();
+      assert!(std::ptr::eq(registry.selected_profile().unwrap(), profile));
+      let source = registry.source_profile();
+      assert_eq!(source.version, profile.provenance.source_version);
+      assert_eq!(source.source_commit, profile.provenance.source_commit);
+      assert_eq!(source.profile_manifest_path, profile.catalog.path);
+      assert_eq!(source.profile_manifest_sha256, profile.catalog.sha256);
+      assert_eq!(
+        registry
+          .selected_profile()
+          .unwrap()
+          .generic
+          .unwrap()
+          .bindings
+          .profile_id,
+        profile.artifacts.unwrap().bindings.profile_id
+      );
+    }
+  }
+
+  #[test]
+  fn executable_versions_can_share_unchanged_source_artifacts() {
+    let source = &crate::profiles::fixtures::catalog()[0];
+    let records = ["2026.11.01.0000.0000", "2026.10.16.0000.0000"]
+      .iter()
+      .enumerate()
+      .map(|(index, version)| {
+        let mut record = source.clone();
+        let generic = Box::leak(Box::new(andromeda_native::GenericBuildProfile {
+          fingerprint: crate::profiles::ffxiv_identity([index as u8 + 1; 32]),
+          opaque_version: Some((*version).into()),
+          bindings: source.generic.unwrap().bindings
+        }));
+        record.generic = Some(generic);
+        record.fingerprint = generic.fingerprint.clone();
+        record
+      })
+      .collect::<Vec<_>>();
+    let catalog: &'static [BuildProfile] = Box::leak(records.into_boxed_slice());
+    for record in catalog {
+      let version = record.generic.unwrap().opaque_version.as_ref().unwrap();
+      let mut observed = identity(record.fingerprint.digest[0]);
+      observed.version = version.clone();
+      let mut metadata = module();
+      metadata.sha256 = record.fingerprint.digest;
+      let registry = GameRegistry::from_reader(observed.clone(), metadata, fixture(), catalog).unwrap();
+      assert_eq!(&registry.observed_identity().unwrap().version, version);
+      assert_eq!(registry.source_profile().version, source.provenance.source_version);
+      assert_ne!(registry.source_profile().version, version);
+      assert!(std::ptr::eq(registry.selected_profile().unwrap(), record));
+      observed.version = "unreviewed-version".into();
+      assert!(matches!(
+        GameRegistry::from_reader(observed, metadata, fixture(), catalog),
+        Err(AN_STATUS_NOT_READY)
+      ));
+    }
   }
 }
 

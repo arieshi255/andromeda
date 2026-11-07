@@ -1,5 +1,6 @@
 #include <stdint.h>
 #include <windows.h>
+#include "../../../andromeda-common/include/andromeda_startup.h"
 
 typedef struct {
   const uint8_t *ptr;
@@ -57,6 +58,27 @@ __declspec(dllexport) BOOL WINAPI inject_andromeda_entrypoint(StartupConfig conf
 __declspec(dllexport) LONG WINAPI load_saw_ready(void) {
   return InterlockedCompareExchange(&g_load_saw_ready, 0, 0);
 }
+
+#ifndef FIXTURE_LEGACY_ONLY
+__declspec(dllexport) uint32_t WINAPI andromeda_startup_v1(
+    const AnStartupRequest *request, uint32_t capacity,
+    AnStartupAcknowledgement *ack, uint32_t ack_capacity) {
+  InterlockedIncrement(&g_entry_call_count);
+  if (!request || capacity < sizeof(*request) || request->struct_size > capacity ||
+      request->struct_size < sizeof(*request) || request->major != 1 || request->minor != 0 ||
+      !ack || ack_capacity < sizeof(*ack)) return AN_STARTUP_INVALID;
+  *ack = (AnStartupAcknowledgement){sizeof(*ack), 1, 0, request->bootstrap_results, 3};
+#ifdef FIXTURE_BAD_ACK
+  ack->bootstrap_results ^= AN_STARTUP_PLAN_INSTALLED;
+#endif
+#ifdef FIXTURE_REJECT
+  ack->payload_results = AN_STARTUP_STRINGS_COPIED;
+  return AN_STARTUP_FAILED;
+#else
+  return AN_STARTUP_OK;
+#endif
+}
+#endif
 
 __declspec(dllexport) LONG WINAPI entry_call_count(void) {
   return InterlockedCompareExchange(&g_entry_call_count, 0, 0);

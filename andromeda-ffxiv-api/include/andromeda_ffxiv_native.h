@@ -7,6 +7,9 @@ extern "C" {
 #endif
 
 typedef AnNativeAddress AnFfxivAddress;
+#define ANDROMEDA_FFXIV_BINDING_COUNT 2831u
+/* Pass this client-compiled schema to open; do not echo the host's schema. */
+static const AnNativeHash ANDROMEDA_FFXIV_SCHEMA = {{ 0x73, 0x1f, 0x09, 0x29, 0x7e, 0xfb, 0x99, 0xde, 0x93, 0x6d, 0xc8, 0x8e, 0x47, 0xe0, 0x36, 0x6f, 0xd6, 0xc8, 0x2f, 0x1e, 0xfa, 0xe2, 0x98, 0xa3, 0x42, 0x14, 0xab, 0x83, 0xb6, 0x84, 0xf2, 0xfb }};
 static inline AnNativeValueV1 andromeda_ffxiv_pack_u8(uint8_t value) { AnNativeValueV1 result = { 1u, 0u, value }; return result; }
 static inline AnNativeValueV1 andromeda_ffxiv_pack_i8(int8_t value) { AnNativeValueV1 result = { 2u, 0u, (uint8_t)value }; return result; }
 static inline AnNativeValueV1 andromeda_ffxiv_pack_u16(uint16_t value) { AnNativeValueV1 result = { 3u, 0u, value }; return result; }

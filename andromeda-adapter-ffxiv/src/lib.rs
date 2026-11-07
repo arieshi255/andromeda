@@ -11,6 +11,7 @@ mod incoming_chat;
 mod native_runtime;
 mod presence_state;
 mod profiles;
+mod recovered33;
 mod registry;
 mod retainer_sale;
 #[cfg(windows)]
@@ -20,14 +21,16 @@ mod sheet_data_encode;
 #[cfg(windows)]
 mod sheet_data_provider;
 #[cfg(windows)]
+mod sheet_families;
+#[cfg(windows)]
 mod sheet_reader;
 #[cfg(windows)]
 mod sheet_schema;
 #[cfg(windows)]
 mod sheet_schema_gate;
 mod structured_chat;
-mod world_admission;
 #[cfg(windows)]
+mod world_admission;
 mod world_resource_capture;
 #[cfg(windows)]
 mod world_resource_preflight;
@@ -39,6 +42,9 @@ mod incoming_chat_integration_tests;
 pub(crate) use c_api::{FfxivNativeEndpoint, native_interface_owner, new_endpoint};
 
 pub use game_api::factory;
+#[cfg(all(windows, feature = "host-test-seam"))]
+#[doc(hidden)]
+pub mod host_test;
 pub use registry::{FFXIV_CHAT_SOURCE_URL, FFXIV_SOURCE_COMMIT, FFXIV_SOURCE_PROFILE};
 
 #[cfg(test)]

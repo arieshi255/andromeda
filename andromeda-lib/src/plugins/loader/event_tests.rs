@@ -1,6 +1,6 @@
 use super::*;
 use andromeda_common::adapters::{
-  AdapterEventDrain, AdapterEventOutcome, AdapterEventPass, SharedEventDrain, callback_scope_guard
+  callback_scope_guard, AdapterEventDrain, AdapterEventOutcome, AdapterEventPass, SharedEventDrain
 };
 use semver::{Version, VersionReq};
 use std::collections::BTreeMap;
@@ -428,6 +428,11 @@ fn adapter_events_share_budget_and_close_before_stop_and_quarantine() {
     "ADAPTER_EVENT_HOST_BODY_DONE budget=shared64 ui_lookup=allowed stale_drawing=blocked stop_before_cleanup=verified healthy=progressed quarantine=closed"
   );
   assert_eq!(UNEXPECTED_DRAW.load(Ordering::Acquire), 0);
+  println!(
+    "LIFECYCLE_THREAD_TRACE render_a={owner_a:?} render_b={owner_b:?} lifecycle={:?} adapter={:?} stale-ui-draws=0 stop-after-close=1",
+    ORIGINAL_LIFECYCLE_OBSERVATIONS.get().unwrap().lock().unwrap(),
+    drain.callback_threads.lock().unwrap()
+  );
 }
 
 #[test]

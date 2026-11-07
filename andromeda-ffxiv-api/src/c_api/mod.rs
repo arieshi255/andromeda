@@ -25,8 +25,8 @@ pub const VALUE_F64: u32 = 10;
 pub const VALUE_ADDRESS: u32 = 11;
 pub const SCHEMA: AnNativeHash = AnNativeHash {
   bytes: [
-    0x57, 0xfc, 0x91, 0x00, 0x90, 0x7c, 0x63, 0xad, 0xdc, 0x9b, 0xdf, 0x7b, 0x07, 0x5b, 0x90, 0x39, 0xd0, 0xd7, 0x45,
-    0xcb, 0x37, 0xa6, 0x30, 0x8c, 0x01, 0xbc, 0x57, 0xdf, 0x19, 0xe4, 0xfc, 0x34
+    0x73, 0x1f, 0x09, 0x29, 0x7e, 0xfb, 0x99, 0xde, 0x93, 0x6d, 0xc8, 0x8e, 0x47, 0xe0, 0x36, 0x6f, 0xd6, 0xc8, 0x2f,
+    0x1e, 0xfa, 0xe2, 0x98, 0xa3, 0x42, 0x14, 0xab, 0x83, 0xb6, 0x84, 0xf2, 0xfb
   ]
 };
 fn value(kind: u32, bits: u64) -> Value {
@@ -66,7 +66,7 @@ fn context_status(error: crate::native::support::ContextError) -> AnStatus {
     _ => AN_STATUS_FAULT
   }
 }
-fn check(args: &[Value], index: usize, kind: u32, width: u32) -> Result<u64, AnStatus> {
+fn check(args: &[Value], index: usize, kind: u32, width: u32) -> core::result::Result<u64, AnStatus> {
   let Some(value) = args.get(index) else {
     return Err(AN_STATUS_INVALID_ARGUMENT);
   };
@@ -75,18 +75,18 @@ fn check(args: &[Value], index: usize, kind: u32, width: u32) -> Result<u64, AnS
   }
   Ok(value.bits)
 }
-fn check_bool(args: &[Value], index: usize) -> Result<u64, AnStatus> {
+fn check_bool(args: &[Value], index: usize) -> core::result::Result<u64, AnStatus> {
   let bits = check(args, index, VALUE_U8, 8)?;
   if bits > 1 { Err(AN_STATUS_INVALID_ARGUMENT) } else { Ok(bits) }
 }
-fn bool_result(bits: u64) -> Result<Value, AnStatus> {
+fn bool_result(bits: u64) -> core::result::Result<Value, AnStatus> {
   if bits <= 1 {
     Ok(value(VALUE_U8, bits))
   } else {
     Err(AN_STATUS_FAULT)
   }
 }
-pub fn describe(binding: Binding) -> Result<Info, AnStatus> {
+pub fn describe(binding: Binding) -> core::result::Result<Info, AnStatus> {
   if let Some((_, info)) = dispatch_000::metadata(binding) {
     return Ok(info);
   }
@@ -361,7 +361,7 @@ pub unsafe fn invoke<P: NativeProvider>(
   binding: Binding,
   receiver: u64,
   args: &[Value]
-) -> Result<Value, AnStatus> {
+) -> core::result::Result<Value, AnStatus> {
   if let Some((index, _)) = dispatch_000::metadata(binding) {
     return match index {
       _ => dispatch_000::invoke(context, index, receiver, args)

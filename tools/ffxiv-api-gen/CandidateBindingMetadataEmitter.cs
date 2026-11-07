@@ -10,7 +10,7 @@ namespace Andromeda.FfxivApiGen;
 /// not shared with the frozen profile writer: candidate facts must be complete
 /// in the current IR and coverage, rather than being filled from persisted
 /// compatibility overrides.
-internal static class CandidateBindingMetadataEmitter
+internal static partial class CandidateBindingMetadataEmitter
 {
     private const string Discriminator = "andromeda.candidate-binding-metadata.v1";
     private const string AddonTableId = "P:FFXIVClientStructs.FFXIV.Component.GUI.AtkUnitBase.StaticVirtualTablePointer";

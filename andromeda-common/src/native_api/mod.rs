@@ -192,7 +192,13 @@ impl NativeInterfaceOwner {
     self.inner.sessions.validate(session)
   }
 
-  fn open(&self, session: *mut c_void, token: u64, expected: *const AnNativeHash) -> Result<u64, AnStatus> {
+  fn open(
+    &self,
+    session: *mut c_void,
+    token: u64,
+    expected: *const AnNativeHash,
+    out: *mut AnNativeContext
+  ) -> Result<u64, AnStatus> {
     if token != self.inner.token {
       return Err(AN_STATUS_STALE);
     }
@@ -202,6 +208,7 @@ impl NativeInterfaceOwner {
     let session_id = self.validate_session(session)?;
     let session_guard = self.inner.services.admit_session(session_id)?;
     let endpoint_guard = self.inner.endpoint_gate.admit().map_err(|_| AN_STATUS_NOT_READY)?;
+    unsafe { ptr::write(out, 0) };
     let expected = unsafe { *expected };
     if expected != self.inner.endpoint.schema() {
       return Err(AN_STATUS_VERSION);
@@ -219,6 +226,7 @@ impl NativeInterfaceOwner {
       .lock()
       .map_err(|_| AN_STATUS_NOT_READY)?
       .insert(context, record);
+    unsafe { ptr::write(out, context) };
     drop(endpoint_guard);
     drop(session_guard);
     Ok(context)
@@ -227,9 +235,6 @@ impl NativeInterfaceOwner {
   fn close(&self, session: *mut c_void, token: u64, context: u64) -> Result<(), AnStatus> {
     let session_id = self.validate_session(session)?;
     if token != self.inner.token || context == 0 {
-      return Err(AN_STATUS_STALE);
-    }
-    if self.inner.endpoint_gate.is_closed() {
       return Err(AN_STATUS_STALE);
     }
     let record = self
@@ -243,7 +248,6 @@ impl NativeInterfaceOwner {
     if record.session_id != session_id {
       return Err(AN_STATUS_REVOKED);
     }
-    let _session_guard = self.inner.services.admit_session(session_id)?;
     record.gate.close();
     let removed = self
       .inner
@@ -260,12 +264,27 @@ impl NativeInterfaceOwner {
     session: *mut c_void,
     token: u64,
     context: u64,
-    binding: &AnNativeBindingId
-  ) -> Result<AnNativeBindingInfoV1, AnStatus> {
+    binding: *const AnNativeBindingId,
+    out: *mut AnNativeBindingInfoV1
+  ) -> AnStatus {
     let (_session_id, record, _session_guard, _endpoint_guard, _context_guard) =
-      self.admit_context_full(session, token, context)?;
-    let info = record.endpoint.describe(binding).ok_or(AN_STATUS_NOT_FOUND)?;
-    validate_info(info, binding)
+      match self.admit_context_full(session, token, context) {
+        Ok(value) => value,
+        Err(status) => return status
+      };
+    unsafe { ptr::write(out, AnNativeBindingInfoV1::default()) };
+    let binding = unsafe { *binding };
+    let info = match record.endpoint.describe(&binding).ok_or(AN_STATUS_NOT_FOUND) {
+      Ok(info) => info,
+      Err(status) => return status
+    };
+    match validate_info(info, &binding) {
+      Ok(info) => {
+        unsafe { ptr::write(out, info) };
+        AN_OK
+      }
+      Err(status) => status
+    }
   }
 
   fn invoke(
@@ -273,30 +292,39 @@ impl NativeInterfaceOwner {
     session: *mut c_void,
     token: u64,
     context: u64,
-    binding: &AnNativeBindingId,
-    expected_contract: &AnNativeHash,
+    binding: *const AnNativeBindingId,
+    expected_contract: *const AnNativeHash,
     receiver: AnNativeAddress,
-    arguments: &[AnNativeValueV1],
-    result: &mut AnNativeValueV1
+    arguments: *const AnNativeValueV1,
+    count: u32,
+    out: *mut AnNativeValueV1
   ) -> AnStatus {
-    if arguments.len() > AN_NATIVE_MAX_ARGUMENTS as usize || arguments.iter().any(|value| !valid_value(value)) {
-      return AN_STATUS_INVALID_ARGUMENT;
-    }
     let (_session_id, record, _session_guard, _endpoint_guard, _context_guard) =
       match self.admit_context_full(session, token, context) {
         Ok(value) => value,
         Err(status) => return status
       };
+    unsafe { ptr::write(out, AnNativeValueV1::default()) };
+    let binding = unsafe { *binding };
+    let expected_contract = unsafe { *expected_contract };
+    let arguments = if count == 0 {
+      &[]
+    } else {
+      unsafe { std::slice::from_raw_parts(arguments, count as usize) }
+    };
+    if arguments.len() > AN_NATIVE_MAX_ARGUMENTS as usize || arguments.iter().any(|value| !valid_value(value)) {
+      return AN_STATUS_INVALID_ARGUMENT;
+    }
     let info = match record
       .endpoint
-      .describe(binding)
+      .describe(&binding)
       .ok_or(AN_STATUS_NOT_FOUND)
-      .and_then(|info| validate_info(info, binding))
+      .and_then(|info| validate_info(info, &binding))
     {
       Ok(info) => info,
       Err(status) => return status
     };
-    if expected_contract != &info.wire_contract {
+    if expected_contract != info.wire_contract {
       return AN_STATUS_VERSION;
     }
     if info.marshal_status != AN_OK {
@@ -305,14 +333,29 @@ impl NativeInterfaceOwner {
     if arguments.len() != info.argument_count as usize {
       return AN_STATUS_INVALID_ARGUMENT;
     }
-    let validation = record.endpoint.validate_arguments(binding, arguments, receiver);
+    let validation = record.endpoint.validate_arguments(&binding, arguments, receiver);
     if validation != AN_OK {
       return validation;
     }
-    let status = unsafe { record.endpoint.typed_dispatch(binding, receiver, arguments, result) };
-    if status == AN_OK && (!valid_value(result) || result.kind != info.result_kind) {
+    let mut result = AnNativeValueV1::default();
+    let status = unsafe {
+      record
+        .endpoint
+        .typed_dispatch(&binding, receiver, arguments, &mut result)
+    };
+    if status == AN_OK && (!valid_value(&result) || result.kind != info.result_kind) {
       AN_STATUS_FAULT
     } else {
+      if status == AN_OK {
+        #[cfg(test)]
+        BEFORE_RESULT_WRITE.with(|slot| {
+          let probe = slot.borrow_mut().take();
+          if let Some(probe) = probe {
+            probe();
+          }
+        });
+        unsafe { ptr::write(out, result) };
+      }
       status
     }
   }
@@ -324,15 +367,18 @@ impl NativeInterfaceOwner {
     context: u64,
     address: u64,
     output: *mut c_void,
-    length: u64
+    length: u64,
+    out_copied: *mut u64
   ) -> Result<u64, AnStatus> {
     let (session_id, _record, _session_guard, _endpoint_guard, _context_guard) =
       self.admit_context_full(session, token, context)?;
+    unsafe { ptr::write(out_copied, 0) };
     if length > AN_NATIVE_MAX_COPY || (length != 0 && output.is_null()) || length > isize::MAX as u64 {
       return Err(AN_STATUS_INVALID_ARGUMENT);
     }
     let (status, copied) = unsafe { self.inner.services.copy_from_native(address, output.cast(), length) };
     let _ = session_id;
+    unsafe { ptr::write(out_copied, copied) };
     if status == AN_OK || status == andromeda_abi::AN_STATUS_PARTIAL {
       Ok(copied)
     } else {
@@ -464,15 +510,11 @@ unsafe extern "C" fn native_open(
   if out.is_null() {
     return AN_STATUS_INVALID_ARGUMENT;
   }
-  unsafe { ptr::write(out, 0) };
   catch_unwind(AssertUnwindSafe(|| {
-    owner_for(token).and_then(|owner| owner.open(session, token, expected))
+    owner_for(token).and_then(|owner| owner.open(session, token, expected, out))
   }))
   .map_or(AN_STATUS_FAULT, |result| match result {
-    Ok(context) => {
-      unsafe { ptr::write(out, context) };
-      AN_OK
-    }
+    Ok(_) => AN_OK,
     Err(status) => status
   })
 }
@@ -498,16 +540,11 @@ unsafe extern "C" fn native_describe(
   if capacity < size_of::<AnNativeBindingInfoV1>() as u32 {
     return AN_STATUS_BUFFER_TOO_SMALL;
   }
-  unsafe { ptr::write(out, AnNativeBindingInfoV1::default()) };
-  let binding = unsafe { *binding };
   catch_unwind(AssertUnwindSafe(|| {
-    owner_for(token).and_then(|owner| owner.describe(session, token, context, &binding))
+    owner_for(token).map(|owner| owner.describe(session, token, context, binding, out))
   }))
   .map_or(AN_STATUS_FAULT, |result| match result {
-    Ok(info) => {
-      unsafe { ptr::write(out, info) };
-      AN_OK
-    }
+    Ok(status) => status,
     Err(status) => status
   })
 }
@@ -531,36 +568,16 @@ unsafe extern "C" fn native_invoke(
   {
     return AN_STATUS_INVALID_ARGUMENT;
   }
-  unsafe { ptr::write(out, AnNativeValueV1::default()) };
-  let binding = unsafe { *binding };
-  let expected = unsafe { *expected };
-  let args = if count == 0 {
-    &[]
-  } else {
-    unsafe { std::slice::from_raw_parts(arguments, count as usize) }
-  };
   catch_unwind(AssertUnwindSafe(|| {
-    owner_for(token)
-      .map(|owner| (owner, binding, expected, args))
-      .and_then(|(owner, binding, expected, args)| {
-        let mut result = AnNativeValueV1::default();
-        let status = owner.invoke(
-          session,
-          token,
-          context,
-          &binding,
-          &expected,
-          receiver,
-          args,
-          &mut result
-        );
-        if status == AN_OK {
-          unsafe { ptr::write(out, result) };
-        }
-        Ok(status)
-      })
+    owner_for(token).map(|owner| {
+      owner.invoke(
+        session, token, context, binding, expected, receiver, arguments, count, out
+      )
+    })
   }))
-  .map_or(AN_STATUS_FAULT, |result| result.unwrap_or_else(|status| status))
+  .map_or(AN_STATUS_FAULT, |result| {
+    result.map_or_else(|status| status, |status| status)
+  })
 }
 
 unsafe extern "C" fn native_copy_from_native(
@@ -575,17 +592,25 @@ unsafe extern "C" fn native_copy_from_native(
   if out_copied.is_null() {
     return AN_STATUS_INVALID_ARGUMENT;
   }
-  unsafe { ptr::write(out_copied, 0) };
   catch_unwind(AssertUnwindSafe(|| {
-    owner_for(token).and_then(|owner| owner.copy_from_native(session, token, context, address, output, length))
+    owner_for(token)
+      .and_then(|owner| owner.copy_from_native(session, token, context, address, output, length, out_copied))
   }))
   .map_or(AN_STATUS_FAULT, |result| match result {
     Ok(copied) => {
-      unsafe { ptr::write(out_copied, copied) };
-      if copied < length { andromeda_abi::AN_STATUS_PARTIAL } else { AN_OK }
+      if copied < length {
+        andromeda_abi::AN_STATUS_PARTIAL
+      } else {
+        AN_OK
+      }
     }
     Err(status) => status
   })
+}
+
+#[cfg(test)]
+thread_local! {
+  static BEFORE_RESULT_WRITE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
@@ -648,6 +673,60 @@ mod tests {
         Ok(context as usize as u64)
       }
     }
+  }
+
+  #[test]
+  fn native_session_stays_admitted_after_dispatch_until_final_output_store() {
+    let services = CommonServices::new();
+    let schema = AnNativeHash { bytes: [3; 32] };
+    let contract = AnNativeHash { bytes: [4; 32] };
+    let endpoint = Arc::new(Endpoint {
+      calls: AtomicU32::new(0),
+      panic: false,
+      schema,
+      contract
+    });
+    let owner = NativeInterfaceOwner::new(endpoint.clone(), services.clone(), Arc::new(Sessions)).unwrap();
+    let session = 51usize as *mut c_void;
+    let mut context = 0;
+    assert_eq!(
+      unsafe { owner.table().open.unwrap()(session, owner.interface_token(), &schema, &mut context) },
+      AN_OK
+    );
+    let copy = services.clone();
+    let observed = Arc::new(AtomicU32::new(0));
+    let witness = observed.clone();
+    BEFORE_RESULT_WRITE.with(|slot| {
+      *slot.borrow_mut() = Some(Box::new(move || {
+        assert_eq!(endpoint.calls.load(Ordering::Acquire), 1, "dispatch body has finished");
+        copy.close_session_admission(51).unwrap();
+        assert!(
+          !copy.session_quiescent(51),
+          "final output write must still own admission"
+        );
+        witness.fetch_add(1, Ordering::Release);
+      }))
+    });
+    let mut result = AnNativeValueV1::default();
+    assert_eq!(
+      unsafe {
+        owner.table().invoke.unwrap()(
+          session,
+          owner.interface_token(),
+          context,
+          &AnNativeBindingId { bytes: [8; 16] },
+          &contract,
+          0,
+          ptr::null(),
+          0,
+          &mut result
+        )
+      },
+      AN_OK
+    );
+    assert_eq!(observed.load(Ordering::Acquire), 1);
+    assert!(services.session_quiescent(51));
+    println!("NATIVE_OUTPUT_TAIL_BODY_DONE dispatch=finished close=nonquiet final-output=guarded returned=quiet");
   }
 
   #[test]
@@ -778,6 +857,106 @@ mod tests {
         )
       },
       AN_STATUS_REVOKED
+    );
+  }
+
+  #[test]
+  fn cached_native_table_is_denied_after_common_close_without_touching_outputs() {
+    let services = CommonServices::new();
+    let schema = AnNativeHash { bytes: [0x31; 32] };
+    let contract = AnNativeHash { bytes: [0x32; 32] };
+    let owner = NativeInterfaceOwner::new(
+      Arc::new(Endpoint {
+        calls: AtomicU32::new(0),
+        panic: false,
+        schema,
+        contract
+      }),
+      services.clone(),
+      Arc::new(Sessions)
+    )
+    .expect("owner");
+    let session = 17usize as *mut c_void;
+    let mut context = 0;
+    assert_eq!(
+      unsafe { owner.table().open.unwrap()(session, owner.interface_token(), &schema, &mut context) },
+      AN_OK
+    );
+    services.close_session_admission(17).expect("close admission");
+
+    let binding = AnNativeBindingId { bytes: [0x33; 16] };
+    let mut result = AnNativeValueV1 {
+      kind: AN_NATIVE_KIND_U64,
+      reserved: 0,
+      bits: 0xA5A5_A5A5_A5A5_A5A5
+    };
+    assert_eq!(
+      unsafe {
+        owner.table().invoke.unwrap()(
+          session,
+          owner.interface_token(),
+          context,
+          &binding,
+          &contract,
+          0,
+          ptr::null(),
+          0,
+          &mut result
+        )
+      },
+      AN_STATUS_REVOKED
+    );
+    assert_eq!(result.bits, 0xA5A5_A5A5_A5A5_A5A5);
+
+    let mut info = AnNativeBindingInfoV1 {
+      binding: AnNativeBindingId { bytes: [0xA5; 16] },
+      ..Default::default()
+    };
+    assert_eq!(
+      unsafe {
+        owner.table().describe.unwrap()(
+          session,
+          owner.interface_token(),
+          context,
+          &binding,
+          &mut info,
+          size_of::<AnNativeBindingInfoV1>() as u32
+        )
+      },
+      AN_STATUS_REVOKED
+    );
+    assert_eq!(info.binding.bytes, [0xA5; 16]);
+
+    let mut output = [0xA5u8; 8];
+    let mut copied = 0xA5A5_A5A5_A5A5_A5A5;
+    assert_eq!(
+      unsafe {
+        owner.table().copy_from_native.unwrap()(
+          session,
+          owner.interface_token(),
+          context,
+          output.as_ptr() as usize as u64,
+          output.as_mut_ptr().cast(),
+          output.len() as u64,
+          &mut copied
+        )
+      },
+      AN_STATUS_REVOKED
+    );
+    assert_eq!(output, [0xA5; 8]);
+    assert_eq!(copied, 0xA5A5_A5A5_A5A5_A5A5);
+
+    let mut denied_context = 0xA5A5_A5A5_A5A5_A5A5;
+    assert_eq!(
+      unsafe { owner.table().open.unwrap()(session, owner.interface_token(), &schema, &mut denied_context) },
+      AN_STATUS_REVOKED
+    );
+    assert_eq!(denied_context, 0xA5A5_A5A5_A5A5_A5A5);
+
+    assert_eq!(
+      unsafe { owner.table().close.unwrap()(session, owner.interface_token(), context) },
+      AN_OK,
+      "native cleanup remains available after admission closes"
     );
   }
 

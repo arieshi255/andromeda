@@ -1,10 +1,10 @@
 use std::{
   ffi::c_void,
-  panic::{AssertUnwindSafe, catch_unwind},
+  panic::{catch_unwind, AssertUnwindSafe},
   ptr
 };
 
-use andromeda_abi::{AN_OK, AN_STATUS_FAULT, AN_STATUS_INVALID_ARGUMENT, AN_STATUS_REVOKED, AnStatus, AnStr};
+use andromeda_abi::{AnStatus, AnStr, AN_OK, AN_STATUS_FAULT, AN_STATUS_INVALID_ARGUMENT, AN_STATUS_REVOKED};
 
 use super::{model::*, session::*};
 
@@ -34,6 +34,16 @@ pub(super) unsafe fn host_log_impl(context: *mut c_void, level: u32, message: An
   if session.is_revoked() {
     return AN_STATUS_REVOKED;
   }
+  // Stop may log synchronously after work admission closes. Other threads
+  // must retain admission through the final read of plugin-owned bytes.
+  let _admitted = if stop_callback_authorized(session.id) {
+    None
+  } else {
+    match crate::plugins::common_api::services().admit_session(session.id) {
+      Ok(guard) => Some(guard),
+      Err(status) => return status
+    }
+  };
   let Ok(message) = copy_host_string(message) else {
     return AN_STATUS_INVALID_ARGUMENT;
   };
@@ -70,7 +80,6 @@ pub(super) unsafe fn host_query_impl(
   if output.is_null() {
     return AN_STATUS_INVALID_ARGUMENT;
   }
-  unsafe { *output = ptr::null() };
   let Some(session) = lookup_session(context) else {
     return AN_STATUS_REVOKED;
   };
@@ -80,6 +89,15 @@ pub(super) unsafe fn host_query_impl(
   if !callback_authorized(session.id) {
     return AN_STATUS_REVOKED;
   }
+  let _admitted = if stop_callback_authorized(session.id) {
+    None
+  } else {
+    match crate::plugins::common_api::services().admit_session(session.id) {
+      Ok(guard) => Some(guard),
+      Err(status) => return status
+    }
+  };
+  unsafe { *output = ptr::null() };
   let Ok(name) = copy_host_string(name) else {
     return AN_STATUS_INVALID_ARGUMENT;
   };

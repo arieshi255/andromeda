@@ -18,11 +18,12 @@ use andromeda_ffxiv_api::native::client::game::Conditions;
 use andromeda_ffxiv_api::presence_state::{
   AnFfxivPresenceStateSnapshotFn, AnFfxivPresenceStateV1, AnFfxivPresenceStateV1Table, FLAG_CHARACTER_CONTINUITY,
   FLAG_LOCAL_CHARACTER_ABSENT, FLAG_PRODUCER_READY, FLAG_STATE_KNOWN, KNOWN_CHARACTER_NAME, KNOWN_CONDITIONS,
-  KNOWN_CONTENT_ID, KNOWN_CURRENT_WORLD, KNOWN_FREE_COMPANY_TAG, KNOWN_HOME_WORLD, KNOWN_HOUSING_WARD, KNOWN_JOB,
-  KNOWN_LEVEL, KNOWN_LOADING, KNOWN_ONLINE, KNOWN_ONLINE_STATUS_ID, KNOWN_PARTY_COUNT, KNOWN_PUBLIC_INSTANCE,
-  KNOWN_TERRITORY, LOADING_LOADED, OBSERVATION_KIND_LOCAL_CHARACTER_ABSENT, OBSERVATION_KIND_READY,
-  OBSERVATION_PROVENANCE_LOGGED_IN_LOCAL_CHARACTER_MISSING, OBSERVATION_PROVENANCE_NATIVE_READY, ONLINE_ONLINE,
-  PRESENCE_STATE_ABI_MAJOR, PRESENCE_STATE_ABI_MINOR, PRESENCE_STATE_NAMESPACE
+  KNOWN_CONTENT_ID, KNOWN_CURRENT_WORLD, KNOWN_CUTSCENE_CONDITIONS, KNOWN_DUTY_CONDITION, KNOWN_FREE_COMPANY_TAG,
+  KNOWN_HOME_WORLD, KNOWN_HOUSING_WARD, KNOWN_JOB, KNOWN_LEVEL, KNOWN_LOADING, KNOWN_ONLINE, KNOWN_ONLINE_STATUS_ID,
+  KNOWN_PARTY_COUNT, KNOWN_PUBLIC_INSTANCE, KNOWN_TERRITORY, LOADING_LOADED, OBSERVATION_KIND_LOCAL_CHARACTER_ABSENT,
+  OBSERVATION_KIND_READY, OBSERVATION_PROVENANCE_LOGGED_IN_LOCAL_CHARACTER_MISSING,
+  OBSERVATION_PROVENANCE_NATIVE_READY, ONLINE_ONLINE, PRESENCE_STATE_ABI_MAJOR, PRESENCE_STATE_ABI_MINOR,
+  PRESENCE_STATE_NAMESPACE
 };
 use andromeda_richpresence_core::{
   ClearReason, Continuity, Field, PlayerSnapshot, Policy, PolicyError, PolicyReducer, PresenceSnapshot, SessionMode,
@@ -1799,24 +1800,30 @@ fn policy_with_optional_fields_omitted(
   snapshot: &PresenceSnapshot
 ) -> andromeda_richpresence_core::Config {
   let mut policy = config.policy.clone();
-  if matches!(snapshot.player.ward, Field::Unknown(_)) {
-    for template in [
-      &mut policy.detail_template,
-      &mut policy.state_template,
-      &mut policy.small_image_text_template,
-      &mut policy.large_image_text_template
-    ] {
-      omit_template_tag(template, "ward");
+  // Partial native families can publish character/location/job without world
+  // or housing identity. Omit only unavailable display tags; keep the copied
+  // observations unknown and retain the distinct in-duty FC-cache policy.
+  for (tag, unavailable) in [
+    ("ward", matches!(snapshot.player.ward, Field::Unknown(_))),
+    ("instance", matches!(snapshot.player.instance, Field::Unknown(_))),
+    ("world", matches!(snapshot.player.current_world, Field::Unknown(_))),
+    ("homeworld", matches!(snapshot.player.home_world, Field::Unknown(_))),
+    ("dc", matches!(snapshot.player.data_center, Field::Unknown(_))),
+    (
+      "fc",
+      matches!(snapshot.player.fc_tag, Field::Unknown(UnknownReason::Unavailable))
+    )
+  ] {
+    if !unavailable {
+      continue;
     }
-  }
-  if matches!(snapshot.player.instance, Field::Unknown(_)) {
     for template in [
       &mut policy.detail_template,
       &mut policy.state_template,
       &mut policy.small_image_text_template,
       &mut policy.large_image_text_template
     ] {
-      omit_template_tag(template, "instance");
+      omit_template_tag(template, tag);
     }
   }
   policy

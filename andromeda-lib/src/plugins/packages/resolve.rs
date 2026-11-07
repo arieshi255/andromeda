@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use semver::{Version, VersionReq};
 
 use super::{
-  catalog::{CatalogRelease, RepositoryCatalog, exact_requirement},
+  catalog::{exact_requirement, CatalogRelease, RepositoryCatalog},
   manifest::validate_id,
   store::{ActiveManifest, InstallReceipt}
 };
@@ -437,6 +437,7 @@ mod tests {
         id: id.to_string(),
         binary: PathBuf::from("plugin.dll"),
         abi_major: 1,
+        hot_update: false,
         name: None,
         description: None,
         logo: None,
@@ -583,15 +584,13 @@ mod tests {
         .unwrap_err()
         .contains("stale")
     );
-    assert!(
-      resolve_one(
-        &requested,
-        &[repository("https://one", vec![requested.clone(), repository_drift])],
-        &[]
-      )
-      .unwrap_err()
-      .contains("multiple repositories")
-    );
+    assert!(resolve_one(
+      &requested,
+      &[repository("https://one", vec![requested.clone(), repository_drift])],
+      &[]
+    )
+    .unwrap_err()
+    .contains("multiple repositories"));
 
     let mut changed = requested.clone();
     changed.sha256 = "bb".repeat(32);

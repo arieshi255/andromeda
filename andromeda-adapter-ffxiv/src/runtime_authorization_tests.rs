@@ -20,6 +20,16 @@ fn forged_production_flags_are_rejected_by_test_catalog_injection() {
 }
 
 #[test]
+fn selected_synthetic_families_do_not_grant_production_authorization() {
+  let catalog = profiles::fixtures::catalog();
+  let selected = profiles::select_families(catalog, &catalog[0].fingerprint, "fixture-a").unwrap();
+  assert!(matches!(
+    FfxivNativeRuntime::authorize_selected(selected),
+    Err(ProfileError::UnknownBuild)
+  ));
+}
+
+#[test]
 fn mixed_logical_modules_are_rejected_before_runtime_construction() {
   use andromeda_native::support::{
     AbiContract, BindingEntry, BindingId, BindingRoute, CallingConvention, DirectRoute, HiddenReturn, LayoutContract,
@@ -65,11 +75,15 @@ fn mixed_logical_modules_are_rejected_before_runtime_construction() {
     bindings
   }));
   let profile = profiles::BuildProfile {
+    implementation: profiles::NativeImplementation::Pinned,
     generic: Some(generic),
     fingerprint: generic.fingerprint.clone(),
     provenance: profiles::PROVENANCE,
     catalog: profiles::CATALOG,
     projection_contracts: &[],
+    artifacts: None,
+    execution_bindings: None,
+    sheet_schema: None,
     chat: None,
     selectable: true,
     test_only: true
@@ -91,12 +105,28 @@ mod windows_runtime_fixtures {
     services: &CommonServices,
     metadata: andromeda_abi::AnModuleV1,
     version: &'static str
-  ) -> &'static profiles::BuildProfile {
-    let mut pattern = [0u8; 16];
-    let (status, actual) = unsafe { services.read(metadata.base, pattern.as_mut_ptr(), pattern.len() as u64) };
+  ) -> (&'static profiles::BuildProfile, u64) {
+    // Static wrappers now discover instruction anchors in .text, not the DOS
+    // header. Keep two independently fingerprinted, retained system modules.
+    let mut headers = [0u8; 4096];
+    assert_eq!(
+      unsafe { services.read(metadata.base, headers.as_mut_ptr(), 4096) },
+      (0, 4096)
+    );
+    let nt = u32::from_le_bytes(headers[60..64].try_into().unwrap()) as usize;
+    let count = u16::from_le_bytes(headers[nt + 6..nt + 8].try_into().unwrap()) as usize;
+    let optional = u16::from_le_bytes(headers[nt + 20..nt + 22].try_into().unwrap()) as usize;
+    let table = nt + 24 + optional;
+    let text = headers[table..table + count * 40]
+      .chunks_exact(40)
+      .find(|section| &section[..8] == b".text\0\0\0")
+      .expect("fixture module .text");
+    let anchor = metadata.base + u32::from_le_bytes(text[12..16].try_into().unwrap()) as u64;
+    let mut pattern = [0u8; 64];
+    let (status, actual) = unsafe { services.read(anchor, pattern.as_mut_ptr(), pattern.len() as u64) };
     assert_eq!((status, actual), (0, pattern.len() as u64));
     let pattern: &'static [u8] = Box::leak(Box::new(pattern));
-    let mask: &'static [u8] = Box::leak(Box::new([1u8; 16]));
+    let mask: &'static [u8] = Box::leak(Box::new([1u8; 64]));
     let entry = BindingEntry::new(
       STATIC_SPEC.id,
       STATIC_SPEC.abi,
@@ -109,25 +139,28 @@ mod windows_runtime_fixtures {
       })
     );
     let entries: &'static [BindingEntry] = Box::leak(Box::new([entry]));
-    let bindings: &'static BindingProfile = Box::leak(Box::new(BindingProfile::new(
-      binding_metadata::PINNED_PROFILE_ID,
-      entries
-    )));
+    let profile_id = if version == "fixture-a" { 0xA11C_E001 } else { 0xB22C_E002 };
+    let bindings: &'static BindingProfile = Box::leak(Box::new(BindingProfile::new(profile_id, entries)));
     let generic = Box::leak(Box::new(andromeda_native::GenericBuildProfile {
       fingerprint: profiles::ffxiv_identity(metadata.sha256),
       opaque_version: Some(version.to_owned()),
       bindings
     }));
-    Box::leak(Box::new(profiles::BuildProfile {
+    let profile = Box::leak(Box::new(profiles::BuildProfile {
+      implementation: profiles::NativeImplementation::Pinned,
       generic: Some(generic),
       fingerprint: generic.fingerprint.clone(),
       provenance: profiles::PROVENANCE,
       catalog: profiles::CATALOG,
       projection_contracts: &[],
+      artifacts: None,
+      execution_bindings: None,
+      sheet_schema: None,
       chat: None,
       selectable: true,
       test_only: true
-    }))
+    }));
+    (profile, anchor)
   }
 
   #[test]
@@ -137,9 +170,13 @@ mod windows_runtime_fixtures {
       .open_module_retained(801, "kernel32.dll")
       .expect("kernel module");
     let (metadata_b, module_b) = services.open_module_retained(802, "ntdll.dll").expect("ntdll module");
-    let profile_a = fixture_profile(&services, metadata_a, "fixture-a");
-    let profile_b = fixture_profile(&services, metadata_b, "fixture-b");
+    let (profile_a, anchor_a) = fixture_profile(&services, metadata_a, "fixture-a");
+    let (profile_b, anchor_b) = fixture_profile(&services, metadata_b, "fixture-b");
     assert_ne!(profile_a.fingerprint, profile_b.fingerprint);
+    assert_ne!(
+      profile_a.generic.unwrap().bindings.profile_id,
+      profile_b.generic.unwrap().bindings.profile_id
+    );
 
     let runtime_a = FfxivNativeRuntime::new(
       services.clone(),
@@ -166,8 +203,8 @@ mod windows_runtime_fixtures {
     let data_b = unsafe { MacroDecoder::get_macro_time_e061c7b55e(&context_b) }
       .unwrap()
       .unwrap();
-    assert_eq!(data_a.address(), metadata_a.base);
-    assert_eq!(data_b.address(), metadata_b.base);
+    assert_eq!(data_a.address(), anchor_a);
+    assert_eq!(data_b.address(), anchor_b);
     assert_ne!(runtime_a.module().handle(), profiles::REVIEWED_LOGICAL_MODULE_ID);
     assert_ne!(runtime_b.module().handle(), profiles::REVIEWED_LOGICAL_MODULE_ID);
   }
@@ -178,7 +215,7 @@ mod windows_runtime_fixtures {
     let (metadata, module) = services
       .open_module_retained(803, "kernel32.dll")
       .expect("kernel module");
-    let profile = fixture_profile(&services, metadata, "retention-fixture");
+    let (profile, anchor) = fixture_profile(&services, metadata, "retention-fixture");
     let runtime = FfxivNativeRuntime::new(
       services.clone(),
       803,
@@ -194,7 +231,7 @@ mod windows_runtime_fixtures {
     services.revoke_session(803);
     assert_eq!(runtime.deactivate(), TeardownResult::FailedResident);
     drop(runtime);
-    assert_eq!(prepared.data().address(), metadata.base);
+    assert_eq!(prepared.data().address(), anchor);
     drop(prepared);
   }
 }

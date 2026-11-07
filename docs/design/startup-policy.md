@@ -70,12 +70,15 @@ every payload loading path, not only the normal startup route.
 ## Payload boundary and separate runtime adapter
 
 After explicit `AndromedaInitialize` succeeds through its preflight pin, the
-entry DLL loads `andromeda.dll` and passes
-the unchanged borrowed `StartupConfig` spans, including the empty diagnostic
-version hint. The payload's optional `ffxiv` feature and
+entry DLL loads `andromeda.dll` and uses the
+[versioned handshake](startup-handshake.md), including borrowed UTF-8 spans and
+the empty diagnostic version hint. Readiness requires a valid payload acknowledgement.
+The legacy by-value export remains available for old callers. The payload's optional `ffxiv` feature and
 `andromeda-adapter-ffxiv` are a separate, post-load runtime composition. The
 payload build is generic when that feature is disabled; its runtime adapter
-uses the unchanged, intentionally empty `VERIFIED_FFXIV_BUILDS` allowlist.
+uses the exact reviewed executable catalog in
+`andromeda-adapter-ffxiv/src/profiles/reviewed.rs`. Its existing registration is
+not a live-execution claim or permission to admit additional builds.
 
 Payload adapter failure is not early-bootstrap failure: as covered by the Phase
 4 runtime fixtures, it deactivates/unpublishes only the adapter, retains its

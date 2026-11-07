@@ -1,11 +1,11 @@
 use andromeda_abi::{
-  ABI_MAJOR, ABI_MINOR, AN_OK, AN_STATUS_BUFFER_TOO_SMALL, AN_STATUS_FAULT, AN_STATUS_INVALID_ARGUMENT, AnHeader,
-  AnMemoryRegionV1, AnMemoryV1, AnModuleV1, AnScanV1, AnStatus, AnStr
+  AnHeader, AnMemoryRegionV1, AnMemoryV1, AnModuleV1, AnScanV1, AnStatus, AnStr, ABI_MAJOR, ABI_MINOR, AN_OK,
+  AN_STATUS_BUFFER_TOO_SMALL, AN_STATUS_FAULT, AN_STATUS_INVALID_ARGUMENT
 };
 use andromeda_common::services::{CommonServices, ScanError};
 use std::{
   ffi::c_void,
-  panic::{AssertUnwindSafe, catch_unwind},
+  panic::{catch_unwind, AssertUnwindSafe},
   ptr, slice,
   sync::OnceLock
 };
@@ -59,6 +59,14 @@ pub(super) fn services() -> &'static CommonServices {
 
 pub(crate) fn revoke_session(session_id: u64) {
   services().revoke_session(session_id);
+}
+
+pub(crate) fn close_session_admission(session_id: u64) -> Result<(), AnStatus> {
+  services().close_session_admission(session_id)
+}
+
+pub(crate) fn session_quiescent(session_id: u64) -> bool {
+  services().session_quiescent(session_id)
 }
 
 pub(crate) static MEMORY_TABLE: AnMemoryV1 = AnMemoryV1 {
@@ -117,6 +125,10 @@ unsafe fn memory_query_inner(
     Ok(id) => id,
     Err(status) => return status
   };
+  let _admission = match services().admit_session(session_id) {
+    Ok(admission) => admission,
+    Err(status) => return status
+  };
   if output.is_null() {
     return AN_STATUS_INVALID_ARGUMENT;
   }
@@ -142,8 +154,6 @@ unsafe extern "C" fn memory_read(
   len: u64,
   transferred: *mut u64
 ) -> AnStatus {
-  #[cfg(test)]
-  TEST_READ_CALLS.fetch_add(1, Ordering::Relaxed);
   guarded(|| unsafe { memory_read_inner(context, address, buffer, len, transferred) })
 }
 
@@ -158,6 +168,12 @@ unsafe fn memory_read_inner(
     Ok(id) => id,
     Err(status) => return status
   };
+  let _admission = match services().admit_session(session_id) {
+    Ok(admission) => admission,
+    Err(status) => return status
+  };
+  #[cfg(test)]
+  TEST_READ_CALLS.fetch_add(1, Ordering::Relaxed);
   if transferred.is_null() {
     return AN_STATUS_INVALID_ARGUMENT;
   }
@@ -182,8 +198,6 @@ unsafe extern "C" fn memory_write(
   len: u64,
   transferred: *mut u64
 ) -> AnStatus {
-  #[cfg(test)]
-  TEST_WRITE_CALLS.fetch_add(1, Ordering::Relaxed);
   guarded(|| unsafe { memory_write_inner(context, address, buffer, len, transferred) })
 }
 
@@ -198,6 +212,12 @@ unsafe fn memory_write_inner(
     Ok(id) => id,
     Err(status) => return status
   };
+  let _admission = match services().admit_session(session_id) {
+    Ok(admission) => admission,
+    Err(status) => return status
+  };
+  #[cfg(test)]
+  TEST_WRITE_CALLS.fetch_add(1, Ordering::Relaxed);
   if transferred.is_null() {
     return AN_STATUS_INVALID_ARGUMENT;
   }
@@ -221,8 +241,6 @@ unsafe extern "C" fn module_open(
   output: *mut AnModuleV1,
   capacity: u32
 ) -> AnStatus {
-  #[cfg(test)]
-  TEST_MODULE_OPEN_CALLS.fetch_add(1, Ordering::Relaxed);
   guarded(|| unsafe { module_open_inner(context, name, output, capacity) })
 }
 
@@ -231,6 +249,12 @@ unsafe fn module_open_inner(context: *mut c_void, name: AnStr, output: *mut AnMo
     Ok(id) => id,
     Err(status) => return status
   };
+  let _admission = match services().admit_session(session_id) {
+    Ok(admission) => admission,
+    Err(status) => return status
+  };
+  #[cfg(test)]
+  TEST_MODULE_OPEN_CALLS.fetch_add(1, Ordering::Relaxed);
   if output.is_null() {
     return AN_STATUS_INVALID_ARGUMENT;
   }
@@ -278,8 +302,6 @@ unsafe extern "C" fn scan(
   capacity: u32,
   out_count: *mut u32
 ) -> AnStatus {
-  #[cfg(test)]
-  TEST_SCAN_CALLS.fetch_add(1, Ordering::Relaxed);
   guarded(|| unsafe {
     scan_inner(
       context,
@@ -316,6 +338,12 @@ unsafe fn scan_inner(
     Ok(id) => id,
     Err(status) => return status
   };
+  let _admission = match services().admit_session(session_id) {
+    Ok(admission) => admission,
+    Err(status) => return status
+  };
+  #[cfg(test)]
+  TEST_SCAN_CALLS.fetch_add(1, Ordering::Relaxed);
   if out_count.is_null() {
     return AN_STATUS_INVALID_ARGUMENT;
   }

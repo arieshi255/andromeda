@@ -1,0 +1,1948 @@
+{
+  "schemaVersion": 1,
+  "discriminator": "andromeda.recovered-native-bindings.v1",
+  "sourceSpecificationSha256": "8e698406c16965b176ebb0aa75b9e311e88e515d1358079b2607356298f71515",
+  "irSha256": "0def465b6bfafe327cb81c767af439b1c87622db4a2edb4dd296f368c4231162",
+  "records": [
+    {
+      "id": "M:FFXIVClientStructs.FFXIV33.Client.Game.Character.BattleChara.GetLocalPlayer~FFXIVClientStructs.FFXIV33.Client.Game.Character.BattleChara*",
+      "marker": "Binding_3cab855d1479",
+      "bindingKind": "static-address",
+      "namespace": "FFXIVClientStructs.FFXIV33.Client.Game.Character",
+      "typeName": "BattleChara",
+      "memberName": "GetLocalPlayer",
+      "overload": "M:FFXIVClientStructs.FFXIV33.Client.Game.Character.BattleChara.GetLocalPlayer~FFXIVClientStructs.FFXIV33.Client.Game.Character.BattleChara*",
+      "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.Game.Character.BattleChara",
+      "ownerRustPath": "crate::native::client::client::game::character::BattleChara",
+      "abi": {
+        "convention": "win64",
+        "receiver": "none",
+        "hiddenReturn": "none",
+        "arguments": [],
+        "result": {
+          "kind": "pointer",
+          "width": 8,
+          "alignment": null
+        },
+        "compiledContractHash": "f2e4cc832ddb49466bdbee3c81e8dc0dafe2042570a0046d0dc76b30308405f4"
+      },
+      "layout": {
+        "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.Game.Character.BattleChara",
+        "schemaId": 3089858128472042749,
+        "pointeeSize": 10160,
+        "pointeeAlignment": 8,
+        "stride": 10160,
+        "fields": [
+          {
+            "name": "VTable",
+            "offset": 0,
+            "width": 8,
+            "alignment": 8,
+            "stride": 8,
+            "kind": "pointer"
+          },
+          {
+            "name": "_name",
+            "offset": 48,
+            "width": 64,
+            "alignment": 1,
+            "stride": 64,
+            "kind": "bytes"
+          },
+          {
+            "name": "EntityId",
+            "offset": 116,
+            "width": 4,
+            "alignment": 4,
+            "stride": 4,
+            "kind": "integer"
+          },
+          {
+            "name": "ObjectKind",
+            "offset": 138,
+            "width": 1,
+            "alignment": 1,
+            "stride": 1,
+            "kind": "integer"
+          },
+          {
+            "name": "OnlineStatus",
+            "offset": 432,
+            "width": 1,
+            "alignment": 1,
+            "stride": 1,
+            "kind": "integer"
+          },
+          {
+            "name": "_freeCompanyTag",
+            "offset": 5304,
+            "width": 6,
+            "alignment": 1,
+            "stride": 6,
+            "kind": "bytes"
+          },
+          {
+            "name": "ClassJob",
+            "offset": 5336,
+            "width": 1,
+            "alignment": 1,
+            "stride": 1,
+            "kind": "integer"
+          },
+          {
+            "name": "Level",
+            "offset": 5337,
+            "width": 1,
+            "alignment": 1,
+            "stride": 1,
+            "kind": "integer"
+          },
+          {
+            "name": "CurrentHp",
+            "offset": 5344,
+            "width": 4,
+            "alignment": 4,
+            "stride": 4,
+            "kind": "integer"
+          },
+          {
+            "name": "MaxHp",
+            "offset": 5348,
+            "width": 4,
+            "alignment": 4,
+            "stride": 4,
+            "kind": "integer"
+          }
+        ]
+      },
+      "route": {
+        "bindingKind": "static-address",
+        "bindingAddress": "48 83 EC 28 48 89 0D ?? ?? ?? ?? 48 81 C1 E0 01 00 00",
+        "bytes": "SIPsKEiJDQAAAABIgcHgAQAA",
+        "mask": "/////////wAAAAD/////////",
+        "vtableSlot": null,
+        "staticIndirection": true,
+        "relativeFollowOffsets": [
+          7
+        ],
+        "autoRelativeFollow": false,
+        "staticLength": 10160,
+        "domain": "MainExecutable",
+        "receiverAdjustment": 0
+      },
+      "spec": {
+        "id": "M:FFXIVClientStructs.FFXIV33.Client.Game.Character.BattleChara.GetLocalPlayer~FFXIVClientStructs.FFXIV33.Client.Game.Character.BattleChara*",
+        "marker": "Binding_3cab855d1479",
+        "bindingKind": "static-address",
+        "abi": {
+          "convention": "win64",
+          "receiver": "none",
+          "hiddenReturn": "none",
+          "arguments": [],
+          "result": {
+            "kind": "pointer",
+            "width": 8,
+            "alignment": null
+          },
+          "compiledContractHash": "f2e4cc832ddb49466bdbee3c81e8dc0dafe2042570a0046d0dc76b30308405f4"
+        },
+        "layout": {
+          "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.Game.Character.BattleChara",
+          "schemaId": 3089858128472042749,
+          "pointeeSize": 10160,
+          "pointeeAlignment": 8,
+          "stride": 10160,
+          "fields": [
+            {
+              "name": "VTable",
+              "offset": 0,
+              "width": 8,
+              "alignment": 8,
+              "stride": 8,
+              "kind": "pointer"
+            },
+            {
+              "name": "_name",
+              "offset": 48,
+              "width": 64,
+              "alignment": 1,
+              "stride": 64,
+              "kind": "bytes"
+            },
+            {
+              "name": "EntityId",
+              "offset": 116,
+              "width": 4,
+              "alignment": 4,
+              "stride": 4,
+              "kind": "integer"
+            },
+            {
+              "name": "ObjectKind",
+              "offset": 138,
+              "width": 1,
+              "alignment": 1,
+              "stride": 1,
+              "kind": "integer"
+            },
+            {
+              "name": "OnlineStatus",
+              "offset": 432,
+              "width": 1,
+              "alignment": 1,
+              "stride": 1,
+              "kind": "integer"
+            },
+            {
+              "name": "_freeCompanyTag",
+              "offset": 5304,
+              "width": 6,
+              "alignment": 1,
+              "stride": 6,
+              "kind": "bytes"
+            },
+            {
+              "name": "ClassJob",
+              "offset": 5336,
+              "width": 1,
+              "alignment": 1,
+              "stride": 1,
+              "kind": "integer"
+            },
+            {
+              "name": "Level",
+              "offset": 5337,
+              "width": 1,
+              "alignment": 1,
+              "stride": 1,
+              "kind": "integer"
+            },
+            {
+              "name": "CurrentHp",
+              "offset": 5344,
+              "width": 4,
+              "alignment": 4,
+              "stride": 4,
+              "kind": "integer"
+            },
+            {
+              "name": "MaxHp",
+              "offset": 5348,
+              "width": 4,
+              "alignment": 4,
+              "stride": 4,
+              "kind": "integer"
+            }
+          ]
+        },
+        "route": {
+          "bindingKind": "static-address",
+          "bindingAddress": "48 83 EC 28 48 89 0D ?? ?? ?? ?? 48 81 C1 E0 01 00 00",
+          "bytes": "SIPsKEiJDQAAAABIgcHgAQAA",
+          "mask": "/////////wAAAAD/////////",
+          "vtableSlot": null,
+          "staticIndirection": true,
+          "relativeFollowOffsets": [
+            7
+          ],
+          "autoRelativeFollow": false,
+          "staticLength": 10160,
+          "domain": "MainExecutable",
+          "receiverAdjustment": 0
+        }
+      },
+      "source": {
+        "path": "research/ffxiv-33/BattleChara.cs",
+        "line": 27,
+        "sha256": "e990770a923c199b4d7076b87fb2192be8d17f4a08545cdfbb2387cb8f7bc042"
+      },
+      "coverageStatus": "callable-emitted"
+    },
+    {
+      "id": "M:FFXIVClientStructs.FFXIV33.Client.Game.ConditionFlags.Instance~FFXIVClientStructs.FFXIV33.Client.Game.ConditionFlags*",
+      "marker": "Binding_e9f1e868d068",
+      "bindingKind": "static-address",
+      "namespace": "FFXIVClientStructs.FFXIV33.Client.Game",
+      "typeName": "ConditionFlags",
+      "memberName": "Instance",
+      "overload": "M:FFXIVClientStructs.FFXIV33.Client.Game.ConditionFlags.Instance~FFXIVClientStructs.FFXIV33.Client.Game.ConditionFlags*",
+      "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.Game.ConditionFlags",
+      "ownerRustPath": "crate::native::client::client::game::ConditionFlags",
+      "abi": {
+        "convention": "win64",
+        "receiver": "none",
+        "hiddenReturn": "none",
+        "arguments": [],
+        "result": {
+          "kind": "pointer",
+          "width": 8,
+          "alignment": null
+        },
+        "compiledContractHash": "fc03cd9ac1ce3370ad53128f08f17ed5b37227720ebf566864e87287b0b29854"
+      },
+      "layout": {
+        "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.Game.ConditionFlags",
+        "schemaId": 15451921426625684949,
+        "pointeeSize": 80,
+        "pointeeAlignment": 1,
+        "stride": 80,
+        "fields": [
+          {
+            "name": "_flags",
+            "offset": 0,
+            "width": 80,
+            "alignment": 1,
+            "stride": 80,
+            "kind": "bytes"
+          },
+          {
+            "name": "BoundByDuty",
+            "offset": 26,
+            "width": 1,
+            "alignment": 1,
+            "stride": 1,
+            "kind": "integer"
+          },
+          {
+            "name": "OccupiedInCutSceneEvent",
+            "offset": 27,
+            "width": 1,
+            "alignment": 1,
+            "stride": 1,
+            "kind": "integer"
+          },
+          {
+            "name": "WatchingCutscene",
+            "offset": 50,
+            "width": 1,
+            "alignment": 1,
+            "stride": 1,
+            "kind": "integer"
+          },
+          {
+            "name": "WatchingCutscene70",
+            "offset": 70,
+            "width": 1,
+            "alignment": 1,
+            "stride": 1,
+            "kind": "integer"
+          }
+        ]
+      },
+      "route": {
+        "bindingKind": "static-address",
+        "bindingAddress": "45 33 C0 48 8D 0D ?? ?? ?? ?? 41 8D 50 59 E9",
+        "bytes": "RTPASI0NAAAAAEGNUFnp",
+        "mask": "////////AAAAAP//////",
+        "vtableSlot": null,
+        "staticIndirection": false,
+        "relativeFollowOffsets": [
+          6
+        ],
+        "autoRelativeFollow": false,
+        "staticLength": 80,
+        "domain": "MainExecutable",
+        "receiverAdjustment": 0
+      },
+      "spec": {
+        "id": "M:FFXIVClientStructs.FFXIV33.Client.Game.ConditionFlags.Instance~FFXIVClientStructs.FFXIV33.Client.Game.ConditionFlags*",
+        "marker": "Binding_e9f1e868d068",
+        "bindingKind": "static-address",
+        "abi": {
+          "convention": "win64",
+          "receiver": "none",
+          "hiddenReturn": "none",
+          "arguments": [],
+          "result": {
+            "kind": "pointer",
+            "width": 8,
+            "alignment": null
+          },
+          "compiledContractHash": "fc03cd9ac1ce3370ad53128f08f17ed5b37227720ebf566864e87287b0b29854"
+        },
+        "layout": {
+          "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.Game.ConditionFlags",
+          "schemaId": 15451921426625684949,
+          "pointeeSize": 80,
+          "pointeeAlignment": 1,
+          "stride": 80,
+          "fields": [
+            {
+              "name": "_flags",
+              "offset": 0,
+              "width": 80,
+              "alignment": 1,
+              "stride": 80,
+              "kind": "bytes"
+            },
+            {
+              "name": "BoundByDuty",
+              "offset": 26,
+              "width": 1,
+              "alignment": 1,
+              "stride": 1,
+              "kind": "integer"
+            },
+            {
+              "name": "OccupiedInCutSceneEvent",
+              "offset": 27,
+              "width": 1,
+              "alignment": 1,
+              "stride": 1,
+              "kind": "integer"
+            },
+            {
+              "name": "WatchingCutscene",
+              "offset": 50,
+              "width": 1,
+              "alignment": 1,
+              "stride": 1,
+              "kind": "integer"
+            },
+            {
+              "name": "WatchingCutscene70",
+              "offset": 70,
+              "width": 1,
+              "alignment": 1,
+              "stride": 1,
+              "kind": "integer"
+            }
+          ]
+        },
+        "route": {
+          "bindingKind": "static-address",
+          "bindingAddress": "45 33 C0 48 8D 0D ?? ?? ?? ?? 41 8D 50 59 E9",
+          "bytes": "RTPASI0NAAAAAEGNUFnp",
+          "mask": "////////AAAAAP//////",
+          "vtableSlot": null,
+          "staticIndirection": false,
+          "relativeFollowOffsets": [
+            6
+          ],
+          "autoRelativeFollow": false,
+          "staticLength": 80,
+          "domain": "MainExecutable",
+          "receiverAdjustment": 0
+        }
+      },
+      "source": {
+        "path": "research/ffxiv-33/ConditionFlags.cs",
+        "line": 24,
+        "sha256": "fb1e19720fdadee3a4d647f2c6e44e60792657023a69614ba89653acda109b31"
+      },
+      "coverageStatus": "callable-emitted"
+    },
+    {
+      "id": "M:FFXIVClientStructs.FFXIV33.Client.Game.GameMainPrefix.Instance~FFXIVClientStructs.FFXIV33.Client.Game.GameMainPrefix*",
+      "marker": "Binding_bcbe98c13595",
+      "bindingKind": "static-address",
+      "namespace": "FFXIVClientStructs.FFXIV33.Client.Game",
+      "typeName": "GameMainPrefix",
+      "memberName": "Instance",
+      "overload": "M:FFXIVClientStructs.FFXIV33.Client.Game.GameMainPrefix.Instance~FFXIVClientStructs.FFXIV33.Client.Game.GameMainPrefix*",
+      "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.Game.GameMainPrefix",
+      "ownerRustPath": "crate::native::client::client::game::GameMainPrefix",
+      "abi": {
+        "convention": "win64",
+        "receiver": "none",
+        "hiddenReturn": "none",
+        "arguments": [],
+        "result": {
+          "kind": "pointer",
+          "width": 8,
+          "alignment": null
+        },
+        "compiledContractHash": "758e6cb35e90efda60691ef5f69e658f7ce6ed2b0b47fa62d97627eabd95bcdc"
+      },
+      "layout": {
+        "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.Game.GameMainPrefix",
+        "schemaId": 3663435106549297428,
+        "pointeeSize": 2744,
+        "pointeeAlignment": 8,
+        "stride": 2744,
+        "fields": [
+          {
+            "name": "TerritoryLoadState",
+            "offset": 2660,
+            "width": 4,
+            "alignment": 4,
+            "stride": 4,
+            "kind": "integer"
+          },
+          {
+            "name": "CurrentTerritoryTypeId",
+            "offset": 2668,
+            "width": 4,
+            "alignment": 4,
+            "stride": 4,
+            "kind": "integer"
+          },
+          {
+            "name": "TransitionTerritoryTypeId",
+            "offset": 2688,
+            "width": 4,
+            "alignment": 4,
+            "stride": 4,
+            "kind": "integer"
+          },
+          {
+            "name": "MapId",
+            "offset": 2696,
+            "width": 4,
+            "alignment": 4,
+            "stride": 4,
+            "kind": "integer"
+          },
+          {
+            "name": "TerritoryTypeRow",
+            "offset": 2728,
+            "width": 8,
+            "alignment": 8,
+            "stride": 8,
+            "kind": "pointer"
+          },
+          {
+            "name": "TerritoryIntendedUseRow",
+            "offset": 2736,
+            "width": 8,
+            "alignment": 8,
+            "stride": 8,
+            "kind": "pointer"
+          }
+        ]
+      },
+      "route": {
+        "bindingKind": "static-address",
+        "bindingAddress": "48 83 EC 28 48 8D 0D ?? ?? ?? ?? E8 B0 02 2A 00 48 8D 0D",
+        "bytes": "SIPsKEiNDQAAAADosAIqAEiNDQ==",
+        "mask": "/////////wAAAAD//////////w==",
+        "vtableSlot": null,
+        "staticIndirection": false,
+        "relativeFollowOffsets": [
+          7
+        ],
+        "autoRelativeFollow": false,
+        "staticLength": 2744,
+        "domain": "MainExecutable",
+        "receiverAdjustment": 0
+      },
+      "spec": {
+        "id": "M:FFXIVClientStructs.FFXIV33.Client.Game.GameMainPrefix.Instance~FFXIVClientStructs.FFXIV33.Client.Game.GameMainPrefix*",
+        "marker": "Binding_bcbe98c13595",
+        "bindingKind": "static-address",
+        "abi": {
+          "convention": "win64",
+          "receiver": "none",
+          "hiddenReturn": "none",
+          "arguments": [],
+          "result": {
+            "kind": "pointer",
+            "width": 8,
+            "alignment": null
+          },
+          "compiledContractHash": "758e6cb35e90efda60691ef5f69e658f7ce6ed2b0b47fa62d97627eabd95bcdc"
+        },
+        "layout": {
+          "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.Game.GameMainPrefix",
+          "schemaId": 3663435106549297428,
+          "pointeeSize": 2744,
+          "pointeeAlignment": 8,
+          "stride": 2744,
+          "fields": [
+            {
+              "name": "TerritoryLoadState",
+              "offset": 2660,
+              "width": 4,
+              "alignment": 4,
+              "stride": 4,
+              "kind": "integer"
+            },
+            {
+              "name": "CurrentTerritoryTypeId",
+              "offset": 2668,
+              "width": 4,
+              "alignment": 4,
+              "stride": 4,
+              "kind": "integer"
+            },
+            {
+              "name": "TransitionTerritoryTypeId",
+              "offset": 2688,
+              "width": 4,
+              "alignment": 4,
+              "stride": 4,
+              "kind": "integer"
+            },
+            {
+              "name": "MapId",
+              "offset": 2696,
+              "width": 4,
+              "alignment": 4,
+              "stride": 4,
+              "kind": "integer"
+            },
+            {
+              "name": "TerritoryTypeRow",
+              "offset": 2728,
+              "width": 8,
+              "alignment": 8,
+              "stride": 8,
+              "kind": "pointer"
+            },
+            {
+              "name": "TerritoryIntendedUseRow",
+              "offset": 2736,
+              "width": 8,
+              "alignment": 8,
+              "stride": 8,
+              "kind": "pointer"
+            }
+          ]
+        },
+        "route": {
+          "bindingKind": "static-address",
+          "bindingAddress": "48 83 EC 28 48 8D 0D ?? ?? ?? ?? E8 B0 02 2A 00 48 8D 0D",
+          "bytes": "SIPsKEiNDQAAAADosAIqAEiNDQ==",
+          "mask": "/////////wAAAAD//////////w==",
+          "vtableSlot": null,
+          "staticIndirection": false,
+          "relativeFollowOffsets": [
+            7
+          ],
+          "autoRelativeFollow": false,
+          "staticLength": 2744,
+          "domain": "MainExecutable",
+          "receiverAdjustment": 0
+        }
+      },
+      "source": {
+        "path": "research/ffxiv-33/GameMainPrefix.cs",
+        "line": 23,
+        "sha256": "1f3fc556452b02e0ac1df21986e1e5fca04de1f7a1bc007c9cf61962a6d6192c"
+      },
+      "coverageStatus": "callable-emitted"
+    },
+    {
+      "id": "M:FFXIVClientStructs.FFXIV33.Client.Game.Group.PartyPrefix.Instance~FFXIVClientStructs.FFXIV33.Client.Game.Group.PartyPrefix*",
+      "marker": "Binding_4098d7e8f12f",
+      "bindingKind": "static-address",
+      "namespace": "FFXIVClientStructs.FFXIV33.Client.Game.Group",
+      "typeName": "PartyPrefix",
+      "memberName": "Instance",
+      "overload": "M:FFXIVClientStructs.FFXIV33.Client.Game.Group.PartyPrefix.Instance~FFXIVClientStructs.FFXIV33.Client.Game.Group.PartyPrefix*",
+      "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.Game.Group.PartyPrefix",
+      "ownerRustPath": "crate::native::client::client::game::group::PartyPrefix",
+      "abi": {
+        "convention": "win64",
+        "receiver": "none",
+        "hiddenReturn": "none",
+        "arguments": [],
+        "result": {
+          "kind": "pointer",
+          "width": 8,
+          "alignment": null
+        },
+        "compiledContractHash": "24eb4a00ad1641e161e5ecaed3cbe1ca8e82fb75a9b1e28dbd5cfd394edc1acb"
+      },
+      "layout": {
+        "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.Game.Group.PartyPrefix",
+        "schemaId": 11018203909050378637,
+        "pointeeSize": 13085,
+        "pointeeAlignment": 1,
+        "stride": 13085,
+        "fields": [
+          {
+            "name": "MemberCount",
+            "offset": 13084,
+            "width": 1,
+            "alignment": 1,
+            "stride": 1,
+            "kind": "integer"
+          }
+        ]
+      },
+      "route": {
+        "bindingKind": "static-address",
+        "bindingAddress": "48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B D8 4C 8B 07 BA 09 00 00 00",
+        "bytes": "SI0NAAAAAOgAAAAASIvYTIsHugkAAAA=",
+        "mask": "////AAAAAP8AAAAA//////////////8=",
+        "vtableSlot": null,
+        "staticIndirection": false,
+        "relativeFollowOffsets": [
+          3
+        ],
+        "autoRelativeFollow": false,
+        "staticLength": 13085,
+        "domain": "MainExecutable",
+        "receiverAdjustment": 0
+      },
+      "spec": {
+        "id": "M:FFXIVClientStructs.FFXIV33.Client.Game.Group.PartyPrefix.Instance~FFXIVClientStructs.FFXIV33.Client.Game.Group.PartyPrefix*",
+        "marker": "Binding_4098d7e8f12f",
+        "bindingKind": "static-address",
+        "abi": {
+          "convention": "win64",
+          "receiver": "none",
+          "hiddenReturn": "none",
+          "arguments": [],
+          "result": {
+            "kind": "pointer",
+            "width": 8,
+            "alignment": null
+          },
+          "compiledContractHash": "24eb4a00ad1641e161e5ecaed3cbe1ca8e82fb75a9b1e28dbd5cfd394edc1acb"
+        },
+        "layout": {
+          "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.Game.Group.PartyPrefix",
+          "schemaId": 11018203909050378637,
+          "pointeeSize": 13085,
+          "pointeeAlignment": 1,
+          "stride": 13085,
+          "fields": [
+            {
+              "name": "MemberCount",
+              "offset": 13084,
+              "width": 1,
+              "alignment": 1,
+              "stride": 1,
+              "kind": "integer"
+            }
+          ]
+        },
+        "route": {
+          "bindingKind": "static-address",
+          "bindingAddress": "48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B D8 4C 8B 07 BA 09 00 00 00",
+          "bytes": "SI0NAAAAAOgAAAAASIvYTIsHugkAAAA=",
+          "mask": "////AAAAAP8AAAAA//////////////8=",
+          "vtableSlot": null,
+          "staticIndirection": false,
+          "relativeFollowOffsets": [
+            3
+          ],
+          "autoRelativeFollow": false,
+          "staticLength": 13085,
+          "domain": "MainExecutable",
+          "receiverAdjustment": 0
+        }
+      },
+      "source": {
+        "path": "research/ffxiv-33/PartyPrefix.cs",
+        "line": 15,
+        "sha256": "37899bac35d7ac24a78a3dfd56f0ccb358bd005195836284311cfc09ae7d98fa"
+      },
+      "coverageStatus": "callable-emitted"
+    },
+    {
+      "id": "M:FFXIVClientStructs.FFXIV33.Client.Game.HousingModulePrefix.Instance~FFXIVClientStructs.FFXIV33.Client.Game.HousingModulePrefix*",
+      "marker": "Binding_b6f31e1a2248",
+      "bindingKind": "static-address",
+      "namespace": "FFXIVClientStructs.FFXIV33.Client.Game",
+      "typeName": "HousingModulePrefix",
+      "memberName": "Instance",
+      "overload": "M:FFXIVClientStructs.FFXIV33.Client.Game.HousingModulePrefix.Instance~FFXIVClientStructs.FFXIV33.Client.Game.HousingModulePrefix*",
+      "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.Game.HousingModulePrefix",
+      "ownerRustPath": "crate::native::client::client::game::HousingModulePrefix",
+      "abi": {
+        "convention": "win64",
+        "receiver": "none",
+        "hiddenReturn": "none",
+        "arguments": [],
+        "result": {
+          "kind": "pointer",
+          "width": 8,
+          "alignment": null
+        },
+        "compiledContractHash": "e4231e0fa392ea8687cf264cf143bf4c9c22a3f720e1c64e0d958be5805eb602"
+      },
+      "layout": {
+        "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.Game.HousingModulePrefix",
+        "schemaId": 13471891606792284375,
+        "pointeeSize": 24,
+        "pointeeAlignment": 8,
+        "stride": 24,
+        "fields": [
+          {
+            "name": "OutdoorTerritory",
+            "offset": 8,
+            "width": 8,
+            "alignment": 8,
+            "stride": 8,
+            "kind": "pointer"
+          },
+          {
+            "name": "IndoorTerritory",
+            "offset": 16,
+            "width": 8,
+            "alignment": 8,
+            "stride": 8,
+            "kind": "pointer"
+          }
+        ]
+      },
+      "route": {
+        "bindingKind": "static-address",
+        "bindingAddress": "48 8B 05 ?? ?? ?? ?? C6 80 A9 00 00 00 01 48 83 C4 28 C3",
+        "bytes": "SIsFAAAAAMaAqQAAAAFIg8Qoww==",
+        "mask": "////AAAAAP///////////////w==",
+        "vtableSlot": null,
+        "staticIndirection": true,
+        "relativeFollowOffsets": [
+          3
+        ],
+        "autoRelativeFollow": false,
+        "staticLength": 24,
+        "domain": "MainExecutable",
+        "receiverAdjustment": 0
+      },
+      "spec": {
+        "id": "M:FFXIVClientStructs.FFXIV33.Client.Game.HousingModulePrefix.Instance~FFXIVClientStructs.FFXIV33.Client.Game.HousingModulePrefix*",
+        "marker": "Binding_b6f31e1a2248",
+        "bindingKind": "static-address",
+        "abi": {
+          "convention": "win64",
+          "receiver": "none",
+          "hiddenReturn": "none",
+          "arguments": [],
+          "result": {
+            "kind": "pointer",
+            "width": 8,
+            "alignment": null
+          },
+          "compiledContractHash": "e4231e0fa392ea8687cf264cf143bf4c9c22a3f720e1c64e0d958be5805eb602"
+        },
+        "layout": {
+          "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.Game.HousingModulePrefix",
+          "schemaId": 13471891606792284375,
+          "pointeeSize": 24,
+          "pointeeAlignment": 8,
+          "stride": 24,
+          "fields": [
+            {
+              "name": "OutdoorTerritory",
+              "offset": 8,
+              "width": 8,
+              "alignment": 8,
+              "stride": 8,
+              "kind": "pointer"
+            },
+            {
+              "name": "IndoorTerritory",
+              "offset": 16,
+              "width": 8,
+              "alignment": 8,
+              "stride": 8,
+              "kind": "pointer"
+            }
+          ]
+        },
+        "route": {
+          "bindingKind": "static-address",
+          "bindingAddress": "48 8B 05 ?? ?? ?? ?? C6 80 A9 00 00 00 01 48 83 C4 28 C3",
+          "bytes": "SIsFAAAAAMaAqQAAAAFIg8Qoww==",
+          "mask": "////AAAAAP///////////////w==",
+          "vtableSlot": null,
+          "staticIndirection": true,
+          "relativeFollowOffsets": [
+            3
+          ],
+          "autoRelativeFollow": false,
+          "staticLength": 24,
+          "domain": "MainExecutable",
+          "receiverAdjustment": 0
+        }
+      },
+      "source": {
+        "path": "research/ffxiv-33/HousingModulePrefix.cs",
+        "line": 15,
+        "sha256": "a4205ec6a81a25ddeeac43f7f421ff25a9774f8f4938fc9cebd871a35a7d9c93"
+      },
+      "coverageStatus": "callable-emitted"
+    },
+    {
+      "id": "M:FFXIVClientStructs.FFXIV33.Client.Game.UI.PlayerStatusPrefix.Instance~FFXIVClientStructs.FFXIV33.Client.Game.UI.PlayerStatusPrefix*",
+      "marker": "Binding_a757f79e8a4e",
+      "bindingKind": "static-address",
+      "namespace": "FFXIVClientStructs.FFXIV33.Client.Game.UI",
+      "typeName": "PlayerStatusPrefix",
+      "memberName": "Instance",
+      "overload": "M:FFXIVClientStructs.FFXIV33.Client.Game.UI.PlayerStatusPrefix.Instance~FFXIVClientStructs.FFXIV33.Client.Game.UI.PlayerStatusPrefix*",
+      "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.Game.UI.PlayerStatusPrefix",
+      "ownerRustPath": "crate::native::client::client::game::ui::PlayerStatusPrefix",
+      "abi": {
+        "convention": "win64",
+        "receiver": "none",
+        "hiddenReturn": "none",
+        "arguments": [],
+        "result": {
+          "kind": "pointer",
+          "width": 8,
+          "alignment": null
+        },
+        "compiledContractHash": "e384bf012830f36f61865ff4759390f98903d4d3560eb51316805daf26ab1d49"
+      },
+      "layout": {
+        "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.Game.UI.PlayerStatusPrefix",
+        "schemaId": 5572697405690551379,
+        "pointeeSize": 96,
+        "pointeeAlignment": 8,
+        "stride": 96,
+        "fields": [
+          {
+            "name": "IsReceived",
+            "offset": 0,
+            "width": 1,
+            "alignment": 1,
+            "stride": 1,
+            "kind": "integer"
+          },
+          {
+            "name": "EntityId",
+            "offset": 84,
+            "width": 4,
+            "alignment": 4,
+            "stride": 4,
+            "kind": "integer"
+          },
+          {
+            "name": "ContentId",
+            "offset": 88,
+            "width": 8,
+            "alignment": 8,
+            "stride": 8,
+            "kind": "integer"
+          }
+        ]
+      },
+      "route": {
+        "bindingKind": "static-address",
+        "bindingAddress": "40 53 48 83 EC 20 48 8D 0D ?? ?? ?? ?? 48 8B DA E8 1B 89 8B FF 48 8D 0D",
+        "bytes": "QFNIg+wgSI0NAAAAAEiL2ugbiYv/SI0N",
+        "mask": "////////////AAAAAP//////////////",
+        "vtableSlot": null,
+        "staticIndirection": false,
+        "relativeFollowOffsets": [
+          9
+        ],
+        "autoRelativeFollow": false,
+        "staticLength": 96,
+        "domain": "MainExecutable",
+        "receiverAdjustment": 0
+      },
+      "spec": {
+        "id": "M:FFXIVClientStructs.FFXIV33.Client.Game.UI.PlayerStatusPrefix.Instance~FFXIVClientStructs.FFXIV33.Client.Game.UI.PlayerStatusPrefix*",
+        "marker": "Binding_a757f79e8a4e",
+        "bindingKind": "static-address",
+        "abi": {
+          "convention": "win64",
+          "receiver": "none",
+          "hiddenReturn": "none",
+          "arguments": [],
+          "result": {
+            "kind": "pointer",
+            "width": 8,
+            "alignment": null
+          },
+          "compiledContractHash": "e384bf012830f36f61865ff4759390f98903d4d3560eb51316805daf26ab1d49"
+        },
+        "layout": {
+          "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.Game.UI.PlayerStatusPrefix",
+          "schemaId": 5572697405690551379,
+          "pointeeSize": 96,
+          "pointeeAlignment": 8,
+          "stride": 96,
+          "fields": [
+            {
+              "name": "IsReceived",
+              "offset": 0,
+              "width": 1,
+              "alignment": 1,
+              "stride": 1,
+              "kind": "integer"
+            },
+            {
+              "name": "EntityId",
+              "offset": 84,
+              "width": 4,
+              "alignment": 4,
+              "stride": 4,
+              "kind": "integer"
+            },
+            {
+              "name": "ContentId",
+              "offset": 88,
+              "width": 8,
+              "alignment": 8,
+              "stride": 8,
+              "kind": "integer"
+            }
+          ]
+        },
+        "route": {
+          "bindingKind": "static-address",
+          "bindingAddress": "40 53 48 83 EC 20 48 8D 0D ?? ?? ?? ?? 48 8B DA E8 1B 89 8B FF 48 8D 0D",
+          "bytes": "QFNIg+wgSI0NAAAAAEiL2ugbiYv/SI0N",
+          "mask": "////////////AAAAAP//////////////",
+          "vtableSlot": null,
+          "staticIndirection": false,
+          "relativeFollowOffsets": [
+            9
+          ],
+          "autoRelativeFollow": false,
+          "staticLength": 96,
+          "domain": "MainExecutable",
+          "receiverAdjustment": 0
+        }
+      },
+      "source": {
+        "path": "research/ffxiv-33/PlayerStatusPrefix.cs",
+        "line": 18,
+        "sha256": "5ccf5ecbdc9838630aefac06e6c06b479ba08e8492aba45dadccdd390a6b4295"
+      },
+      "coverageStatus": "callable-emitted"
+    },
+    {
+      "id": "M:FFXIVClientStructs.FFXIV33.Client.Game.UI.PublicInstancePrefix.Instance~FFXIVClientStructs.FFXIV33.Client.Game.UI.PublicInstancePrefix*",
+      "marker": "Binding_98f55843adb9",
+      "bindingKind": "static-address",
+      "namespace": "FFXIVClientStructs.FFXIV33.Client.Game.UI",
+      "typeName": "PublicInstancePrefix",
+      "memberName": "Instance",
+      "overload": "M:FFXIVClientStructs.FFXIV33.Client.Game.UI.PublicInstancePrefix.Instance~FFXIVClientStructs.FFXIV33.Client.Game.UI.PublicInstancePrefix*",
+      "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.Game.UI.PublicInstancePrefix",
+      "ownerRustPath": "crate::native::client::client::game::ui::PublicInstancePrefix",
+      "abi": {
+        "convention": "win64",
+        "receiver": "none",
+        "hiddenReturn": "none",
+        "arguments": [],
+        "result": {
+          "kind": "pointer",
+          "width": 8,
+          "alignment": null
+        },
+        "compiledContractHash": "7bf5681e81095f32372d6765f11e370e9672aa4b05346fcb0e941094a294a5d4"
+      },
+      "layout": {
+        "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.Game.UI.PublicInstancePrefix",
+        "schemaId": 3605585665093271199,
+        "pointeeSize": 28,
+        "pointeeAlignment": 4,
+        "stride": 28,
+        "fields": [
+          {
+            "name": "Index",
+            "offset": 24,
+            "width": 4,
+            "alignment": 4,
+            "stride": 4,
+            "kind": "integer"
+          }
+        ]
+      },
+      "route": {
+        "bindingKind": "static-address",
+        "bindingAddress": "48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 85 C0 75 2B 48 8B 03 48 8B CB FF 50 40",
+        "bytes": "SI0NAAAAAOgAAAAAhcB1K0iLA0iLy/9QQA==",
+        "mask": "////AAAAAP8AAAAA/////////////////w==",
+        "vtableSlot": null,
+        "staticIndirection": false,
+        "relativeFollowOffsets": [
+          3
+        ],
+        "autoRelativeFollow": false,
+        "staticLength": 28,
+        "domain": "MainExecutable",
+        "receiverAdjustment": 0
+      },
+      "spec": {
+        "id": "M:FFXIVClientStructs.FFXIV33.Client.Game.UI.PublicInstancePrefix.Instance~FFXIVClientStructs.FFXIV33.Client.Game.UI.PublicInstancePrefix*",
+        "marker": "Binding_98f55843adb9",
+        "bindingKind": "static-address",
+        "abi": {
+          "convention": "win64",
+          "receiver": "none",
+          "hiddenReturn": "none",
+          "arguments": [],
+          "result": {
+            "kind": "pointer",
+            "width": 8,
+            "alignment": null
+          },
+          "compiledContractHash": "7bf5681e81095f32372d6765f11e370e9672aa4b05346fcb0e941094a294a5d4"
+        },
+        "layout": {
+          "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.Game.UI.PublicInstancePrefix",
+          "schemaId": 3605585665093271199,
+          "pointeeSize": 28,
+          "pointeeAlignment": 4,
+          "stride": 28,
+          "fields": [
+            {
+              "name": "Index",
+              "offset": 24,
+              "width": 4,
+              "alignment": 4,
+              "stride": 4,
+              "kind": "integer"
+            }
+          ]
+        },
+        "route": {
+          "bindingKind": "static-address",
+          "bindingAddress": "48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 85 C0 75 2B 48 8B 03 48 8B CB FF 50 40",
+          "bytes": "SI0NAAAAAOgAAAAAhcB1K0iLA0iLy/9QQA==",
+          "mask": "////AAAAAP8AAAAA/////////////////w==",
+          "vtableSlot": null,
+          "staticIndirection": false,
+          "relativeFollowOffsets": [
+            3
+          ],
+          "autoRelativeFollow": false,
+          "staticLength": 28,
+          "domain": "MainExecutable",
+          "receiverAdjustment": 0
+        }
+      },
+      "source": {
+        "path": "research/ffxiv-33/PublicInstancePrefix.cs",
+        "line": 16,
+        "sha256": "923b1140de1659aa5000106b5682732cc94c20b82d2a0080bd3a7d3b1a51cfc4"
+      },
+      "coverageStatus": "callable-emitted"
+    },
+    {
+      "id": "M:FFXIVClientStructs.FFXIV33.Client.System.Framework.Framework.Instance~FFXIVClientStructs.FFXIV33.Client.System.Framework.Framework*",
+      "marker": "Binding_e1ee960843c3",
+      "bindingKind": "static-address",
+      "namespace": "FFXIVClientStructs.FFXIV33.Client.System.Framework",
+      "typeName": "Framework",
+      "memberName": "Instance",
+      "overload": "M:FFXIVClientStructs.FFXIV33.Client.System.Framework.Framework.Instance~FFXIVClientStructs.FFXIV33.Client.System.Framework.Framework*",
+      "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.System.Framework.Framework",
+      "ownerRustPath": "crate::native::client::client::system::framework::Framework",
+      "abi": {
+        "convention": "win64",
+        "receiver": "none",
+        "hiddenReturn": "none",
+        "arguments": [],
+        "result": {
+          "kind": "pointer",
+          "width": 8,
+          "alignment": null
+        },
+        "compiledContractHash": "3a8584d2c7eaae81797f2f04891e631b1ea778c483a1480c3468988a75b1aff7"
+      },
+      "layout": {
+        "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.System.Framework.Framework",
+        "schemaId": 4488726804056206176,
+        "pointeeSize": 11592,
+        "pointeeAlignment": 8,
+        "stride": 11592,
+        "fields": [
+          {
+            "name": "VirtualTable",
+            "offset": 0,
+            "width": 8,
+            "alignment": 8,
+            "stride": 8,
+            "kind": "pointer"
+          },
+          {
+            "name": "SystemConfig",
+            "offset": 16,
+            "width": 232,
+            "alignment": 8,
+            "stride": 232,
+            "kind": "aggregate"
+          },
+          {
+            "name": "NetworkModuleProxy",
+            "offset": 5936,
+            "width": 8,
+            "alignment": 8,
+            "stride": 8,
+            "kind": "pointer"
+          },
+          {
+            "name": "NetworkModuleEnabled",
+            "offset": 5944,
+            "width": 1,
+            "alignment": 1,
+            "stride": 1,
+            "kind": "integer"
+          },
+          {
+            "name": "FrameDeltaTime",
+            "offset": 6008,
+            "width": 4,
+            "alignment": 4,
+            "stride": 4,
+            "kind": "float"
+          },
+          {
+            "name": "FrameCounter",
+            "offset": 6024,
+            "width": 4,
+            "alignment": 4,
+            "stride": 4,
+            "kind": "integer"
+          },
+          {
+            "name": "ExcelModule",
+            "offset": 11224,
+            "width": 8,
+            "alignment": 8,
+            "stride": 8,
+            "kind": "pointer"
+          },
+          {
+            "name": "UIModule",
+            "offset": 11264,
+            "width": 8,
+            "alignment": 8,
+            "stride": 8,
+            "kind": "pointer"
+          }
+        ]
+      },
+      "route": {
+        "bindingKind": "static-address",
+        "bindingAddress": "48 89 35 ?? ?? ?? ?? 48 8D 05 ?? ?? ?? ?? 48 8D 54 24 38 48 8D 8E 88 16 00 00",
+        "bytes": "SIk1AAAAAEiNBQAAAABIjVQkOEiNjogWAAA=",
+        "mask": "////AAAAAP///wAAAAD///////////////8=",
+        "vtableSlot": null,
+        "staticIndirection": true,
+        "relativeFollowOffsets": [
+          3
+        ],
+        "autoRelativeFollow": false,
+        "staticLength": 11592,
+        "domain": "MainExecutable",
+        "receiverAdjustment": 0
+      },
+      "spec": {
+        "id": "M:FFXIVClientStructs.FFXIV33.Client.System.Framework.Framework.Instance~FFXIVClientStructs.FFXIV33.Client.System.Framework.Framework*",
+        "marker": "Binding_e1ee960843c3",
+        "bindingKind": "static-address",
+        "abi": {
+          "convention": "win64",
+          "receiver": "none",
+          "hiddenReturn": "none",
+          "arguments": [],
+          "result": {
+            "kind": "pointer",
+            "width": 8,
+            "alignment": null
+          },
+          "compiledContractHash": "3a8584d2c7eaae81797f2f04891e631b1ea778c483a1480c3468988a75b1aff7"
+        },
+        "layout": {
+          "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.System.Framework.Framework",
+          "schemaId": 4488726804056206176,
+          "pointeeSize": 11592,
+          "pointeeAlignment": 8,
+          "stride": 11592,
+          "fields": [
+            {
+              "name": "VirtualTable",
+              "offset": 0,
+              "width": 8,
+              "alignment": 8,
+              "stride": 8,
+              "kind": "pointer"
+            },
+            {
+              "name": "SystemConfig",
+              "offset": 16,
+              "width": 232,
+              "alignment": 8,
+              "stride": 232,
+              "kind": "aggregate"
+            },
+            {
+              "name": "NetworkModuleProxy",
+              "offset": 5936,
+              "width": 8,
+              "alignment": 8,
+              "stride": 8,
+              "kind": "pointer"
+            },
+            {
+              "name": "NetworkModuleEnabled",
+              "offset": 5944,
+              "width": 1,
+              "alignment": 1,
+              "stride": 1,
+              "kind": "integer"
+            },
+            {
+              "name": "FrameDeltaTime",
+              "offset": 6008,
+              "width": 4,
+              "alignment": 4,
+              "stride": 4,
+              "kind": "float"
+            },
+            {
+              "name": "FrameCounter",
+              "offset": 6024,
+              "width": 4,
+              "alignment": 4,
+              "stride": 4,
+              "kind": "integer"
+            },
+            {
+              "name": "ExcelModule",
+              "offset": 11224,
+              "width": 8,
+              "alignment": 8,
+              "stride": 8,
+              "kind": "pointer"
+            },
+            {
+              "name": "UIModule",
+              "offset": 11264,
+              "width": 8,
+              "alignment": 8,
+              "stride": 8,
+              "kind": "pointer"
+            }
+          ]
+        },
+        "route": {
+          "bindingKind": "static-address",
+          "bindingAddress": "48 89 35 ?? ?? ?? ?? 48 8D 05 ?? ?? ?? ?? 48 8D 54 24 38 48 8D 8E 88 16 00 00",
+          "bytes": "SIk1AAAAAEiNBQAAAABIjVQkOEiNjogWAAA=",
+          "mask": "////AAAAAP///wAAAAD///////////////8=",
+          "vtableSlot": null,
+          "staticIndirection": true,
+          "relativeFollowOffsets": [
+            3
+          ],
+          "autoRelativeFollow": false,
+          "staticLength": 11592,
+          "domain": "MainExecutable",
+          "receiverAdjustment": 0
+        }
+      },
+      "source": {
+        "path": "research/ffxiv-33/Framework.cs",
+        "line": 23,
+        "sha256": "9524f054ba85768a4ad129b8e37ed6b751e3379f7c815a1b5a0b5a203cc466a7"
+      },
+      "coverageStatus": "callable-emitted"
+    },
+    {
+      "id": "M:FFXIVClientStructs.FFXIV33.Client.System.Framework.Framework.Update~System.Byte",
+      "marker": "Binding_d3e5ecf18e2f",
+      "bindingKind": "virtual",
+      "namespace": "FFXIVClientStructs.FFXIV33.Client.System.Framework",
+      "typeName": "Framework",
+      "memberName": "Update",
+      "overload": "M:FFXIVClientStructs.FFXIV33.Client.System.Framework.Framework.Update~System.Byte",
+      "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.System.Framework.Framework",
+      "ownerRustPath": "crate::native::client::client::system::framework::Framework",
+      "abi": {
+        "convention": "win64",
+        "receiver": "first-argument",
+        "hiddenReturn": "none",
+        "arguments": [],
+        "result": {
+          "kind": "integer",
+          "width": 8,
+          "alignment": null
+        },
+        "compiledContractHash": "da278ec6569b8f5886844ced1a1ba7dcc7b138810e2c2a899467366a9404a16c"
+      },
+      "layout": {
+        "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.System.Framework.Framework",
+        "schemaId": 4488726804056206176,
+        "pointeeSize": 11592,
+        "pointeeAlignment": 8,
+        "stride": 11592,
+        "fields": [
+          {
+            "name": "VirtualTable",
+            "offset": 0,
+            "width": 8,
+            "alignment": 8,
+            "stride": 8,
+            "kind": "pointer"
+          },
+          {
+            "name": "SystemConfig",
+            "offset": 16,
+            "width": 232,
+            "alignment": 8,
+            "stride": 232,
+            "kind": "aggregate"
+          },
+          {
+            "name": "NetworkModuleProxy",
+            "offset": 5936,
+            "width": 8,
+            "alignment": 8,
+            "stride": 8,
+            "kind": "pointer"
+          },
+          {
+            "name": "NetworkModuleEnabled",
+            "offset": 5944,
+            "width": 1,
+            "alignment": 1,
+            "stride": 1,
+            "kind": "integer"
+          },
+          {
+            "name": "FrameDeltaTime",
+            "offset": 6008,
+            "width": 4,
+            "alignment": 4,
+            "stride": 4,
+            "kind": "float"
+          },
+          {
+            "name": "FrameCounter",
+            "offset": 6024,
+            "width": 4,
+            "alignment": 4,
+            "stride": 4,
+            "kind": "integer"
+          },
+          {
+            "name": "ExcelModule",
+            "offset": 11224,
+            "width": 8,
+            "alignment": 8,
+            "stride": 8,
+            "kind": "pointer"
+          },
+          {
+            "name": "UIModule",
+            "offset": 11264,
+            "width": 8,
+            "alignment": 8,
+            "stride": 8,
+            "kind": "pointer"
+          }
+        ]
+      },
+      "route": {
+        "bindingKind": "virtual",
+        "bindingAddress": null,
+        "bytes": "",
+        "mask": "",
+        "vtableSlot": 4,
+        "staticIndirection": null,
+        "relativeFollowOffsets": [],
+        "autoRelativeFollow": false,
+        "staticLength": 0,
+        "domain": "MainExecutable",
+        "receiverAdjustment": 0
+      },
+      "spec": {
+        "id": "M:FFXIVClientStructs.FFXIV33.Client.System.Framework.Framework.Update~System.Byte",
+        "marker": "Binding_d3e5ecf18e2f",
+        "bindingKind": "virtual",
+        "abi": {
+          "convention": "win64",
+          "receiver": "first-argument",
+          "hiddenReturn": "none",
+          "arguments": [],
+          "result": {
+            "kind": "integer",
+            "width": 8,
+            "alignment": null
+          },
+          "compiledContractHash": "da278ec6569b8f5886844ced1a1ba7dcc7b138810e2c2a899467366a9404a16c"
+        },
+        "layout": {
+          "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.System.Framework.Framework",
+          "schemaId": 4488726804056206176,
+          "pointeeSize": 11592,
+          "pointeeAlignment": 8,
+          "stride": 11592,
+          "fields": [
+            {
+              "name": "VirtualTable",
+              "offset": 0,
+              "width": 8,
+              "alignment": 8,
+              "stride": 8,
+              "kind": "pointer"
+            },
+            {
+              "name": "SystemConfig",
+              "offset": 16,
+              "width": 232,
+              "alignment": 8,
+              "stride": 232,
+              "kind": "aggregate"
+            },
+            {
+              "name": "NetworkModuleProxy",
+              "offset": 5936,
+              "width": 8,
+              "alignment": 8,
+              "stride": 8,
+              "kind": "pointer"
+            },
+            {
+              "name": "NetworkModuleEnabled",
+              "offset": 5944,
+              "width": 1,
+              "alignment": 1,
+              "stride": 1,
+              "kind": "integer"
+            },
+            {
+              "name": "FrameDeltaTime",
+              "offset": 6008,
+              "width": 4,
+              "alignment": 4,
+              "stride": 4,
+              "kind": "float"
+            },
+            {
+              "name": "FrameCounter",
+              "offset": 6024,
+              "width": 4,
+              "alignment": 4,
+              "stride": 4,
+              "kind": "integer"
+            },
+            {
+              "name": "ExcelModule",
+              "offset": 11224,
+              "width": 8,
+              "alignment": 8,
+              "stride": 8,
+              "kind": "pointer"
+            },
+            {
+              "name": "UIModule",
+              "offset": 11264,
+              "width": 8,
+              "alignment": 8,
+              "stride": 8,
+              "kind": "pointer"
+            }
+          ]
+        },
+        "route": {
+          "bindingKind": "virtual",
+          "bindingAddress": null,
+          "bytes": "",
+          "mask": "",
+          "vtableSlot": 4,
+          "staticIndirection": null,
+          "relativeFollowOffsets": [],
+          "autoRelativeFollow": false,
+          "staticLength": 0,
+          "domain": "MainExecutable",
+          "receiverAdjustment": 0
+        }
+      },
+      "source": {
+        "path": "research/ffxiv-33/Framework.cs",
+        "line": 26,
+        "sha256": "9524f054ba85768a4ad129b8e37ed6b751e3379f7c815a1b5a0b5a203cc466a7"
+      },
+      "coverageStatus": "callable-emitted"
+    },
+    {
+      "id": "M:FFXIVClientStructs.FFXIV33.Client.System.String.Utf8String.ByteLength~System.UInt64",
+      "marker": "Binding_3cf81f82eb7a",
+      "bindingKind": "member",
+      "namespace": "FFXIVClientStructs.FFXIV33.Client.System.String",
+      "typeName": "Utf8String",
+      "memberName": "ByteLength",
+      "overload": "M:FFXIVClientStructs.FFXIV33.Client.System.String.Utf8String.ByteLength~System.UInt64",
+      "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.System.String.Utf8String",
+      "ownerRustPath": "crate::native::client::client::system::string::Utf8String",
+      "abi": {
+        "convention": "win64",
+        "receiver": "first-argument",
+        "hiddenReturn": "none",
+        "arguments": [],
+        "result": {
+          "kind": "integer",
+          "width": 64,
+          "alignment": null
+        },
+        "compiledContractHash": "5bb3e6488287ef3f15f3e0ced7d132900ebe0129863f83a04b9bdce8fd3184ce"
+      },
+      "layout": {
+        "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.System.String.Utf8String",
+        "schemaId": 10260788407374821071,
+        "pointeeSize": 104,
+        "pointeeAlignment": 8,
+        "stride": 104,
+        "fields": [
+          {
+            "name": "StringPtr",
+            "offset": 0,
+            "width": 8,
+            "alignment": 8,
+            "stride": 8,
+            "kind": "pointer"
+          },
+          {
+            "name": "BufferCapacity",
+            "offset": 8,
+            "width": 8,
+            "alignment": 8,
+            "stride": 8,
+            "kind": "integer"
+          },
+          {
+            "name": "BufferUsed",
+            "offset": 16,
+            "width": 8,
+            "alignment": 8,
+            "stride": 8,
+            "kind": "integer"
+          },
+          {
+            "name": "CachedCharacterLength",
+            "offset": 24,
+            "width": 8,
+            "alignment": 8,
+            "stride": 8,
+            "kind": "integer"
+          },
+          {
+            "name": "IsCharacterLengthCached",
+            "offset": 32,
+            "width": 1,
+            "alignment": 1,
+            "stride": 1,
+            "kind": "integer"
+          },
+          {
+            "name": "UsesInlineBuffer",
+            "offset": 33,
+            "width": 1,
+            "alignment": 1,
+            "stride": 1,
+            "kind": "integer"
+          },
+          {
+            "name": "_inlineBuffer",
+            "offset": 34,
+            "width": 64,
+            "alignment": 1,
+            "stride": 64,
+            "kind": "bytes"
+          }
+        ]
+      },
+      "route": {
+        "bindingKind": "member",
+        "bindingAddress": "48 8B 41 10 48 FF C8 C3",
+        "bytes": "SItBEEj/yMM=",
+        "mask": "//////////8=",
+        "vtableSlot": null,
+        "staticIndirection": null,
+        "relativeFollowOffsets": [],
+        "autoRelativeFollow": true,
+        "staticLength": 0,
+        "domain": "MainExecutable",
+        "receiverAdjustment": 0
+      },
+      "spec": {
+        "id": "M:FFXIVClientStructs.FFXIV33.Client.System.String.Utf8String.ByteLength~System.UInt64",
+        "marker": "Binding_3cf81f82eb7a",
+        "bindingKind": "member",
+        "abi": {
+          "convention": "win64",
+          "receiver": "first-argument",
+          "hiddenReturn": "none",
+          "arguments": [],
+          "result": {
+            "kind": "integer",
+            "width": 64,
+            "alignment": null
+          },
+          "compiledContractHash": "5bb3e6488287ef3f15f3e0ced7d132900ebe0129863f83a04b9bdce8fd3184ce"
+        },
+        "layout": {
+          "ownerId": "T:FFXIVClientStructs.FFXIV33.Client.System.String.Utf8String",
+          "schemaId": 10260788407374821071,
+          "pointeeSize": 104,
+          "pointeeAlignment": 8,
+          "stride": 104,
+          "fields": [
+            {
+              "name": "StringPtr",
+              "offset": 0,
+              "width": 8,
+              "alignment": 8,
+              "stride": 8,
+              "kind": "pointer"
+            },
+            {
+              "name": "BufferCapacity",
+              "offset": 8,
+              "width": 8,
+              "alignment": 8,
+              "stride": 8,
+              "kind": "integer"
+            },
+            {
+              "name": "BufferUsed",
+              "offset": 16,
+              "width": 8,
+              "alignment": 8,
+              "stride": 8,
+              "kind": "integer"
+            },
+            {
+              "name": "CachedCharacterLength",
+              "offset": 24,
+              "width": 8,
+              "alignment": 8,
+              "stride": 8,
+              "kind": "integer"
+            },
+            {
+              "name": "IsCharacterLengthCached",
+              "offset": 32,
+              "width": 1,
+              "alignment": 1,
+              "stride": 1,
+              "kind": "integer"
+            },
+            {
+              "name": "UsesInlineBuffer",
+              "offset": 33,
+              "width": 1,
+              "alignment": 1,
+              "stride": 1,
+              "kind": "integer"
+            },
+            {
+              "name": "_inlineBuffer",
+              "offset": 34,
+              "width": 64,
+              "alignment": 1,
+              "stride": 64,
+              "kind": "bytes"
+            }
+          ]
+        },
+        "route": {
+          "bindingKind": "member",
+          "bindingAddress": "48 8B 41 10 48 FF C8 C3",
+          "bytes": "SItBEEj/yMM=",
+          "mask": "//////////8=",
+          "vtableSlot": null,
+          "staticIndirection": null,
+          "relativeFollowOffsets": [],
+          "autoRelativeFollow": true,
+          "staticLength": 0,
+          "domain": "MainExecutable",
+          "receiverAdjustment": 0
+        }
+      },
+      "source": {
+        "path": "research/ffxiv-33/Utf8String.cs",
+        "line": 24,
+        "sha256": "9b15c04c4c8a68120cac127ffcd01e94dad9dee2ca6d6134b27ce62a56f7a8c8"
+      },
+      "coverageStatus": "callable-emitted"
+    },
+    {
+      "id": "M:FFXIVClientStructs.FFXIV33.Component.Shell.ShellCommandsPrefix.TryInvokeDebugCommand(FFXIVClientStructs.FFXIV33.Client.System.String.Utf8String*,System.Void*)~System.Int32",
+      "marker": "Binding_fba0b11602ba",
+      "bindingKind": "member",
+      "namespace": "FFXIVClientStructs.FFXIV33.Component.Shell",
+      "typeName": "ShellCommandsPrefix",
+      "memberName": "TryInvokeDebugCommand",
+      "overload": "M:FFXIVClientStructs.FFXIV33.Component.Shell.ShellCommandsPrefix.TryInvokeDebugCommand(FFXIVClientStructs.FFXIV33.Client.System.String.Utf8String*,System.Void*)~System.Int32",
+      "ownerId": "T:FFXIVClientStructs.FFXIV33.Component.Shell.ShellCommandsPrefix",
+      "ownerRustPath": "crate::native::client::component::shell::ShellCommandsPrefix",
+      "abi": {
+        "convention": "win64",
+        "receiver": "first-argument",
+        "hiddenReturn": "none",
+        "arguments": [
+          {
+            "kind": "pointer",
+            "width": 8,
+            "alignment": null
+          },
+          {
+            "kind": "pointer",
+            "width": 8,
+            "alignment": null
+          }
+        ],
+        "result": {
+          "kind": "integer",
+          "width": 32,
+          "alignment": null
+        },
+        "compiledContractHash": "34ca4afe106e4225b58fd9e4f080b3a2dddcc47db338a50b03fc2dc844585861"
+      },
+      "layout": {
+        "ownerId": "T:FFXIVClientStructs.FFXIV33.Component.Shell.ShellCommandsPrefix",
+        "schemaId": 5796950394076216971,
+        "pointeeSize": 64,
+        "pointeeAlignment": 8,
+        "stride": 64,
+        "fields": [
+          {
+            "name": "VTable",
+            "offset": 0,
+            "width": 8,
+            "alignment": 8,
+            "stride": 8,
+            "kind": "pointer"
+          },
+          {
+            "name": "TextCommandTreeHead",
+            "offset": 16,
+            "width": 8,
+            "alignment": 8,
+            "stride": 8,
+            "kind": "pointer"
+          },
+          {
+            "name": "TextCommandCount",
+            "offset": 24,
+            "width": 8,
+            "alignment": 8,
+            "stride": 8,
+            "kind": "integer"
+          },
+          {
+            "name": "DebugCommandTreeHead",
+            "offset": 48,
+            "width": 8,
+            "alignment": 8,
+            "stride": 8,
+            "kind": "pointer"
+          },
+          {
+            "name": "DebugCommandCount",
+            "offset": 56,
+            "width": 8,
+            "alignment": 8,
+            "stride": 8,
+            "kind": "integer"
+          }
+        ]
+      },
+      "route": {
+        "bindingKind": "member",
+        "bindingAddress": "40 55 56 41 54 48 81 EC D0 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 B0 00 00 00 48 8B F2 48 8B E9",
+        "bytes": "QFVWQVRIgezQAAAASIsFAAAAAEgzxEiJhCSwAAAASIvySIvp",
+        "mask": "////////////////////AAAAAP//////////////////////",
+        "vtableSlot": null,
+        "staticIndirection": null,
+        "relativeFollowOffsets": [],
+        "autoRelativeFollow": true,
+        "staticLength": 0,
+        "domain": "MainExecutable",
+        "receiverAdjustment": 0
+      },
+      "spec": {
+        "id": "M:FFXIVClientStructs.FFXIV33.Component.Shell.ShellCommandsPrefix.TryInvokeDebugCommand(FFXIVClientStructs.FFXIV33.Client.System.String.Utf8String*,System.Void*)~System.Int32",
+        "marker": "Binding_fba0b11602ba",
+        "bindingKind": "member",
+        "abi": {
+          "convention": "win64",
+          "receiver": "first-argument",
+          "hiddenReturn": "none",
+          "arguments": [
+            {
+              "kind": "pointer",
+              "width": 8,
+              "alignment": null
+            },
+            {
+              "kind": "pointer",
+              "width": 8,
+              "alignment": null
+            }
+          ],
+          "result": {
+            "kind": "integer",
+            "width": 32,
+            "alignment": null
+          },
+          "compiledContractHash": "34ca4afe106e4225b58fd9e4f080b3a2dddcc47db338a50b03fc2dc844585861"
+        },
+        "layout": {
+          "ownerId": "T:FFXIVClientStructs.FFXIV33.Component.Shell.ShellCommandsPrefix",
+          "schemaId": 5796950394076216971,
+          "pointeeSize": 64,
+          "pointeeAlignment": 8,
+          "stride": 64,
+          "fields": [
+            {
+              "name": "VTable",
+              "offset": 0,
+              "width": 8,
+              "alignment": 8,
+              "stride": 8,
+              "kind": "pointer"
+            },
+            {
+              "name": "TextCommandTreeHead",
+              "offset": 16,
+              "width": 8,
+              "alignment": 8,
+              "stride": 8,
+              "kind": "pointer"
+            },
+            {
+              "name": "TextCommandCount",
+              "offset": 24,
+              "width": 8,
+              "alignment": 8,
+              "stride": 8,
+              "kind": "integer"
+            },
+            {
+              "name": "DebugCommandTreeHead",
+              "offset": 48,
+              "width": 8,
+              "alignment": 8,
+              "stride": 8,
+              "kind": "pointer"
+            },
+            {
+              "name": "DebugCommandCount",
+              "offset": 56,
+              "width": 8,
+              "alignment": 8,
+              "stride": 8,
+              "kind": "integer"
+            }
+          ]
+        },
+        "route": {
+          "bindingKind": "member",
+          "bindingAddress": "40 55 56 41 54 48 81 EC D0 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 B0 00 00 00 48 8B F2 48 8B E9",
+          "bytes": "QFVWQVRIgezQAAAASIsFAAAAAEgzxEiJhCSwAAAASIvySIvp",
+          "mask": "////////////////////AAAAAP//////////////////////",
+          "vtableSlot": null,
+          "staticIndirection": null,
+          "relativeFollowOffsets": [],
+          "autoRelativeFollow": true,
+          "staticLength": 0,
+          "domain": "MainExecutable",
+          "receiverAdjustment": 0
+        }
+      },
+      "source": {
+        "path": "research/ffxiv-33/ShellCommandsPrefix.cs",
+        "line": 23,
+        "sha256": "7b98d7641c627344bad7b1fa33b5cdbd32a7ab3d7cba5a24184078978a3c122c"
+      },
+      "coverageStatus": "callable-emitted"
+    }
+  ]
+}

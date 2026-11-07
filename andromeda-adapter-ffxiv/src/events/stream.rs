@@ -131,6 +131,36 @@ impl Stream {
     state.push(true, parameters);
   }
 
+  /// An authoritative lobby flag can supply both edges without a second native
+  /// callback. First observation is a baseline; duplicate polls add no events.
+  pub fn observe_lobby(&self, epoch: u64, logged_in: bool) -> Option<(u64, bool)> {
+    let mut state = self.0.lock().ok()?;
+    if state.closed || state.epoch != epoch {
+      return None;
+    }
+    let next = if logged_in { ClientState::LoggedIn } else { ClientState::LoggedOut };
+    if !state.snapshot.ready {
+      state.snapshot.ready = true;
+      state.snapshot.state = next;
+      state.armed = !logged_in;
+      return Some((state.epoch, false));
+    }
+    if state.snapshot.state == next {
+      return Some((state.epoch, false));
+    }
+    if !logged_in {
+      let Some(epoch) = state.epoch.checked_add(1) else {
+        state.close();
+        return None;
+      };
+      state.epoch = epoch;
+    }
+    state.snapshot.state = next;
+    state.armed = !logged_in;
+    state.push(!logged_in, None);
+    (!state.closed).then_some((state.epoch, !logged_in))
+  }
+
   pub fn close(&self) {
     if let Ok(mut state) = self.0.lock() {
       state.close();
@@ -159,6 +189,23 @@ impl Stream {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn authoritative_lobby_edges_baseline_deduplicate_and_fence_previous_epochs() {
+    let stream = Stream::new();
+    assert_eq!(stream.observe_lobby(0, true), Some((0, false)));
+    assert_eq!(stream.snapshot().sequence, 0);
+    assert_eq!(stream.observe_lobby(0, false), Some((1, true)));
+    assert_eq!(stream.observe_lobby(0, true), None);
+    assert_eq!(stream.observe_lobby(1, false), Some((1, false)));
+    assert_eq!(stream.observe_lobby(1, true), Some((1, false)));
+    assert_eq!(stream.observe_lobby(1, true), Some((1, false)));
+    assert_eq!(stream.snapshot().sequence, 2);
+    assert_eq!(stream.snapshot().state, ClientState::LoggedIn);
+    stream.close();
+    assert_eq!(stream.observe_lobby(1, true), None);
+    println!("RECOVERED_33_LOBBY_STREAM_BODY_DONE baseline=1 transitions=2");
+  }
 
   #[test]
   fn late_baseline_and_condition_none_never_manufacture_login() {

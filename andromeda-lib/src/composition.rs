@@ -1,5 +1,8 @@
 use std::sync::{Arc, OnceLock};
 
+#[cfg(all(test, feature = "capability-fixture"))]
+pub(crate) use andromeda_adapter_ffxiv::host_test::InstalledDataFixture as DataFixture;
+
 use andromeda_common::{
   adapters::{AdapterServices, ProcessObservation, UiRequest, UiRequestSink},
   services::CommonServices

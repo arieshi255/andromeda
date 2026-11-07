@@ -26,7 +26,7 @@ use windows::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_WRITE};
 use windows::Win32::System::IO::IO_STATUS_BLOCK;
 use windows::core::{PCWSTR, PWSTR};
 
-#[cfg(test)]
+#[cfg(any(test, feature = "host-test-seam"))]
 use crate::archive_identity::metadata_for_wine_fixture_handle;
 use crate::archive_identity::{
   ArchiveHandle, ArchiveIdentity, ArchiveIdentityError, HandleMetadata, metadata_for_handle
@@ -90,7 +90,7 @@ impl AnchoredArchive {
     Self::open_root_with_share(path, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
   }
 
-  #[cfg(test)]
+  #[cfg(any(test, feature = "host-test-seam"))]
   pub(crate) fn open_root_for_wine_fixture(path: &Path) -> Result<Self, AnchoredArchiveError> {
     Self::open_root_with_metadata(path, FILE_SHARE_READ, metadata_for_wine_fixture_handle)
   }
@@ -159,7 +159,7 @@ impl AnchoredArchive {
     ArchiveHandle::from_owned_handle(handle).map_err(AnchoredArchiveError::Metadata)
   }
 
-  #[cfg(test)]
+  #[cfg(any(test, feature = "host-test-seam"))]
   pub(crate) fn open_directory_for_wine_fixture(
     &self,
     component: &str
@@ -167,7 +167,7 @@ impl AnchoredArchive {
     AnchoredDirectory::open_relative_for_wine_fixture(self.root.raw(), component)
   }
 
-  #[cfg(test)]
+  #[cfg(any(test, feature = "host-test-seam"))]
   pub(crate) fn open_file_for_wine_fixture(&self, component: &str) -> Result<ArchiveHandle, AnchoredArchiveError> {
     let handle = open_relative_handle(self.root.raw(), component, false)?;
     ArchiveHandle::from_owned_handle_for_wine_fixture(handle).map_err(AnchoredArchiveError::Metadata)
@@ -183,7 +183,7 @@ impl AnchoredDirectory {
     Self::open_relative(self.handle.raw(), component)
   }
 
-  #[cfg(test)]
+  #[cfg(any(test, feature = "host-test-seam"))]
   pub(crate) fn open_directory_for_wine_fixture(&self, component: &str) -> Result<Self, AnchoredArchiveError> {
     Self::open_relative_for_wine_fixture(self.handle.raw(), component)
   }
@@ -193,7 +193,7 @@ impl AnchoredDirectory {
     ArchiveHandle::from_owned_handle(handle).map_err(AnchoredArchiveError::Metadata)
   }
 
-  #[cfg(test)]
+  #[cfg(any(test, feature = "host-test-seam"))]
   pub(crate) fn open_leaf_for_wine_fixture(&self, component: &str) -> Result<ArchiveHandle, AnchoredArchiveError> {
     let handle = open_relative_handle(self.handle.raw(), component, false)?;
     ArchiveHandle::from_owned_handle_for_wine_fixture(handle).map_err(AnchoredArchiveError::Metadata)
@@ -203,7 +203,7 @@ impl AnchoredDirectory {
     Self::open_relative_with_metadata(parent, component, metadata_for_handle)
   }
 
-  #[cfg(test)]
+  #[cfg(any(test, feature = "host-test-seam"))]
   fn open_relative_for_wine_fixture(parent: HANDLE, component: &str) -> Result<Self, AnchoredArchiveError> {
     Self::open_relative_with_metadata(parent, component, metadata_for_wine_fixture_handle)
   }

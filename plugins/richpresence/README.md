@@ -104,8 +104,9 @@ the former custom input/ACK/absence/silence leases:
 - Missing player, callback silence, and update/metadata exceptions leave the
   last presence unchanged. No two-second deadline clears it.
 - Loading/unloading does not prevent a local player's presence from publishing.
-- Territory `0` has an empty location and `li_1`; an absent nonzero territory
-  row uses `Unknown Territory N` and `li_1`, including on the first update.
+- An unknown/zero territory or absent territory row leaves the previous activity,
+  location image and zone timestamp unchanged until a real destination resolves.
+  Initial login stays in menus until then; AFK/cutscene hiding still applies.
 - Publish only changed activity; replay the latest desired presence on reconnect.
   AFK/cutscene hiding explicitly clears after a visible player activity.
 

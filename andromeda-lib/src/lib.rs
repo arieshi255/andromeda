@@ -114,6 +114,27 @@ unsafe extern "system" fn inject_andromeda_entrypoint(startup_config: StartupCon
   }
 }
 
+#[unsafe(no_mangle)]
+unsafe extern "system" fn andromeda_startup_v1(
+  request: *const andromeda_common::startup::Request,
+  request_capacity: u32,
+  acknowledgement: *mut andromeda_common::startup::Acknowledgement,
+  acknowledgement_capacity: u32
+) -> u32 {
+  // The shared receiver clears output before validation and copies both spans
+  // before any service, composition, or hook initialization.
+  panic::catch_unwind(AssertUnwindSafe(|| unsafe {
+    andromeda_common::startup::receive(
+      request,
+      request_capacity,
+      acknowledgement,
+      acknowledgement_capacity,
+      initialize_owned
+    )
+  }))
+  .unwrap_or(andromeda_common::startup::FAILED)
+}
+
 fn inject_andromeda_entrypoint_impl(startup_config: StartupConfig) -> bool {
   let process_name = match unsafe { startup_config.process_name.to_owned() } {
     Ok(value) => value,
@@ -130,6 +151,10 @@ fn inject_andromeda_entrypoint_impl(startup_config: StartupConfig) -> bool {
     }
   };
 
+  initialize_owned(process_name, version)
+}
+
+fn initialize_owned(process_name: String, version: String) -> bool {
   // Initialize singletons
   INTERFACES.get_or_init(|| Mutex::new(Interfaces::new()));
 

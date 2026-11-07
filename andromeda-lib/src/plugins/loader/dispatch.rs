@@ -1,15 +1,15 @@
 use std::time::Instant;
 use std::{
-  collections::{BTreeMap, BTreeSet, HashMap},
+  collections::{BTreeMap, BTreeSet, HashMap, HashSet},
   ffi::c_void,
-  mem::{MaybeUninit, size_of},
+  mem::{size_of, MaybeUninit},
   path::Path,
   ptr,
   sync::Arc,
   thread
 };
 
-use andromeda_abi::{ABI_MAJOR, AN_OK, AN_STATUS_NOT_READY, AnHeader, AnStatus, AnStr};
+use andromeda_abi::{AnHeader, AnStatus, AnStr, ABI_MAJOR, AN_OK, AN_STATUS_NOT_READY};
 use andromeda_common::adapters::GameRequirement;
 use andromeda_common::lifecycle::{LifecycleDispatchOutcome, LifecycleRuntime};
 
@@ -27,6 +27,10 @@ thread_local! {
 }
 
 static HOST_INIT_COMPLETE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+static HOT_UPDATE_TEST_MODULES: std::sync::OnceLock<std::sync::Mutex<HashMap<String, LoadedModule>>> =
+  std::sync::OnceLock::new();
 
 struct DispatchGuard;
 
@@ -95,7 +99,11 @@ fn with_lifecycle_event<T>(operation: impl FnOnce() -> T) -> T {
 fn with_event_scope<T>(adapter: bool, operation: impl FnOnce() -> T) -> T {
   // Typed callbacks may discover other interfaces. Drawing still requires an
   // active frame; common.lifecycle keeps its established callback policy.
-  if adapter { operation() } else { with_lifecycle_event(operation) }
+  if adapter {
+    operation()
+  } else {
+    with_lifecycle_event(operation)
+  }
 }
 
 pub(crate) fn publish_host_init_complete() {
@@ -150,6 +158,7 @@ pub fn draw_plugins(ctx: &egui::Context) {
   if take_restart_notice() {
     log_message("render owner changed; resident plugin sessions rebound");
   }
+  process_hot_updates();
   let pending = if HOST_INIT_COMPLETE.load(std::sync::atomic::Ordering::Acquire) {
     take_pending_dependency_order()
   } else {
@@ -182,6 +191,7 @@ pub fn draw_plugins(ctx: &egui::Context) {
   process_adapter_failures();
   finish_draining_plugins();
   stop_requested_plugins();
+  process_all_pending_enables();
   reconcile_dependency_health();
   let revoked_sessions = lock_sessions()
     .values()
@@ -250,7 +260,13 @@ fn dispatch_requested_ui_actions(ctx: &egui::Context) {
   let mut requests = {
     let mut manager = lock_manager();
     let mut requests = manager.ui_requests.drain(..).collect::<Vec<_>>();
-    requests.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| (left.1 as u8).cmp(&(right.1 as u8))));
+    requests.sort_by(|left, right| {
+      left
+        .0
+        .cmp(&right.0)
+        .then_with(|| (left.1 as u8).cmp(&(right.1 as u8)))
+        .then_with(|| left.2.cmp(&right.2))
+    });
     requests
   };
   requests.dedup();
@@ -267,10 +283,11 @@ fn dispatch_requested_ui_actions(ctx: &egui::Context) {
       .cmp(ranks.get(&right.0).unwrap_or(&usize::MAX))
       .then_with(|| left.0.cmp(&right.0))
       .then_with(|| (left.1 as u8).cmp(&(right.1 as u8)))
+      .then_with(|| left.2.cmp(&right.2))
   });
-  for (id, action) in requests {
+  for (id, action, session_id) in requests {
     let Some(record) = take_plugin(&id) else { continue };
-    if record.lifecycle != Lifecycle::Active || record.session.is_revoked() {
+    if record.lifecycle != Lifecycle::Active || record.session.is_revoked() || record.session.id != session_id {
       insert_record(record);
       reconcile_dependency_health();
       continue;
@@ -314,6 +331,475 @@ fn dispatch_requested_ui_actions(ctx: &egui::Context) {
     }
     process_all_pending_disables();
     reconcile_dependency_health();
+  }
+}
+
+/// Advance resident replacement state without ever waiting on the package
+/// worker.  The only operations which can call plugin code are performed in
+/// this function, on the render owner.  In particular, the worker is started
+/// only after `normal_stop` has completed and the revoked old session reports
+/// quiescence.
+fn process_hot_updates() {
+  if {
+    let manager = lock_manager();
+    manager.handoff_fence.is_some() || manager.handoff_progress.is_some()
+  } {
+    // Lifecycle owner rebinding has priority over replacement.  In particular,
+    // never poll or activate a transition whose old generation is mid-handoff.
+    return;
+  }
+  let invalid = {
+    let manager = lock_manager();
+    manager
+      .hot_updates
+      .iter()
+      .filter_map(|(id, transition)| transition.selection_invalid.then_some(id.clone()))
+      .collect::<Vec<_>>()
+  };
+  for id in invalid {
+    abort_hot_update_with_restart(&id, "active package selection changed during replacement");
+  }
+  let ready = {
+    let mut manager = lock_manager();
+    manager.hot_update_ready.drain(..).collect::<Vec<_>>()
+  };
+  for HotUpdateArtifact {
+    id,
+    source,
+    module,
+    selection_current
+  } in ready
+  {
+    let failure = module.as_ref().err().cloned();
+    let accepted = {
+      let mut manager = lock_manager();
+      manager.hot_updates.get_mut(&id).is_some_and(|transition| {
+        if !matches!(transition.phase, HotUpdatePhase::Staging) ||
+          !same_exact_source(&transition.request.source, &source)
+        {
+          return false;
+        }
+        transition.phase = match module {
+          Ok(module) if selection_current => HotUpdatePhase::Ready(module),
+          Ok(_) | Err(_) => HotUpdatePhase::Staging
+        };
+        true
+      })
+    };
+    if !accepted {
+      continue;
+    }
+    if let Some(error) = failure {
+      finish_hot_update(id, format!("replacement DLL could not be loaded: {error}"));
+    } else if !selection_current {
+      abort_hot_update_with_restart(&id, "selected package changed before replacement activation");
+    }
+  }
+
+  let ids = lock_manager().hot_updates.keys().cloned().collect::<Vec<_>>();
+  for id in ids {
+    advance_hot_update(&id);
+  }
+}
+
+fn advance_hot_update(id: &str) {
+  let phase = {
+    let manager = lock_manager();
+    manager.hot_updates.get(id).map(|transition| match transition.phase {
+      HotUpdatePhase::StopPending => 0u8,
+      HotUpdatePhase::Quiescing => 1,
+      HotUpdatePhase::Staging => 2,
+      HotUpdatePhase::Ready(_) => 3,
+      HotUpdatePhase::Activating => 4
+    })
+  };
+  match phase {
+    Some(0) => hot_update_stop(id),
+    Some(1) => hot_update_quiesce(id),
+    Some(2) => {}
+    Some(3) => hot_update_activate(id),
+    Some(_) => {}
+    None => {}
+  }
+}
+
+fn hot_update_stop(id: &str) {
+  let blocked = {
+    let manager = lock_manager();
+    manager.hot_updates.contains_key(id) && has_active_or_pending_dependents(id, &manager)
+  };
+  if blocked {
+    let inventory_key = lock_manager()
+      .hot_updates
+      .get(id)
+      .map(|transition| transition.request.inventory_key.clone());
+    finish_hot_update(
+      id.to_string(),
+      "active or pending dependent appeared before hot replacement stop".to_string()
+    );
+    if let Some(inventory_key) = inventory_key {
+      mark_restart_required(
+        id,
+        &inventory_key,
+        "active or pending dependent appeared; restart required".to_string()
+      );
+    }
+    return;
+  }
+  let (record, held_after_partial_stop) = {
+    let mut manager = lock_manager();
+    let held = manager
+      .hot_updates
+      .get_mut(id)
+      .and_then(|transition| transition.old.take());
+    match held {
+      Some(record) => (Some(record), true),
+      None => (manager.plugins.remove(id), false)
+    }
+  };
+  let Some(record) = record else {
+    finish_hot_update(
+      id.to_string(),
+      "resident plugin disappeared before hot replacement stop".to_string()
+    );
+    return;
+  };
+  let expected = lock_manager()
+    .hot_updates
+    .get(id)
+    .map(|transition| transition.request.old_session_id);
+  if (!held_after_partial_stop && expected != Some(record.session.id)) ||
+    !matches!(record.lifecycle, Lifecycle::Active | Lifecycle::Draining)
+  {
+    insert_record(record);
+    finish_hot_update(
+      id.to_string(),
+      "resident plugin generation changed before hot replacement stop".to_string()
+    );
+    return;
+  }
+  if has_active_or_pending_dependents(id, &lock_manager()) {
+    insert_record(record);
+    finish_hot_update(
+      id.to_string(),
+      "active or pending dependent appeared before hot replacement stop".to_string()
+    );
+    return;
+  }
+  normal_stop(record);
+  let Some(stopped) = take_plugin(id) else {
+    finish_hot_update(
+      id.to_string(),
+      "old plugin stop did not leave a resident record".to_string()
+    );
+    return;
+  };
+  if stopped.lifecycle == Lifecycle::Draining {
+    let mut manager = lock_manager();
+    if let Some(transition) = manager.hot_updates.get_mut(id) {
+      transition.old = Some(stopped);
+      transition.phase = HotUpdatePhase::StopPending;
+    }
+    return;
+  }
+  let stopped_ok = stopped.lifecycle == Lifecycle::Disabled &&
+    stopped.enable_eligibility == EnableEligibility::Stopped &&
+    stopped.stop_calls > 0;
+  if !stopped_ok {
+    insert_record(stopped);
+    finish_hot_update(id.to_string(), "old plugin stop failed; restart required".to_string());
+    return;
+  }
+  let quiescent = stopped.session.session_quiescent();
+  let transition_exists = lock_manager().hot_updates.contains_key(id);
+  if !transition_exists {
+    insert_record(stopped);
+    return;
+  }
+  {
+    let mut manager = lock_manager();
+    let transition = manager
+      .hot_updates
+      .get_mut(id)
+      .expect("hot update transition remains reserved");
+    transition.old = Some(stopped);
+    transition.phase = if quiescent {
+      HotUpdatePhase::Staging
+    } else {
+      HotUpdatePhase::Quiescing
+    };
+  }
+  if quiescent {
+    begin_hot_update_stage(id);
+  }
+}
+
+fn hot_update_quiesce(id: &str) {
+  let quiescent = lock_manager()
+    .hot_updates
+    .get(id)
+    .and_then(|transition| transition.old.as_ref())
+    .is_some_and(|old| old.session.session_quiescent());
+  if !quiescent {
+    return;
+  }
+  {
+    let mut manager = lock_manager();
+    let Some(transition) = manager.hot_updates.get_mut(id) else {
+      return;
+    };
+    transition.phase = HotUpdatePhase::Staging;
+  }
+  begin_hot_update_stage(id);
+}
+
+fn begin_hot_update_stage(id: &str) {
+  let (source, blocked) = {
+    let manager = lock_manager();
+    let Some(transition) = manager.hot_updates.get(id) else {
+      return;
+    };
+    (
+      transition.request.source.clone(),
+      has_active_or_pending_dependents(id, &manager)
+    )
+  };
+  if blocked {
+    abort_hot_update_with_restart(id, "active or pending dependent appeared before artifact staging");
+    return;
+  }
+  let selection_root = {
+    let manager = lock_manager();
+    manager
+      .hot_updates
+      .get(id)
+      .map(|transition| transition.request.selection_root.clone())
+      .unwrap_or_default()
+  };
+  let inventory_key = {
+    let manager = lock_manager();
+    manager
+      .hot_updates
+      .get(id)
+      .map(|transition| transition.request.inventory_key.clone())
+      .unwrap_or_default()
+  };
+  update_inventory(&inventory_key, PluginState::Loading, None, Some(true));
+  #[cfg(test)]
+  if let Some(module) = HOT_UPDATE_TEST_MODULES
+    .get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+    .lock()
+    .unwrap_or_else(|poisoned| poisoned.into_inner())
+    .remove(id)
+  {
+    lock_manager().hot_update_ready.push_back(HotUpdateArtifact {
+      id: id.to_string(),
+      source,
+      module: Ok(module),
+      selection_current: true
+    });
+    return;
+  }
+  let id = id.to_string();
+  let worker_id = id.clone();
+  if let Err(error) = thread::Builder::new()
+    .name("andromeda-plugin-hot-update".to_string())
+    .spawn(move || {
+      let before_load = selected_source_current(&selection_root, &source);
+      let module = if !before_load {
+        Err("active package selection changed before LoadLibrary".to_string())
+      } else {
+        unsafe { super::native_loader::load_module(&source.binary_path) }
+          .map(|module| module)
+          .map_err(|error| error.detail)
+      };
+      let selection_current = module.is_ok() && selected_source_current(&selection_root, &source);
+      lock_manager().hot_update_ready.push_back(HotUpdateArtifact {
+        id: worker_id,
+        source,
+        module,
+        selection_current
+      });
+    })
+  {
+    finish_hot_update(id, format!("replacement worker could not start: {error}"));
+  }
+}
+
+#[cfg(test)]
+pub(super) fn inject_hot_update_module_for_test(id: &str, module: LoadedModule) {
+  HOT_UPDATE_TEST_MODULES
+    .get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+    .lock()
+    .unwrap_or_else(|poisoned| poisoned.into_inner())
+    .insert(id.to_string(), module);
+}
+
+fn abort_hot_update_with_restart(id: &str, detail: &str) {
+  let transition = lock_manager().hot_updates.remove(id);
+  if let Some(transition) = transition {
+    let inventory_key = transition.request.inventory_key.clone();
+    restore_hot_update_old(transition, detail.to_string());
+    mark_restart_required(id, &inventory_key, detail.to_string());
+  }
+}
+
+fn hot_update_activate(id: &str) {
+  let Ok(admission_guard) = hot_update_admission().try_lock() else {
+    return;
+  };
+  if has_active_or_pending_dependents(id, &lock_manager()) {
+    abort_hot_update_with_restart(id, "active or pending dependent appeared before replacement activation");
+    return;
+  }
+  if lock_manager()
+    .hot_updates
+    .get(id)
+    .is_some_and(|transition| transition.selection_invalid)
+  {
+    abort_hot_update_with_restart(id, "selected package changed before replacement activation");
+    return;
+  }
+  let (module, source, inventory_key, old_session_id) = {
+    let mut manager = lock_manager();
+    let Some(transition) = manager.hot_updates.get_mut(id) else {
+      return;
+    };
+    let module = match std::mem::replace(&mut transition.phase, HotUpdatePhase::Activating) {
+      HotUpdatePhase::Ready(module) if module._handle != 0 => module,
+      phase => {
+        transition.phase = phase;
+        return;
+      }
+    };
+    (
+      module,
+      transition.request.source.clone(),
+      transition.request.inventory_key.clone(),
+      transition.request.old_session_id
+    )
+  };
+  if candidate_requires_lifecycle(&source.manifest) && LifecycleRuntime::new().bind_selected_thread() != AN_OK {
+    let transition = lock_manager().hot_updates.remove(id);
+    if let Some(transition) = transition {
+      restore_hot_update_old(
+        transition,
+        "replacement lifecycle owner is not ready; restart required".to_string()
+      );
+    }
+    return;
+  }
+  let session = match create_plugin_session(
+    &source.manifest,
+    source.manifest_path.clone(),
+    source.binary_path.clone()
+  ) {
+    Ok(session) => session,
+    Err(status) => {
+      let transition = lock_manager().hot_updates.remove(id);
+      if let Some(transition) = transition {
+        restore_hot_update_old(
+          transition,
+          format!("replacement session creation failed: status {status}")
+        );
+      }
+      return;
+    }
+  };
+  let candidate = LoadedCandidate {
+    version: source.manifest.version.clone(),
+    dependencies: source.manifest.dependencies.clone(),
+    manifest: source.manifest.clone(),
+    module,
+    session,
+    inventory_key: inventory_key.clone()
+  };
+  // This is deliberately the ordinary activation path: it binds the fresh
+  // generation to the current render owner and invokes entry/start only here.
+  activate_candidate(candidate);
+  let active = lock_manager()
+    .plugins
+    .get(id)
+    .is_some_and(|record| record.lifecycle == Lifecycle::Active && record.session.id != old_session_id);
+  let selection_invalid = lock_manager()
+    .hot_updates
+    .get(id)
+    .is_some_and(|transition| transition.selection_invalid);
+  let transition = lock_manager().hot_updates.remove(id);
+  let Some(transition) = transition else { return };
+  if active && !selection_invalid {
+    retain_old_tombstone(transition, "replaced generation retained resident".to_string());
+    lock_manager().activation_sources.insert(id.to_string(), source);
+    return;
+  }
+  if active {
+    if let Some(record) = take_plugin(id) {
+      quarantine(
+        record,
+        "selected package changed during replacement activation".to_string()
+      );
+    }
+  }
+  if lock_manager().plugins.contains_key(id) {
+    // Entry/start/descriptor faults are already represented by the ordinary
+    // quarantine path.  Keep that new record and its module; only retire the
+    // stopped old generation into the tombstone lane.
+    let mut manager = lock_manager();
+    if let Some(record) = manager.plugins.get_mut(id) {
+      record.restart_required = true;
+      record.enable_eligibility = EnableEligibility::NotEligible;
+      record.inventory_state = Some(PluginState::RestartRequired);
+      record.detail = Some("replacement activation failed; new generation quarantined".to_string());
+    }
+    manager.activation_sources.insert(id.to_string(), source.clone());
+    drop(manager);
+    retain_old_tombstone(
+      transition,
+      "replacement activation failed; new generation quarantined".to_string()
+    );
+    update_inventory(
+      &inventory_key,
+      PluginState::RestartRequired,
+      Some("replacement activation failed; new generation quarantined".to_string()),
+      Some(true)
+    );
+    return;
+  }
+  restore_hot_update_old(
+    transition,
+    "replacement activation failed; restart required".to_string()
+  );
+}
+
+fn retain_old_tombstone(mut transition: HotUpdateTransition, detail: String) {
+  if let Some(mut old) = transition.old.take() {
+    old.lifecycle = Lifecycle::Disabled;
+    old.detail = Some(detail);
+    old.inventory_state = None;
+    lock_manager().tombstones.push(old);
+  }
+}
+
+fn restore_hot_update_old(mut transition: HotUpdateTransition, detail: String) {
+  if let Some(mut old) = transition.old.take() {
+    old.restart_required = true;
+    old.enable_eligibility = EnableEligibility::NotEligible;
+    old.inventory_state = Some(PluginState::RestartRequired);
+    old.detail = Some(detail.clone());
+    insert_record(old);
+  }
+  update_inventory(
+    &transition.request.inventory_key,
+    PluginState::RestartRequired,
+    Some(detail),
+    Some(true)
+  );
+}
+
+fn finish_hot_update(id: String, detail: String) {
+  let transition = lock_manager().hot_updates.remove(&id);
+  if let Some(transition) = transition {
+    restore_hot_update_old(transition, detail);
   }
 }
 
@@ -369,6 +855,7 @@ fn reject_pending_candidate(candidate: LoadedCandidate, reason: String) {
     lifecycle: Lifecycle::Quarantined,
     frame_calls: 0,
     stop_calls: 0,
+    enable_eligibility: EnableEligibility::NotEligible,
     restart_required: rejection_state == PluginState::RestartRequired,
     detail: Some(reason),
     inventory_state: Some(rejection_state),
@@ -540,23 +1027,118 @@ fn process_all_pending_disables() {
     }
     for id in requests {
       if let Some(record) = take_plugin(&id) {
-        if record.lifecycle == Lifecycle::Active ||
-          record.lifecycle == Lifecycle::Negotiated ||
-          record.lifecycle == Lifecycle::Draining
-        {
-          normal_stop(record);
-        } else {
-          record.session.revoke();
-          insert_record(PluginRecord {
-            version: record.version.clone(),
-            dependencies: record.dependencies.clone(),
-            lifecycle: Lifecycle::Disabled,
-            ..record
-          });
+        match record.lifecycle {
+          Lifecycle::Active | Lifecycle::Negotiated | Lifecycle::Draining => normal_stop(record),
+          Lifecycle::Loaded => {
+            record.session.revoke();
+            insert_record(PluginRecord {
+              version: record.version.clone(),
+              dependencies: record.dependencies.clone(),
+              lifecycle: Lifecycle::Disabled,
+              enable_eligibility: EnableEligibility::NeverStarted,
+              ..record
+            });
+          }
+          // A disable request is stale for terminal records.  In particular,
+          // never turn a quarantined record into an enable-eligible Disabled
+          // record just because its ID was reused by a UI event.
+          Lifecycle::Disabled | Lifecycle::Quarantined => insert_record(record)
         }
       }
     }
   }
+}
+
+/// Convert only explicitly eligible Disabled records back into candidates.
+/// Dependency order is resolved from the queued set first, so enabling a
+/// dependency and its dependent in one UI pass cannot spuriously quarantine
+/// the dependent for observing a disabled dependency.
+fn process_all_pending_enables() {
+  let requested = {
+    let mut manager = lock_manager();
+    let mut requested = manager.enable_requests.drain(..).collect::<Vec<_>>();
+    requested.sort();
+    requested.dedup();
+    requested
+  };
+  if requested.is_empty() {
+    return;
+  }
+
+  let request_set = requested.iter().cloned().collect::<HashSet<_>>();
+  let mut ordered = Vec::with_capacity(requested.len());
+  let mut visiting = HashSet::new();
+  let mut visited = HashSet::new();
+  for id in &requested {
+    visit_enable_dependency(id, &request_set, &mut visiting, &mut visited, &mut ordered);
+  }
+  for id in ordered {
+    let Some(record) = take_plugin(&id) else { continue };
+    if !enable_eligible(&record) {
+      // A request can become stale between enqueue and the render owner pass.
+      // Keep the authoritative terminal record and discard only the request.
+      insert_record(record);
+      continue;
+    }
+    let Some(source) = lock_manager().activation_sources.get(&id).cloned() else {
+      insert_record(record);
+      continue;
+    };
+    if dependency_satisfied(&record.dependencies, &lock_manager().plugins).is_err() {
+      // Dependencies are explicit: do not turn a safe Disabled record into a
+      // failure merely because its dependency was not enabled in this pass.
+      insert_record(record);
+      continue;
+    }
+    let session = match create_plugin_session(
+      &source.manifest,
+      source.manifest_path.clone(),
+      source.binary_path.clone()
+    ) {
+      Ok(session) => session,
+      Err(status) => {
+        insert_record(record);
+        log_message(format!(
+          "plugin {id} enable deferred; session creation failed: status {status}"
+        ));
+        continue;
+      }
+    };
+    let candidate = LoadedCandidate {
+      manifest: source.manifest,
+      module: record.module,
+      session,
+      inventory_key: record.inventory_key,
+      version: record.version,
+      dependencies: record.dependencies
+    };
+    activate_candidate(candidate);
+  }
+}
+
+fn visit_enable_dependency(
+  id: &str,
+  requested: &HashSet<String>,
+  visiting: &mut HashSet<String>,
+  visited: &mut HashSet<String>,
+  ordered: &mut Vec<String>
+) {
+  if visited.contains(id) || !visiting.insert(id.to_string()) {
+    return;
+  }
+  let dependencies = lock_manager()
+    .plugins
+    .get(id)
+    .map(|record| record.dependencies.keys().cloned().collect::<Vec<_>>())
+    .unwrap_or_default();
+  for dependency in dependencies {
+    if requested.contains(&dependency) {
+      visit_enable_dependency(&dependency, requested, visiting, visited, ordered);
+    }
+  }
+  visiting.remove(id);
+  visited.insert(id.to_string());
+  ordered.push(id.to_string());
 }
 
 #[derive(Debug)]
@@ -776,28 +1358,6 @@ pub(super) fn consume_disable_request(id: &str) -> bool {
 }
 
 pub(super) fn normal_stop(mut record: PluginRecord) {
-  // Close the host message route before checking adapter state or invoking
-  // native stop.  Close is admission-only and never waits on the render
-  // thread; quiescence is polled below with the adapter callbacks.
-  match record.session.close_message_endpoint() {
-    Ok(()) => {}
-    Err(andromeda_abi::AN_STATUS_NOT_READY) => {
-      record.lifecycle = Lifecycle::Draining;
-      record.session.lifecycle.drain();
-      record.session.close_adapter_events();
-      record.detail = Some("disable pending; waiting for plugin message close".to_string());
-      insert_record(record);
-      return;
-    }
-    Err(status) => {
-      record.inventory_state = Some(PluginState::Failed);
-      quarantine(
-        record,
-        format!("plugin message close failed before stop: status {status}")
-      );
-      return;
-    }
-  }
   if let Some(status) = record.session.adapter_failure() {
     quarantine(record, format!("adapter callback returned status {status}"));
     return;
@@ -808,12 +1368,26 @@ pub(super) fn normal_stop(mut record: PluginRecord) {
     return;
   }
   record.lifecycle = Lifecycle::Draining;
-  record.session.lifecycle.drain();
-  record.session.close_adapter_events();
+  match record.session.begin_service_drain() {
+    Ok(()) => {}
+    Err(andromeda_abi::AN_STATUS_NOT_READY) => {
+      record.detail = Some("disable pending; waiting for service admission close".to_string());
+      insert_record(record);
+      return;
+    }
+    Err(status) => {
+      record.inventory_state = Some(PluginState::Failed);
+      quarantine(
+        record,
+        format!("service admission close failed before stop: status {status}")
+      );
+      return;
+    }
+  }
   // A native callback may already own this plugin's userdata. Do not call stop
   // concurrently, and never wait for it on the render/game thread. Poll later.
   if !record.session.session_quiescent() {
-    record.detail = Some("disable pending; waiting for admitted plugin message/adapter callbacks".to_string());
+    record.detail = Some("disable pending; waiting for admitted service calls".to_string());
     insert_record(record);
     return;
   }
@@ -828,6 +1402,10 @@ pub(super) fn normal_stop(mut record: PluginRecord) {
     });
     if status != AN_OK {
       log_message(format!("plugin {} stop returned status {status}", record.id));
+      record.enable_eligibility = EnableEligibility::NotEligible;
+      record.restart_required = true;
+    } else {
+      record.enable_eligibility = EnableEligibility::Stopped;
     }
   }
   record.session.revoke();
@@ -941,6 +1519,7 @@ pub(super) fn activate_candidate(candidate: LoadedCandidate) {
     lifecycle: Lifecycle::Loaded,
     frame_calls: 0,
     stop_calls: 0,
+    enable_eligibility: EnableEligibility::NotEligible,
     restart_required: false,
     detail: None,
     inventory_state: None,
@@ -968,6 +1547,7 @@ pub(super) fn activate_candidate(candidate: LoadedCandidate) {
   }
   if consume_disable_request(&id) {
     record.lifecycle = Lifecycle::Disabled;
+    record.enable_eligibility = EnableEligibility::NeverStarted;
     record.detail = Some("disabled before activation".to_string());
     record.session.revoke();
     insert_record(record);
@@ -1004,6 +1584,7 @@ pub(super) fn activate_candidate(candidate: LoadedCandidate) {
     // Entry negotiated a descriptor, but start never ran: there is no started
     // plugin state for stop to tear down.
     record.lifecycle = Lifecycle::Disabled;
+    record.enable_eligibility = EnableEligibility::NotEligible;
     record.detail = Some("disabled during entry; start blocked".to_string());
     record.session.revoke();
     insert_record(record);
@@ -1072,6 +1653,44 @@ pub(super) fn activate_candidate(candidate: LoadedCandidate) {
       return;
     }
   }
+  if let Some(attachment) = &record.session.optional_attachment {
+    let status = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+      attachment.activate_session(record.session.id)
+    }))
+    .unwrap_or(andromeda_abi::AN_STATUS_FAULT);
+    if status != AN_OK {
+      // Optional capability activation is capability-local.  Close it before
+      // continuing.  A close failure is not local-safe: retain the owner and
+      // quarantine without ever calling plugin stop.
+      if let Err(close_status) = record.session.close_optional_attachment() {
+        record.inventory_state = Some(PluginState::Failed);
+        quarantine(
+          record,
+          format!("optional adapter activation failed and close was not confirmed: status {close_status}")
+        );
+        return;
+      }
+      log_message(format!(
+        "optional adapter attachment activation failed for plugin {}: status {status}; continuing without it",
+        record.id
+      ));
+    }
+  }
+  // Optional activation may synchronously revoke this session or enqueue a
+  // disable.  Do not publish Active until both conditions are rechecked.
+  process_all_pending_disables();
+  reconcile_dependency_health();
+  if record.session.is_revoked() {
+    quarantine(
+      record,
+      "session revoked during optional activation; activation blocked".to_string()
+    );
+    return;
+  }
+  if consume_disable_request(&id) {
+    normal_stop(record);
+    return;
+  }
   let message_status = record.session.activate_message_endpoint();
   if message_status != AN_OK {
     record.inventory_state = Some(PluginState::Failed);
@@ -1079,6 +1698,14 @@ pub(super) fn activate_candidate(candidate: LoadedCandidate) {
       record,
       format!("plugin message activation returned status {message_status}")
     );
+    return;
+  }
+  if record.session.is_revoked() {
+    quarantine(record, "session revoked before active publication".to_string());
+    return;
+  }
+  if consume_disable_request(&id) {
+    normal_stop(record);
     return;
   }
   record.lifecycle = Lifecycle::Active;

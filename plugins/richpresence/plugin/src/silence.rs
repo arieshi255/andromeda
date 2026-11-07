@@ -98,7 +98,7 @@ pub(super) fn candidate(
     config.policy.hide_in_cutscene ||
     !known(raw.known, KNOWN_CHARACTER_NAME) ||
     copied_text(&raw.character_name).is_none() ||
-    !known(raw.known, KNOWN_CONDITIONS) ||
+    !(known(raw.known, KNOWN_CONDITIONS) || known(raw.known, KNOWN_CUTSCENE_CONDITIONS)) ||
     !known(raw.known, KNOWN_ONLINE_STATUS_ID) ||
     !known(raw.known, KNOWN_ONLINE) ||
     !known(raw.known, KNOWN_LOADING) ||

@@ -8,16 +8,18 @@ public sealed class ShadowBuild
     private readonly string clone;
     private readonly string root;
     private readonly EnvironmentInfo environment;
+    private readonly IReadOnlyList<string>? apiSources;
     public string RuntimeAssembly => Path.Combine(root, "bin", "Runtime", environment.TargetFramework, "Runtime.dll");
     public string GeneratorsAssembly => Path.Combine(root, "bin", "Generators", environment.TargetFramework, "Generators.dll");
     public string InteropAssembly => Path.Combine(root, "bin", "Interop", environment.TargetFramework, "Interop.dll");
     public string ApiAssembly => Path.Combine(root, "bin", "Api", "Api.dll");
     public EnvironmentInfo Environment => environment;
 
-    public ShadowBuild(string clone, string root)
+    public ShadowBuild(string clone, string root, IReadOnlyList<string>? apiSources = null)
     {
         this.clone = clone;
-        this.root = root;
+        this.root = Path.GetFullPath(root);
+        this.apiSources = apiSources;
         environment = EnvironmentInfo.Discover();
     }
 
@@ -47,7 +49,7 @@ public sealed class ShadowBuild
         xml.AppendLine("<Project Sdk=\"Microsoft.NET.Sdk\">");
         xml.AppendLine($"<PropertyGroup><TargetFramework>{environment.TargetFramework}</TargetFramework><AssemblyName>Api</AssemblyName><LangVersion>latest</LangVersion><Nullable>enable</Nullable><AllowUnsafeBlocks>true</AllowUnsafeBlocks><EnableDefaultCompileItems>false</EnableDefaultCompileItems><NoCompilerStandardLib>false</NoCompilerStandardLib><EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles><CompilerGeneratedFilesOutputPath>Generated</CompilerGeneratedFilesOutputPath><InteropGenerator_InteropNamespace>FFXIVClientStructs.Interop.Generated</InteropGenerator_InteropNamespace><AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath><RestoreIgnoreFailedSources>true</RestoreIgnoreFailedSources><RestoreSources></RestoreSources><BaseIntermediateOutputPath>obj/Api/</BaseIntermediateOutputPath><OutputPath>bin/Api/</OutputPath></PropertyGroup>");
         xml.AppendLine("<ItemGroup><Using Include=\"System\" /><Using Include=\"System.Collections.Generic\" /><Using Include=\"System.IO\" /><Using Include=\"System.Linq\" /><Using Include=\"System.Threading\" /><Using Include=\"System.Threading.Tasks\" />");
-        foreach (string source in Directory.EnumerateFiles(Path.Combine(clone, "FFXIVClientStructs"), "*.cs", SearchOption.AllDirectories).OrderBy(static x => x, StringComparer.Ordinal)) xml.AppendLine($"<Compile Include=\"{Escape(source)}\" Link=\"{Escape(Path.GetFileName(source))}\" />");
+        foreach (string source in (apiSources ?? Directory.EnumerateFiles(Path.Combine(clone, "FFXIVClientStructs"), "*.cs", SearchOption.AllDirectories).ToList()).OrderBy(static x => x, StringComparer.Ordinal)) xml.AppendLine($"<Compile Include=\"{Escape(source)}\" Link=\"{Escape(Path.GetFileName(source))}\" />");
         xml.AppendLine("<CompilerVisibleProperty Include=\"InteropGenerator_InteropNamespace\" />");
         xml.AppendLine($"<Reference Include=\"Runtime\" HintPath=\"{Escape(RuntimeAssembly)}\" />");
         xml.AppendLine($"<Analyzer Include=\"{Escape(GeneratorsAssembly)}\" /><Analyzer Include=\"{Escape(InteropAssembly)}\" />");
@@ -82,9 +84,13 @@ public sealed class ShadowBuild
         string path = Path.Combine(root, project + ".csproj");
         var psi = new ProcessStartInfo("dotnet") { WorkingDirectory = root, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
         psi.ArgumentList.Add(operation); psi.ArgumentList.Add(path); psi.ArgumentList.Add("--ignore-failed-sources"); psi.ArgumentList.Add("-v:minimal");
+        psi.ArgumentList.Add("-p:BaseIntermediateOutputPath=" + Path.Combine(root, "obj", project) + Path.DirectorySeparatorChar);
+        psi.ArgumentList.Add("-p:MSBuildProjectExtensionsPath=" + Path.Combine(root, "obj", project) + Path.DirectorySeparatorChar);
+        string outputPath = project == "Api" ? Path.Combine(root, "bin", project) : Path.Combine(root, "bin", project, environment.TargetFramework);
+        psi.ArgumentList.Add("-p:OutputPath=" + outputPath + Path.DirectorySeparatorChar);
         if (operation == "build") psi.ArgumentList.Add("--no-restore");
-        psi.Environment["DOTNET_CLI_HOME"] = Path.Combine(root, "home");
-        psi.Environment["NUGET_PACKAGES"] = Path.Combine(root, "nuget");
+        psi.Environment["DOTNET_CLI_HOME"] = System.Environment.GetEnvironmentVariable("DOTNET_CLI_HOME") ?? Path.Combine(root, "home");
+        psi.Environment["NUGET_PACKAGES"] = System.Environment.GetEnvironmentVariable("NUGET_PACKAGES") ?? Path.Combine(root, "nuget");
         using var process = Process.Start(psi) ?? throw new InvalidOperationException("failed to start dotnet");
         string output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd(); process.WaitForExit();
         log.AppendLine($"$ dotnet {operation} {project} (exit {process.ExitCode})"); log.AppendLine(output);

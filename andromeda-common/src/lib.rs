@@ -18,6 +18,7 @@ pub mod notifications;
 pub mod object_lifecycle;
 pub mod plugin_messages;
 pub mod services;
+pub mod startup;
 pub mod utils;
 
 /// Export signature shared by the bootstrap and payload without a crate-level

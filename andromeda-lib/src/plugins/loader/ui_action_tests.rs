@@ -1,7 +1,7 @@
 use super::*;
 use andromeda_abi::ui_actions::{AnUiActionFn, AnUiActionsV1};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::{ffi::c_void, mem::size_of, ptr};
 
 static UI_MAIN_CALLBACKS: AtomicU64 = AtomicU64::new(0);
