@@ -263,11 +263,14 @@ wrapper directory, then package and index them with the standard-library
 helpers:
 
 ```sh
-python3 scripts/package-plugin.py path/to/staged-plugin path/to/repository
+python3 scripts/package-plugin.py path/to/staged-plugin path/to/repository \
+  --base-url https://example.org/plugins/
+# The command writes the ZIP and refreshes repo.json. Regeneration is also available independently:
 python3 scripts/generate-plugin-repo.py path/to/repository \
   --base-url https://example.org/plugins/
 ```
 
-The package command writes `<id>-<version>.zip`; the index command writes
-`repo.json` (or use `--output` for another path). Both commands validate the
-managed manifest and archive safety limits before publishing output.
+The package command writes `<id>-<version>.zip` and refreshes `repo.json`; the
+index command writes `repo.json` (or use `--output` for another path). Both
+commands validate the managed manifest and archive safety limits before
+publishing output.

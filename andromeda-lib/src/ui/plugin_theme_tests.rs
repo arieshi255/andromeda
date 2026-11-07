@@ -99,7 +99,7 @@ fn plugin_windows_inherit_theme_before_and_after_host_window_drawing() {
         }
         if pass == 2 {
           for (label, font) in [
-            ("Plugin window", theme::font(18.0, true)),
+            ("Plugin window", theme::font(16.0, true)),
             ("Plugin content 日本語", theme::font(14.0, false)),
             (
               "Plugin action",
@@ -115,11 +115,27 @@ fn plugin_windows_inherit_theme_before_and_after_host_window_drawing() {
               })
               .unwrap_or_else(|| panic!("missing painted plugin text: {label}"));
             assert_eq!(painted.galley.job.sections[0].format.font_id, font);
-            assert_eq!(painted.galley.job.sections[0].format.color, theme::TEXT);
+            let color = painted.galley.job.sections[0].format.color;
+            let color = painted.override_text_color.unwrap_or_else(|| {
+              if color == egui::Color32::PLACEHOLDER {
+                painted.fallback_color
+              } else {
+                color
+              }
+            });
+            assert_eq!(color, theme::TEXT);
           }
-          assert!(output.shapes.iter().any(|shape| {
-            matches!(&shape.shape, egui::Shape::Rect(rect) if rect.fill == theme::PANEL && rect.stroke.color == theme::BORDER)
-          }), "plugin window frame must use the shared surface and border");
+          fn themed_frame(shape: &egui::Shape) -> bool {
+            match shape {
+              egui::Shape::Rect(rect) => rect.fill == theme::PANEL && rect.stroke.color == theme::BORDER,
+              egui::Shape::Vec(shapes) => shapes.iter().any(themed_frame),
+              _ => false
+            }
+          }
+          assert!(
+            output.shapes.iter().any(|shape| themed_frame(&shape.shape)),
+            "plugin window frame must use the shared surface and border"
+          );
         }
       }
     }

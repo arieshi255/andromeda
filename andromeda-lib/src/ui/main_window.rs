@@ -343,8 +343,11 @@ fn pending_installations(
         game_support: metadata
           .map(|release| release.game_support.clone())
           .unwrap_or_else(|| "Game support unknown".into()),
-        state: crate::plugins::PluginState::RestartRequired,
-        detail: Some("Installed on disk; restart the host before this plugin can run.".into()),
+        // The repository snapshot has no per-ID activation result. Keep this
+        // conservative: selection on disk is not evidence of staging, failure,
+        // or a required restart for this particular plugin.
+        state: crate::plugins::PluginState::Unloaded,
+        detail: Some("Installed on disk; runtime inventory has not reported this plugin yet.".into()),
         resident: false,
         has_main_ui: false,
         has_config_ui: false
@@ -726,6 +729,9 @@ mod tests {
   }
 
   fn click(context: &Context, plugins: &[crate::plugins::PluginView], position: Pos2) {
+    // Resolve hover at the destination before pressing; moving and pressing in
+    // one input frame can drag the window using the previous frame's hit test.
+    frame(context, plugins, vec![Event::PointerMoved(position)]);
     frame(
       context,
       plugins,
@@ -921,7 +927,7 @@ mod tests {
   }
 
   #[test]
-  fn cards_render_names_descriptions_and_bottom_aligned_actions() {
+  fn cards_expand_descriptions_and_bottom_aligned_actions_on_header_click() {
     let _guard = control::test_lock();
     let context = Context::default();
     let mut plugins = fixture();
@@ -931,11 +937,17 @@ mod tests {
     plugins[0].description = Some("Shows the current time in an overlay.".into());
     plugins[0].has_main_ui = true;
     plugins[0].has_config_ui = true;
+    let collapsed = settle(&context, &plugins);
+    assert_eq!(collapsed.plugin_card_rects[0].height(), 80.0);
+    assert!(collapsed.plugin_controls.is_empty());
+    let output = frame(&context, &plugins, Vec::new());
+    assert!(!output.shapes.iter().any(|shape| {
+      matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == plugins[0].description.as_deref().unwrap() || text.galley.text() == "Open")
+    }));
+    click(&context, &plugins, collapsed.plugin_card_rects[0].center());
     let observation = settle(&context, &plugins);
     let card = observation.plugin_card_rects[0];
-    // Font metrics may require extra height; actions must retain their bottom
-    // padding rather than overlap the text to meet an exact pixel height.
-    assert!(card.height() >= 144.0);
+    assert!(card.height() > collapsed.plugin_card_rects[0].height());
     for (_, _, rect) in &observation.plugin_controls {
       assert!((card.bottom() - rect.bottom() - 12.0).abs() < 1.0);
     }
@@ -956,9 +968,18 @@ mod tests {
       .iter()
       .find(|text| text.galley.text() == plugins[0].description.as_deref().unwrap())
       .expect("real description");
-    assert_eq!(title.galley.job.sections[0].format.font_id, theme::font(22.0, true));
+    assert_eq!(title.galley.job.sections[0].format.font_id, theme::font(20.0, true));
     assert_eq!(title.pos.x, description.pos.x);
     assert!(description.pos.y > title.pos.y);
+    let games = text
+      .iter()
+      .find(|text| text.galley.text() == plugins[0].game_support)
+      .expect("game support remains in the header");
+    let games_rect = games.galley.rect.translate(games.pos.to_vec2());
+    let description_rect = description.galley.rect.translate(description.pos.to_vec2());
+    assert_eq!(games_rect.left(), title.pos.x);
+    assert!(games_rect.bottom() < description_rect.top());
+    assert!(observation.plugin_controls[0].2.top() >= description_rect.bottom() + 7.0);
 
     // Unsupported actions remain visible in the layout, but cannot dispatch.
     plugins[0].has_main_ui = false;
@@ -975,6 +996,66 @@ mod tests {
     test_observer::clear();
     click(&context, &plugins, observation.plugin_controls[0].2.center());
     assert!(test_observer::capture().plugin_actions.is_empty());
+    assert_eq!(settle(&context, &plugins).plugin_card_rects[0].height(), card.height());
+    click(&context, &plugins, collapsed.plugin_card_rects[0].center());
+    let closed = settle(&context, &plugins);
+    assert_eq!(closed.plugin_card_rects[0].height(), 80.0);
+    assert!(closed.plugin_controls.is_empty());
+  }
+
+  #[test]
+  fn collapsed_rows_are_uniform_and_expansion_follows_plugin_identity() {
+    let _guard = control::test_lock();
+    let context = Context::default();
+    let mut plugins = fixture();
+    plugins[1].name = "A very long plugin name 世界 ".repeat(10);
+    plugins[1].description = Some("A long description that wraps inside the expanded body. ".repeat(10));
+    plugins[1].game_support = "Many supported games · ".repeat(20);
+    plugins[1].version = Some("1.0.0".into());
+    plugins[1].repository_url = Some(format!("https://example.org/{}", "long-path/".repeat(20)));
+    let collapsed = settle(&context, &plugins);
+    assert!(collapsed.plugin_card_rects.iter().all(|rect| rect.height() == 80.0));
+    click(&context, &plugins, collapsed.plugin_card_rects[1].center());
+    let expanded = settle(&context, &plugins);
+    assert!(expanded.plugin_card_rects[1].height() > 80.0);
+    assert_eq!(expanded.plugin_card_rects[0].height(), 80.0);
+    assert_eq!(expanded.plugin_card_rects[2].height(), 80.0);
+    plugins.swap(0, 1);
+    let reordered = settle(&context, &plugins);
+    assert_eq!(
+      reordered.plugin_card_rects[0].height(),
+      expanded.plugin_card_rects[1].height()
+    );
+    assert_eq!(reordered.plugin_card_rects[1].height(), 80.0);
+    context.data_mut(|data| data.insert_temp(egui::Id::new("andromeda.plugin-search"), "loaded.plugin".to_string()));
+    assert_eq!(settle(&context, &plugins).visible_row_ids, ["loaded.plugin"]);
+    context.data_mut(|data| data.insert_temp(egui::Id::new("andromeda.plugin-search"), String::new()));
+    assert_eq!(
+      settle(&context, &plugins).plugin_card_rects[0].height(),
+      reordered.plugin_card_rects[0].height()
+    );
+    click(&context, &plugins, collapsed.plugin_card_rects[0].center());
+    assert!(
+      settle(&context, &plugins)
+        .plugin_card_rects
+        .iter()
+        .all(|rect| rect.height() == 80.0)
+    );
+    context.memory_mut(|memory| memory.request_focus(egui::Id::new(("andromeda.plugin-expanded", &plugins[0].id))));
+    for pressed in [true, false] {
+      frame(
+        &context,
+        &plugins,
+        vec![Event::Key {
+          key: egui::Key::Enter,
+          physical_key: None,
+          pressed,
+          repeat: false,
+          modifiers: Modifiers::default()
+        }]
+      );
+    }
+    assert!(settle(&context, &plugins).plugin_card_rects[0].height() > 80.0);
   }
 
   #[test]
@@ -1294,6 +1375,9 @@ mod tests {
     control::show_main_window();
     control::set_selected_tab(0);
 
+    let collapsed = settle(&context, &plugins);
+    assert!(collapsed.plugin_controls.is_empty());
+    click(&context, &plugins, collapsed.plugin_card_rects[0].center());
     let available = settle(&context, &plugins);
     assert_eq!(
       available
@@ -1320,6 +1404,15 @@ mod tests {
 
     plugins[1].has_main_ui = true;
     plugins[2].has_config_ui = true;
+    // Ineligible controls are checked in expanded bodies, not merely hidden.
+    for index in [1, 2] {
+      let rows = settle(&context, &plugins);
+      click(
+        &context,
+        &plugins,
+        rows.plugin_card_rects[index].min + Vec2::new(100.0, 24.0)
+      );
+    }
     let unavailable = settle(&context, &plugins);
     assert_eq!(unavailable.plugin_controls.len(), 2);
     assert!(

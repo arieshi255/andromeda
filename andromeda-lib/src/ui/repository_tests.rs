@@ -221,7 +221,17 @@ fn has(output: &FullOutput, text: &str) -> bool {
   texts(output).iter().any(|(label, _)| label.contains(text))
 }
 fn click(context: &Context, snapshot: &crate::RepositorySnapshot, output: &FullOutput, label: &str) {
+  click_at_size(context, snapshot, output, label, Vec2::new(1400.0, 900.0));
+}
+fn click_at_size(
+  context: &Context,
+  snapshot: &crate::RepositorySnapshot,
+  output: &FullOutput,
+  label: &str,
+  size: Vec2
+) {
   let pos = position(output, label);
+  frame(context, snapshot, vec![Event::PointerMoved(pos)], size);
   for pressed in [true, false] {
     frame(
       context,
@@ -235,7 +245,7 @@ fn click(context: &Context, snapshot: &crate::RepositorySnapshot, output: &FullO
           modifiers: Modifiers::default()
         },
       ],
-      Vec2::new(1400.0, 900.0)
+      size
     );
   }
 }
@@ -282,6 +292,9 @@ fn installed_and_catalog_are_distinct_and_review_never_confirms_implicitly() {
   let snapshot = snapshot();
   let installed = settle(&context, &snapshot);
   assert!(has(&installed, "Running overlay"));
+  assert!(!has(&installed, "v1.0.0"));
+  click(&context, &snapshot, &installed, "Running overlay");
+  let installed = settle(&context, &snapshot);
   assert!(has(&installed, "v1.0.0"));
   click(&context, &snapshot, &installed, "All Plugins");
   let catalog = settle(&context, &snapshot);
@@ -371,7 +384,11 @@ fn confirmation_uses_exact_token_lists_each_change_once_and_busy_blocks_actions(
     1
   );
   assert!(has(&output, "1.0.0 → 1.2.0"));
-  assert!(has(&output, "after restart"));
+  assert!(has(
+    &output,
+    "attempts to stage new packages for activation in this session"
+  ));
+  assert!(has(&output, "restart is required"));
   click(&context, &snapshot, &output, "Confirm install");
   assert_eq!(commands(), [Command::Confirm("exact-reviewed-token".into())]);
   snapshot.busy = true;
@@ -402,8 +419,27 @@ fn narrow_views_keep_window_size_and_pending_version_is_not_current_version() {
     frame(&context, &snapshot, vec![], size);
   }
   let installed = frame(&context, &snapshot, vec![], size);
+  assert!(!has(&installed, "Installed local plugin"));
+  assert_eq!(test_observer::capture().plugin_card_rects[0].height(), 80.0);
+  click_at_size(&context, &snapshot, &installed, "Running overlay", size);
+  let installed = frame(&context, &snapshot, vec![], size);
   assert!(has(&installed, "v1.0.0"));
-  assert!(has(&installed, "Next start: v1.2.0"));
+  assert!(has(&installed, "Selected v1.2.0 · runtime status unchanged"));
+  let observed = test_observer::capture();
+  let card = observed.plugin_card_rects[0];
+  let action_top = observed.plugin_controls[0].2.top();
+  for (text, bounds) in texts(&installed) {
+    if text == "Installed local plugin" || text.starts_with("v1.0.0") {
+      assert!(
+        card.contains_rect(bounds),
+        "expanded text must fit the narrow card: {text}"
+      );
+      assert!(
+        bounds.bottom() < action_top,
+        "expanded text must clear the controls: {text}"
+      );
+    }
+  }
   let baseline = test_observer::capture().window_rect.unwrap();
   for workspace in [1usize, 2, 0] {
     if workspace == 2 {
@@ -463,13 +499,48 @@ fn newly_installed_plugin_is_visible_but_never_claimed_running() {
   let output = settle(&context, &snapshot);
   assert!(has(&output, "2 installed · 1 running"));
   assert!(has(&output, "New Plugin"));
-  assert!(has(&output, "Restart required"));
+  assert!(has(&output, "Unloaded"));
   let pending = pending_installations(&plugins(), &snapshot);
   assert_eq!(pending.len(), 1);
   assert!(!pending[0].resident);
   assert!(!pending[0].state.is_loaded());
   assert!(!pending[0].has_main_ui);
   assert!(!pending[0].has_config_ui);
+
+  snapshot.restart_required = false;
+  let queued = pending_installations(&plugins(), &snapshot);
+  assert_eq!(queued[0].state, crate::plugins::PluginState::Unloaded);
+  assert!(
+    queued[0]
+      .detail
+      .as_deref()
+      .is_some_and(|detail| detail.contains("has not reported"))
+  );
+}
+
+#[test]
+fn absent_selection_does_not_inherit_unrelated_repository_lifecycle_state() {
+  let _guard = control::test_lock();
+  let mut snapshot = snapshot();
+  snapshot.selections.push(SelectedVersion {
+    id: "com.example.unrelated-new-plugin".into(),
+    version: "1.0.0".into(),
+    repository_url: snapshot.repositories[0].url.clone()
+  });
+  snapshot.restart_required = true;
+  snapshot.error = Some("A previous update failed".into());
+
+  let pending = pending_installations(&plugins(), &snapshot);
+  assert_eq!(pending.len(), 1);
+  assert_eq!(pending[0].state, crate::plugins::PluginState::Unloaded);
+  assert!(
+    pending[0]
+      .detail
+      .as_deref()
+      .is_some_and(|detail| detail.contains("has not reported"))
+  );
+  assert!(!pending[0].detail.as_deref().unwrap().contains("restart"));
+  assert!(!pending[0].detail.as_deref().unwrap().contains("failed"));
 }
 
 #[test]
@@ -487,8 +558,10 @@ fn attention_filter_includes_pending_updates_without_changing_running_state() {
   click(&context, &snapshot, &installed, "Needs attention");
   let attention = settle(&context, &snapshot);
   assert!(has(&attention, "Running overlay"));
+  click(&context, &snapshot, &attention, "Running overlay");
+  let attention = settle(&context, &snapshot);
   assert!(has(&attention, "v1.0.0"));
-  assert!(has(&attention, "Next start: v1.2.0"));
+  assert!(has(&attention, "Selected v1.2.0 · runtime status unchanged"));
   assert!(has(&attention, "1 installed · 1 running"));
   assert!(!has(&attention, "All clear"));
   assert!(!has(&attention, "No plugin errors or pending restarts"));
@@ -554,7 +627,7 @@ fn removed_repository_provenance_blocks_same_version_catalog_takeover() {
     release.repository_url = retained_source.clone();
   }
   let original = settle(&context, &snapshot);
-  assert!(has(&original, "Selected for next start"));
+  assert!(has(&original, "Selected"));
   assert!(!has(&original, "Source conflict"));
   assert!(!has(&original, "Installed from another repository"));
 
@@ -566,6 +639,6 @@ fn removed_repository_provenance_blocks_same_version_catalog_takeover() {
   let ambiguous = settle(&context, &snapshot);
   assert!(has(&ambiguous, "Source conflict"));
   assert!(!has(&ambiguous, "Installed from another repository"));
-  click(&context, &snapshot, &ambiguous, "Selected for next start");
+  click(&context, &snapshot, &ambiguous, "Selected");
   assert!(commands().is_empty());
 }

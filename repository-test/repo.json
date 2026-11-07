@@ -1,0 +1,42 @@
+{
+  "plugins": [
+    {
+      "abi_major": 1,
+      "binary": "andromeda_richpresence.dll",
+      "description": "Show your game status in Discord.",
+      "download_url": "http://localhost:6500/repository-test/andromeda.richpresence-0.1.0.zip",
+      "hot_update": true,
+      "id": "andromeda.richpresence",
+      "logo": "assets/logo.png",
+      "name": "Andromeda RichPresence",
+      "permissions": [
+        "presence_state",
+        "ui",
+        "game.ffxiv.data"
+      ],
+      "required_interfaces": [
+        {
+          "major": 1,
+          "min_minor": 2,
+          "min_size": 24,
+          "name": "ffxiv.presence_state"
+        },
+        {
+          "major": 1,
+          "min_minor": 0,
+          "min_size": 12,
+          "name": "ui.immediate"
+        },
+        {
+          "major": 1,
+          "min_minor": 1,
+          "min_size": 64,
+          "name": "game.ffxiv.data"
+        }
+      ],
+      "sha256": "6515950d4c1bd3f4ff9e04d6ce451a0b1c721536ff1e5c9bf5631f36b3a50a00",
+      "version": "0.1.0"
+    }
+  ],
+  "schema_version": 1
+}

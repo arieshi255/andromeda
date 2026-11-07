@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import os
 from pathlib import Path
 import tempfile
@@ -112,16 +113,31 @@ def package(staged: Path, output_dir: Path) -> Path:
     return destination
 
 
+def _load_repository_generator():
+    generator_path = Path(__file__).with_name("generate-plugin-repo.py")
+    spec = importlib.util.spec_from_file_location("andromeda_generate_plugin_repo", generator_path)
+    if spec is None or spec.loader is None:
+        raise ValidationError(f"could not load repository generator: {generator_path}")
+    generator = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(generator)
+    return generator
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("staged_plugin", type=Path, help="staged plugin directory containing root plugin.json")
     parser.add_argument("output_directory", type=Path, help="directory in which to write <id>-<version>.zip")
+    parser.add_argument("--base-url", required=True, help="absolute HTTP(S) directory URL for the repository ZIPs")
     args = parser.parse_args()
     try:
+        generator = _load_repository_generator()
+        base_url = generator.base_directory_url(args.base_url)
         output = package(args.staged_plugin, args.output_directory)
+        index = generator.generate(output.parent, base_url)
     except (OSError, ValidationError, zipfile.BadZipFile) as error:
         parser.error(str(error))
     print(output)
+    print(index)
     return 0
 
 

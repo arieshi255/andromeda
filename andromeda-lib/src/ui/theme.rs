@@ -99,7 +99,7 @@ pub(super) fn apply(style: &mut egui::Style) {
       FontId::new(14.0, FontFamily::Name("andromeda.medium".into()))
     ),
     (egui::TextStyle::Small, font(12.0, false)),
-    (egui::TextStyle::Heading, font(18.0, true)),
+    (egui::TextStyle::Heading, font(16.0, true)),
     (egui::TextStyle::Monospace, FontId::monospace(13.0))
   ] {
     style.text_styles.insert(text_style, font);

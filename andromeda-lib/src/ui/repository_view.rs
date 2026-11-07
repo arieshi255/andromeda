@@ -265,7 +265,7 @@ pub(crate) fn catalog(ui: &mut Ui, snapshot: &RepositorySnapshot, actions: Actio
                     }
                   }
                   let label = if same {
-                    "Selected for next start"
+                    "Selected"
                   } else if selected.is_some() {
                     "Review update"
                   } else {
@@ -317,7 +317,15 @@ fn review_modal(ui: &mut Ui, snapshot: &RepositorySnapshot, plan: &InstallPlanPr
       egui::Label::new(RichText::new(format!("{} · v{}", plan.root.id, plan.root.version)).color(theme::ACCENT)).wrap()
     );
     ui.label("These packages contain native code. Install only from sources you trust.");
-    ui.label(RichText::new("Selected versions take effect after restart, not immediately.").color(theme::MUTED));
+    let has_new_install = plan.changed.iter().any(|item| item.from_version.is_none());
+    let has_update = plan.changed.iter().any(|item| item.from_version.is_some());
+    let activation_note = match (has_new_install, has_update) {
+      (true, true) => "Andromeda attempts to stage new packages for activation in this session after confirmation. Updates may hot-update when eligible; otherwise a restart is required. New packages are not Active until runtime inventory reports Loaded.",
+      (true, false) => "Andromeda attempts to stage new packages for activation in this session after confirmation. They are not Active until runtime inventory reports Loaded; if staging is not eligible, a restart may be required.",
+      (false, true) => "Updates may hot-update when eligible; otherwise a restart is required. Active status appears only after runtime inventory reports Loaded.",
+      (false, false) => "Nothing will be activated until runtime inventory reports Loaded."
+    };
+    ui.label(RichText::new(activation_note).color(theme::MUTED));
     status(ui, snapshot);
     ui.separator();
     egui::ScrollArea::vertical()

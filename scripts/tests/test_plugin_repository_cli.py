@@ -55,20 +55,42 @@ class PluginRepositoryCliTests(unittest.TestCase):
         return staged
 
     def package_stage(self, staged: Path) -> subprocess.CompletedProcess[str]:
-        return self.run_cli(PACKAGE, staged, self.repository)
+        return self.run_cli(PACKAGE, staged, self.repository, "--base-url", "https://files.example/plugins/")
+
+    def read_index(self) -> dict[str, object]:
+        return json.loads((self.repository / "repo.json").read_text(encoding="utf-8"))
 
     def test_end_to_end_index_preserves_manifest_hash_and_encoded_url(self) -> None:
         first = self.package_stage(self.stage("sample.one"))
-        second = self.package_stage(self.stage("sample.two", version="2.0.0+build.7"))
         self.assertEqual(first.returncode, 0, first.stderr)
+        first_archive = self.repository / "sample.one-1.2.3+linux.zip"
+        self.assertEqual(first.stdout.splitlines(), [str(first_archive), str(self.repository / "repo.json")])
+        first_index = self.read_index()
+        self.assertEqual(len(first_index["plugins"]), 1)
+        self.assertEqual(first_index["plugins"][0]["sha256"], hashlib.sha256(first_archive.read_bytes()).hexdigest())
+
+        second = self.package_stage(self.stage("sample.two", version="2.0.0+build.7"))
         self.assertEqual(second.returncode, 0, second.stderr)
+        second_archive = self.repository / "sample.two-2.0.0+build.7.zip"
+        index = self.read_index()
+        self.assertEqual(len(index["plugins"]), 2)
+        self.assertEqual(
+            {item["sha256"] for item in index["plugins"]},
+            {
+                hashlib.sha256(first_archive.read_bytes()).hexdigest(),
+                hashlib.sha256(second_archive.read_bytes()).hexdigest(),
+            },
+        )
+
+        # The index CLI remains independently usable after package-plugin has
+        # already generated the same repository metadata.
         result = self.run_cli(INDEX, self.repository, "--base-url", "https://files.example/plugins")
         self.assertEqual(result.returncode, 0, result.stderr)
-        index = json.loads((self.repository / "repo.json").read_text(encoding="utf-8"))
+        index = self.read_index()
         self.assertEqual(index["schema_version"], 1)
         self.assertEqual(len(index["plugins"]), 2)
         releases = {item["id"]: item for item in index["plugins"]}
-        archive = self.repository / "sample.two-2.0.0+build.7.zip"
+        archive = second_archive
         self.assertEqual(releases["sample.two"]["x_test_unknown"], {"kept": True})
         self.assertEqual(releases["sample.two"]["sha256"], hashlib.sha256(archive.read_bytes()).hexdigest())
         self.assertEqual(
@@ -77,6 +99,14 @@ class PluginRepositoryCliTests(unittest.TestCase):
         )
         with zipfile.ZipFile(archive) as opened:
             self.assertEqual(set(opened.namelist()), {"plugin.json", "bin/plugin.dll"})
+
+    def test_package_rejects_invalid_base_url_before_writing_zip(self) -> None:
+        staged = self.stage("invalid-url")
+        result = self.run_cli(PACKAGE, staged, self.repository, "--base-url", "file:///tmp/plugins")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("absolute HTTP(S)", result.stderr)
+        self.assertEqual(list(self.repository.glob("*.zip")), [])
+        self.assertFalse((self.repository / "repo.json").exists())
 
     def test_package_rejects_traversal_and_missing_binary(self) -> None:
         traversal = self.stage("traversal")
@@ -110,14 +140,14 @@ class PluginRepositoryCliTests(unittest.TestCase):
     def test_package_does_not_include_output_directory_inside_stage(self) -> None:
         staged = self.stage("nested-output")
         output = staged / "repository"
-        result = self.run_cli(PACKAGE, staged, output)
+        result = self.run_cli(PACKAGE, staged, output, "--base-url", "https://files.example/plugins/")
         self.assertEqual(result.returncode, 0, result.stderr)
         with zipfile.ZipFile(output / "nested-output-1.2.3+linux.zip") as opened:
             self.assertEqual(set(opened.namelist()), {"plugin.json", "bin/plugin.dll"})
 
     def test_package_rejects_staging_directory_as_output(self) -> None:
         staged = self.stage("same-output")
-        result = self.run_cli(PACKAGE, staged, staged)
+        result = self.run_cli(PACKAGE, staged, staged, "--base-url", "https://files.example/plugins/")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("must differ", result.stderr)
 
