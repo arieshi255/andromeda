@@ -13,13 +13,19 @@ confirmed: **“Yes, it works.”** Record this as user-confirmed live operation
 the latest work. It does not enumerate individual housing, instance, duty or
 transition scenarios, nor provide a fresh measurement of the installed DLL hashes.
 
+After checkpoint `bd5ee09`, [party recovery](ffxiv-33-party-recovery.md) added a
+fourteen-source research candidate with 22 member fields and four lookup bindings.
+The mutable C# source now matches `party-full-01`; the promoted runtime baseline
+remains the thirteen-source `richpresence-full-01` described below. Both selected
+source sets are preserved under `$RECOVERY/source-snapshots/`.
+
 ## 1. Resume here
 
 1. Read `AGENTS.md`, this document, and the **Full presence runtime integration**
    section of the verification record.
-2. Use the current mutable C# declarations, accepted generated candidate and
-   six-sheet capture below. Earlier captures remain useful history, not the
-   current declaration set.
+2. Choose the runtime baseline below or the newer party research candidate above.
+   Use its matching manifest and selected-source snapshot; the mutable declarations
+   have advanced past the runtime baseline. Reuse the six-sheet capture below.
 3. Inspect existing raw evidence for the field/function being extended before
    reopening a broad search in IDA.
 4. Reuse the toolchain and populated caches. Create fresh output/evidence names;
@@ -47,7 +53,9 @@ EVIDENCE="$RECOVERY/evidence"
 | --- | --- |
 | `$RECOVERY/databases/win64-3.3.i64` | Mutable copy of the target Windows database |
 | `$RECOVERY/databases/ps3-2.3.i64` | Mutable copy of the symbol-rich PS3 2.3 database |
-| `$FCS/research/ffxiv-33/` | Thirteen authoritative recovered C# source files |
+| `$FCS/research/ffxiv-33/` | Fourteen recovered C# source files, including the candidate-only party expansion |
+| `$RECOVERY/party-full-01/` | New party layout/binding candidate; see the party recovery record |
+| `$RECOVERY/source-snapshots/` | Hash-verified selected declarations for both recovery milestones |
 | `$RECOVERY/richpresence-full-input-01.json` | Explicit selected-source paths and SHA-256 hashes |
 | `$RECOVERY/richpresence-full-01/` | Accepted full IR, binding metadata, generated Rust and fixtures |
 | `$RECOVERY/richpresence-full-staged-01/` | Deterministic namespace-transformed family |
@@ -507,4 +515,5 @@ Historical files such as `presence-layout-findings.md`, `presence-sheet-findings
 `recovered-33-acceptance.md` and the mutable source README describe earlier
 milestones. Their “not yet recovered,” four-sheet and eight-source statements
 are superseded by this handoff and the full runtime verification section. Keep
-those records as history; continue from the thirteen-source/six-sheet state.
+those records as history. The thirteen-source/six-sheet state is the integrated
+baseline; newer native recovery continues from the linked party candidate.

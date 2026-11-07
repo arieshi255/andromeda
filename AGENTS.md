@@ -31,6 +31,7 @@
 ## Cloned Dependency Source
 
 - To resume FFXIV 3.3 recovery, read `docs/research/ffxiv-33-data-recovery.md` first. It indexes the mutable IDA/source copies, exact native and sheet evidence, accepted generator inputs, runtime gates and historical notes superseded by the thirteen-source/six-sheet integration.
+- `docs/research/ffxiv-33-party-recovery.md` records the newer fourteen-source party candidate, four lookup bindings and Windows/Wine fixtures. Mutable C# has advanced; use `source-snapshots/richpresence-full-01/` in the external recovery workspace to replay the still-promoted thirteen-source baseline.
 
 - `.slim/clonedeps/repos/aers__FFXIVClientStructs` is a read-only, detached clone of `https://github.com/aers/FFXIVClientStructs.git` at `cbc865fb8a24b434db4437daa565e024e4285f7b`; see `.slim/clonedeps.json` for the manifest. Use it only to inspect and verify source provenance for the FFXIV API layout declarations. Do not modify, build, or wholesale-vendor its C# source into Andromeda.
 - `.slim/clonedeps/repos/mahmoudimus__ida-sigmaker` is pinned source at `608bc217bb7c8d0b5f634f28fde77862eca588c2` for IDA 9+ plugin review only; it is not installed and must not be executed or used to modify an IDA database.
