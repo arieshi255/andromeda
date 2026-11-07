@@ -278,7 +278,12 @@ fn discovery_error_is_a_banner_without_an_installed_plugin_or_controls() {
   let _ = render();
   let output = render();
   assert!(has(&output, error));
-  assert!(has(&output, "0 installed"));
+  assert!(
+    test_observer::capture()
+      .plugin_filters
+      .iter()
+      .all(|(_, count, _, _)| *count == 0)
+  );
   assert!(!has(&output, "Managed plugin selection"));
   let observed = test_observer::capture();
   assert!(observed.visible_row_ids.is_empty());
@@ -497,7 +502,13 @@ fn newly_installed_plugin_is_visible_but_never_claimed_running() {
   });
   snapshot.restart_required = true;
   let output = settle(&context, &snapshot);
-  assert!(has(&output, "2 installed · 1 running"));
+  let filters = test_observer::capture().plugin_filters;
+  assert!(filters.iter().any(|(label, count, _, _)| label == "All" && *count == 2));
+  assert!(
+    filters
+      .iter()
+      .any(|(label, count, _, _)| label == "Enabled" && *count == 1)
+  );
   assert!(has(&output, "New Plugin"));
   assert!(has(&output, "Unloaded"));
   let pending = pending_installations(&plugins(), &snapshot);
@@ -562,9 +573,17 @@ fn attention_filter_includes_pending_updates_without_changing_running_state() {
   let attention = settle(&context, &snapshot);
   assert!(has(&attention, "v1.0.0"));
   assert!(has(&attention, "Selected v1.2.0 · runtime status unchanged"));
-  assert!(has(&attention, "1 installed · 1 running"));
+  assert!(
+    test_observer::capture()
+      .plugin_filters
+      .iter()
+      .any(|(label, count, _, _)| label == "Enabled" && *count == 1)
+  );
   assert!(!has(&attention, "All clear"));
-  assert!(!has(&attention, "No plugin errors or pending restarts"));
+  assert!(!has(
+    &attention,
+    "No plugin errors, pending updates, or required restarts"
+  ));
   let observation = test_observer::capture();
   assert_eq!(observation.visible_row_ids, ["com.example.overlay"]);
   for action in ["open", "settings"] {
@@ -588,7 +607,7 @@ fn attention_filter_includes_pending_updates_without_changing_running_state() {
   snapshot.restart_required = false;
   let clear = settle(&context, &snapshot);
   assert!(has(&clear, "All clear"));
-  assert!(has(&clear, "No plugin errors or pending restarts"));
+  assert!(has(&clear, "No plugin errors, pending updates, or required restarts"));
 }
 
 #[test]

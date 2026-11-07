@@ -163,14 +163,14 @@ fn heading(ui: &mut Ui, title: &str, description: &str) {
 }
 
 fn general(ui: &mut Ui, snapshot: &SettingsSnapshot) {
-  heading(ui, "General", "Your Andromeda workspace.");
+  heading(ui, "General", "You can configure Andromeda settings here, view logs, and add repositories.");
   #[cfg(test)]
   super::test_observer::record_settings_label("General");
   ui.label(format!(
     "Press {} to show or hide this window.",
     snapshot.applied.ui_shortcut
   ));
-  ui.label("Manage your installed plugins in Plugins. Needs attention brings errors and pending restarts together.");
+  ui.label("Filter Installed Plugins by status. Needs attention brings errors, pending updates, and required restarts together.");
   ui.separator();
   ui.label(egui::RichText::new(format!("Build: {}", snapshot.build_info)).color(theme::MUTED));
 }

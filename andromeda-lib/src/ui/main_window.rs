@@ -8,6 +8,9 @@ use super::{control, repository_view, theme};
 #[path = "plugin_card.rs"]
 mod plugin_card;
 
+#[path = "plugin_filter.rs"]
+mod plugin_filter;
+
 #[path = "navigation.rs"]
 mod navigation;
 
@@ -45,6 +48,7 @@ pub(super) mod test_observer {
     pub(super) plugin_actions: Vec<(String, String)>,
     pub(super) warning_plugin_ids: Vec<String>,
     pub(super) plugin_card_rects: Vec<Rect>,
+    pub(super) plugin_filters: Vec<(String, usize, egui::Id, Rect)>,
     pub(super) scroll_content_size: Option<egui::Vec2>,
     pub(super) scroll_inner_rect: Option<Rect>,
     pub(super) scroll_offset: Option<egui::Vec2>
@@ -148,6 +152,12 @@ pub(super) mod test_observer {
   pub(super) fn record_plugin_card(rect: Rect) {
     if let Ok(mut observation) = observation().lock() {
       observation.plugin_card_rects.push(rect);
+    }
+  }
+
+  pub(super) fn record_plugin_filter(label: &str, count: usize, id: egui::Id, rect: Rect) {
+    if let Ok(mut observation) = observation().lock() {
+      observation.plugin_filters.push((label.to_string(), count, id, rect));
     }
   }
 
@@ -368,60 +378,12 @@ fn draw_plugins(
     repository_view::catalog(ui, repositories, actions);
     return;
   }
-  let search_id = egui::Id::new("andromeda.plugin-search");
-  let mut search = ui
-    .ctx()
-    .data(|data| data.get_temp::<String>(search_id).unwrap_or_default());
-  ui.horizontal(|ui| {
-    let running = plugins.iter().filter(|plugin| plugin.state.is_loaded()).count();
-    let summary = if installed {
-      format!("{} installed · {running} running", plugins.len())
-    } else {
-      format!("{} catalog releases", repositories.catalog.len())
-    };
-    ui.label(egui::RichText::new(summary).color(theme::MUTED));
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-      if !search.is_empty() && ui.small_button("Clear").clicked() {
-        search.clear();
-      }
-      ui.add(
-        egui::TextEdit::singleline(&mut search)
-          .id(search_id)
-          .hint_text("Search plugins or games…")
-          .margin(egui::vec2(10.0, 6.0))
-          .desired_width(220.0_f32.min(ui.available_width()))
-      );
-    });
-  });
-  ui.ctx().data_mut(|data| data.insert_temp(search_id, search.clone()));
-  ui.add_space(10.0);
-  if installed {
-    let mut attention = ui.ctx().data(|data| {
-      data
-        .get_temp::<bool>(egui::Id::new("andromeda.attention-filter"))
-        .unwrap_or(false)
-    });
-    ui.checkbox(&mut attention, "Needs attention");
-    ui.ctx()
-      .data_mut(|data| data.insert_temp(egui::Id::new("andromeda.attention-filter"), attention));
-  }
-  let attention_only = ui.ctx().data(|data| {
-    data
-      .get_temp::<bool>(egui::Id::new("andromeda.attention-filter"))
-      .unwrap_or(false)
-  });
+  let (filter, search) = plugin_filter::draw(ui, plugins, repositories);
   let query = search.trim().to_lowercase();
-  let needs_attention = |plugin: &crate::plugins::PluginView| {
-    plugin.state.needs_attention() ||
-      repositories
-        .selections
-        .iter()
-        .any(|selection| selection.id == plugin.id && plugin.version.as_deref() != Some(selection.version.as_str()))
-  };
   let rows = plugins
     .iter()
     .filter(|plugin| {
-      (!attention_only || needs_attention(plugin)) &&
+      filter.matches(plugin, repositories) &&
         (query.is_empty() ||
           [
             &plugin.id,
@@ -434,16 +396,19 @@ fn draw_plugins(
     })
     .collect::<Vec<_>>();
   let output = egui::ScrollArea::vertical()
-    .id_salt(("andromeda.plugin-list", attention_only))
+    .id_salt(("andromeda.plugin-list", filter))
     .auto_shrink([false, false])
     .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
     .show(ui, |ui| {
       if rows.is_empty() {
-        let all_clear = attention_only && !plugins.iter().any(needs_attention);
+        let empty_filter = !plugins.iter().any(|plugin| filter.matches(plugin, repositories));
+        let all_clear = filter == plugin_filter::Filter::Attention && empty_filter;
         let label = if all_clear {
           "All clear"
         } else if plugins.is_empty() {
           "No installed plugins found."
+        } else if empty_filter {
+          filter.empty_label()
         } else {
           "No plugins match your search."
         };
@@ -456,9 +421,11 @@ fn draw_plugins(
           );
           ui.label(
             egui::RichText::new(if all_clear {
-              "No plugin errors or pending restarts."
+              "No plugin errors, pending updates, or required restarts."
             } else if plugins.is_empty() {
               "Add plugin manifests and DLLs to your plugin directory, then restart."
+            } else if empty_filter {
+              "Choose another status tab to see your other plugins."
             } else {
               "Try another name or game, or clear the search."
             })
@@ -872,6 +839,54 @@ mod tests {
     })
     .collect::<Vec<_>>();
     let initial = settle(&context, &plugins);
+    for (label, expected) in [
+      ("Enabled", vec!["state.2"]),
+      ("Disabled", vec!["state.3"]),
+      ("Failed", vec!["state.4", "state.6"]),
+      ("Incompatible", vec!["state.5"]),
+      ("Needs attention", vec!["state.4", "state.5", "state.6", "state.7"]),
+      (
+        "All",
+        vec![
+          "state.0", "state.1", "state.2", "state.3", "state.4", "state.5", "state.6", "state.7",
+        ]
+      )
+    ] {
+      let tab = initial
+        .plugin_filters
+        .iter()
+        .find(|(name, _, _, _)| name == label)
+        .unwrap();
+      assert_eq!(tab.1, expected.len(), "count for {label}");
+      click(&context, &plugins, tab.3.center());
+      let filtered = settle(&context, &plugins);
+      assert_eq!(filtered.visible_row_ids, expected, "filter {label}");
+      assert_eq!(
+        filtered.plugin_filters, initial.plugin_filters,
+        "selection must not shift sub-tabs"
+      );
+      assert_eq!(filtered.window_rect, initial.window_rect);
+    }
+    let incompatible = initial
+      .plugin_filters
+      .iter()
+      .find(|(name, _, _, _)| name == "Incompatible")
+      .unwrap();
+    context.memory_mut(|memory| memory.request_focus(incompatible.2));
+    for pressed in [true, false] {
+      frame(
+        &context,
+        &plugins,
+        vec![Event::Key {
+          key: egui::Key::Enter,
+          physical_key: None,
+          pressed,
+          repeat: false,
+          modifiers: Modifiers::default()
+        }]
+      );
+    }
+    assert_eq!(settle(&context, &plugins).visible_row_ids, ["state.5"]);
     click(&context, &plugins, initial.tab_rects[1].unwrap().center());
     let attention = settle(&context, &plugins);
     assert!(
@@ -903,7 +918,65 @@ mod tests {
     assert!(settings.settings_labels.contains(&"General".to_string()));
     assert_eq!(settings.tab_rects, initial.tab_rects);
     click(&context, &plugins, settings.tab_rects[0].unwrap().center());
+    assert_eq!(
+      settle(&context, &plugins).visible_row_ids,
+      ["state.5"],
+      "status survives workspace navigation"
+    );
+    click(&context, &plugins, initial.plugin_filters[0].3.center());
     assert_eq!(settle(&context, &plugins).visible_row_ids.len(), 8);
+  }
+
+  #[test]
+  fn status_tabs_wrap_at_minimum_width_and_counts_ignore_search() {
+    let _guard = control::test_lock();
+    let context = Context::default();
+    theme::install_fonts(&context);
+    let mut plugins = fixture();
+    let render = |plugins: &[crate::plugins::PluginView]| {
+      test_observer::clear();
+      context.run(
+        RawInput {
+          screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 700.0))),
+          ..Default::default()
+        },
+        |context| draw_with_plugins_and_settings(context, plugins, &settings_fixture(), test_apply)
+      )
+    };
+    for _ in 0..4 {
+      render(&plugins);
+    }
+    let initial = test_observer::capture();
+    let window = initial.window_rect.unwrap();
+    assert_eq!(initial.plugin_filters.len(), 6);
+    for (index, (_, _, _, rect)) in initial.plugin_filters.iter().enumerate() {
+      assert!(window.contains_rect(*rect));
+      assert!(rect.bottom() < initial.plugin_card_rects[0].top());
+      for (_, _, _, other) in initial.plugin_filters.iter().skip(index + 1) {
+        assert!(!rect.intersects(*other));
+      }
+    }
+    context.data_mut(|data| {
+      data.insert_temp(egui::Id::new("andromeda.plugin-filter"), plugin_filter::Filter::Enabled);
+      data.insert_temp(egui::Id::new("andromeda.plugin-search"), "not-found".to_string());
+    });
+    render(&plugins);
+    let searched = test_observer::capture();
+    assert!(searched.visible_row_ids.is_empty());
+    assert_eq!(searched.empty_labels, ["No plugins match your search."]);
+    assert_eq!(searched.plugin_filters, initial.plugin_filters);
+    context.data_mut(|data| data.insert_temp(egui::Id::new("andromeda.plugin-search"), String::new()));
+    plugins[0].state = crate::plugins::PluginState::Unloaded;
+    render(&plugins);
+    let disabled = test_observer::capture();
+    assert_eq!(disabled.empty_labels, ["No enabled plugins."]);
+    assert!(
+      disabled
+        .plugin_filters
+        .iter()
+        .any(|(label, count, _, _)| label == "Disabled" && *count == 2)
+    );
+    assert_eq!(disabled.window_rect, Some(window));
   }
 
   #[test]
@@ -913,7 +986,10 @@ mod tests {
     let plugins = fixture();
     context.data_mut(|data| {
       data.insert_temp(egui::Id::new("andromeda.workspace"), 0usize);
-      data.insert_temp(egui::Id::new("andromeda.attention-filter"), true);
+      data.insert_temp(
+        egui::Id::new("andromeda.plugin-filter"),
+        plugin_filter::Filter::Attention
+      );
     });
     let healthy = settle(&context, &plugins[..2]);
     assert_eq!(healthy.empty_labels, ["All clear"]);

@@ -39,7 +39,7 @@ fn tab(ui: &mut Ui, workspace: &mut usize, index: usize, label: &str, count: Opt
   }
 }
 
-fn button(ui: &mut Ui, selected: bool, label: &str, count: Option<usize>) -> Response {
+pub(super) fn button(ui: &mut Ui, selected: bool, label: &str, count: Option<usize>) -> Response {
   // The same font and padding in both states keep adjacent tabs stationary.
   let text = ui.painter().layout_no_wrap(
     label.into(),
